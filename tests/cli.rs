@@ -459,6 +459,25 @@ fn files_become_file_urls() {
 }
 
 #[test]
+fn activation_token_passes_through_when_no_picker_shows() {
+    // A rule match, and a picker that can't open (no display): the token
+    // whoever opened the link gave us is the browser's to use.
+    for link in [
+        "https://github.com/example-oss/x",
+        "https://example.org/unmatched",
+    ] {
+        let f = Fixture::new();
+        f.record_tokens();
+        let env = [
+            ("XDG_ACTIVATION_TOKEN", "tok-123"),
+            ("DESKTOP_STARTUP_ID", "tok-123"),
+        ];
+        assert_eq!(f.run_env(&[link], &env).status.code(), Some(0));
+        assert_eq!(f.tokens(), Some(("tok-123".into(), "tok-123".into())), "{link}");
+    }
+}
+
+#[test]
 fn launch_failure_exits_1() {
     let f = Fixture::new();
     // vivaldi found during discovery, then gone before launch: simulate with

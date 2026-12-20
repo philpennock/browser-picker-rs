@@ -22,7 +22,7 @@ use crate::browsers::{DEFAULT_BG, ICON_SIZE, SELECTED_BORDER};
 use crate::colour::{self, Rgb};
 use crate::config::Config;
 use crate::discover::{Targets, expand_user};
-use crate::launch::copy_external;
+use crate::launch::{TokenEnv, copy_external};
 use crate::matching::Decision;
 use crate::order::{picker_order, style_for};
 use crate::trace;
@@ -503,7 +503,7 @@ impl Row {
 struct State {
     rows: Vec<Row>,
     sel: usize,
-    result: Option<String>,
+    result: Option<Picked>,
     keymap: HashMap<String, usize>,
     above: Vec<TextBlock>,
     empty_note: Option<TextBlock>,
@@ -529,9 +529,67 @@ pub struct PickerArgs<'a> {
     pub errors: &'a [String],
 }
 
-/// Shows the picker and returns the chosen target id, or `None` if it was
-/// cancelled. `Err` if the window couldn't be shown at all.
-pub fn run_picker(a: &PickerArgs) -> Result<Option<String>, String> {
+/// The picked target, and what to tell its browser about activation.
+pub struct Picked {
+    pub id: String,
+    pub token: TokenEnv,
+}
+
+/// Activation on native Wayland: set up after the first frame.
+#[derive(Default)]
+struct Wl {
+    #[cfg(feature = "wayland")]
+    activation: Option<&'static crate::activation::Activation>,
+    /// Whether we presented the token we were started with.
+    used_token: bool,
+}
+
+impl Wl {
+    #[cfg_attr(not(feature = "wayland"), allow(unused_variables))]
+    fn token_for(&self, win: &Window) -> TokenEnv {
+        #[cfg(feature = "wayland")]
+        if let Some(a) = self.activation
+            && let Some(t) = a.new_token(wl_surface(win))
+        {
+            return TokenEnv::Token(t);
+        }
+        if self.used_token {
+            TokenEnv::Clear
+        } else {
+            TokenEnv::Inherit
+        }
+    }
+}
+
+#[cfg(feature = "wayland")]
+fn wl_surface(win: &Window) -> *mut c_void {
+    unsafe extern "C" {
+        /// cfltk: a window's handle to its `wl_surface` under Wayland.
+        fn resolve_raw_handle(handle: *mut c_void) -> *mut c_void;
+    }
+    // SAFETY: the window is shown, so its handle is a live wld_window.
+    unsafe { resolve_raw_handle(win.raw_handle()) }
+}
+
+/// Presents any token we were started with, and gets ready to make new ones.
+#[cfg(feature = "wayland")]
+fn wayland_activation(win: &Window) -> Wl {
+    let Some(a) = crate::activation::Activation::connect(app::display()) else {
+        return Wl::default();
+    };
+    let inbound = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
+    if !inbound.is_empty() {
+        a.activate(&inbound, wl_surface(win));
+    }
+    Wl {
+        activation: Some(a),
+        used_token: !inbound.is_empty(),
+    }
+}
+
+/// Shows the picker and returns the choice, or `None` if it was cancelled.
+/// `Err` if the window couldn't be shown at all.
+pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
     let backend = init_display()?;
     let (urls, dec) = (a.urls, a.dec);
     let ids = picker_order(a.cfg, a.targets, dec.choices.as_deref());
@@ -702,12 +760,25 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<String>, String> {
     }
 
     let urls_text = urls.join("\n");
+    let wl = Rc::new(RefCell::new(Wl::default()));
     {
         let state = state.clone();
+        let wl = wl.clone();
         win.handle(move |w, ev| {
+            #[cfg(feature = "wayland")]
+            if let Some(a) = wl.borrow().activation {
+                a.pump();
+            }
             let choose = |w: &mut Window, i: usize| {
+                // Before hiding: the token is for this window's key or click.
+                trace::mark("picked");
+                let token = wl.borrow().token_for(w);
+                trace::mark("activation token");
                 let mut st = state.borrow_mut();
-                st.result = Some(st.rows[i].id.clone());
+                st.result = Some(Picked {
+                    id: st.rows[i].id.clone(),
+                    token,
+                });
                 drop(st);
                 w.hide();
             };
@@ -825,6 +896,11 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<String>, String> {
     trace::mark("first frame");
     if trace::exit_after_first_frame() {
         return Ok(None);
+    }
+    #[cfg(feature = "wayland")]
+    if backend == Backend::Wayland {
+        *wl.borrow_mut() = wayland_activation(&win);
+        trace::mark("activation ready");
     }
 
     while win.shown() && app::wait() {}

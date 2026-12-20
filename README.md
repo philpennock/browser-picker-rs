@@ -63,13 +63,27 @@ With `wayland` built in, the picker uses native Wayland whenever
 connect. Set `FLTK_BACKEND=x11` to use XWayland anyway, which keeps the
 Python's behaviour: always on top, focus forced, placed at the pointer
 (where the X server knows it). Under native Wayland the compositor decides
-placement and focus, and the picker can't stay on top. FLTK doesn't use
-`XDG_ACTIVATION_TOKEN`, so a compositor that refuses focus without one
-(GNOME) may show a "ready" notification instead of focusing the window.
+placement and focus, and the picker can't stay on top.
 
-**Native Wayland has only been tried by hand.** The automated GUI tests run
-under Xvfb; a headless weston crashed inside FLTK's own Wayland code during
-start-up (as did a minimal FLTK window), so there's no Wayland test run.
+### Activation tokens (native Wayland)
+
+A Wayland compositor only lets a window take focus, or brings it forward
+from another workspace, for a token tied to something the user just did
+(`xdg-activation-v1`). The picker uses them both ways:
+
+- **Picker:** if whatever opened the link passed `XDG_ACTIVATION_TOKEN`,
+  the picker presents it, so it gets the focus where the compositor would
+  otherwise only flag it (GNOME's "is ready" notification).
+- **Browser:** when you pick a target, the picker asks the compositor for a
+  token for that key press or click and starts the browser with it in
+  `XDG_ACTIVATION_TOKEN` and `DESKTOP_STARTUP_ID`. The browser presents it
+  for its window, so the compositor raises it, switching workspace if it's
+  on another one. When no picker shows (a rule matched), the browser gets
+  the token we were given, untouched.
+
+Whether the compositor switches workspace is its decision: sway, for one,
+only marks the window urgent unless `focus_on_window_activation focus` is
+set. Getting the token takes well under a millisecond, after you pick.
 
 ## Start-up time
 
@@ -167,7 +181,21 @@ It covers Enter on the suggestion, letter and number keys, arrows and Tab,
 Escape, the error banner, Ctrl+C copying, clicks, motion selecting a row,
 the browser starting in its own session with no inherited descriptors, and
 the bug the brief warns about: a window that opens with a row under a
-resting pointer keeps the suggested target selected.
+resting pointer keeps the suggested target selected. It also fails on any X
+error the picker prints, and runs one picker under its own Xvfb with a
+window manager that maps windows late, to check focus still arrives.
+
+- [`tests/wayland.rs`](tests/wayland.rs) runs the picker under native
+  Wayland, each test in a headless sway of its own, typing with `wtype`.
+  It's opt-in and needs a build with the `wayland` feature:
+
+```bash
+BROWSER_PICKER_SWAY_TESTS=1 cargo test --no-default-features --features wayland --test wayland
+```
+
+It checks that a picked browser presenting the picker's token is brought
+forward from another workspace, that a token we were given is used for the
+picker and not passed on, and that Escape cancels.
 
 ## Source layout
 
@@ -179,6 +207,7 @@ src/config.rs     rules.toml loading and checking (collects every error)
 src/matching.rs   unwrapping, normalising, rule matching, decide()
 src/order.rs      picker order, hiding, styles
 src/picker.rs     the FLTK window (the only module that uses FLTK)
+src/activation.rs Wayland activation tokens, on FLTK's connection
 src/launch.rs     launching, the log, clipboard, --install, --edit
 src/fnmatch.rs    Python's fnmatchcase
 src/pyfmt.rs      Python-compatible repr() and shlex quoting for output
