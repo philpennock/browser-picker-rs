@@ -18,10 +18,10 @@ url = "2.5.9"
 
 [features]
 default = ["xft"]
-# Native Wayland as well as X11. X11 (XWayland) stays the default backend;
-# FLTK_BACKEND=wayland selects Wayland at run time. See README.
+# Native Wayland as well as X11: used in a Wayland session, falling back to
+# X11 (XWayland); FLTK_BACKEND=x11 picks X11. See README.
 wayland = ["fltk/use-wayland"]
-# Xft text instead of Pango/Cairo: ~35 ms faster to the first frame (fewer
+# Xft text instead of Pango/Cairo: ~5 ms faster to the first frame (31 fewer
 # shared libraries to load). On by default; the wayland feature needs Pango,
 # so build that with --no-default-features --features wayland.
 xft = ["fltk/no-pango"]

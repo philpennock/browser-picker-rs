@@ -55,22 +55,21 @@ so run it from where the binary will live.
 
 | Feature | Default | What it does |
 |---|---|---|
-| `xft` | on | Text drawn with Xft. Pango is the FLTK default, but it brings ~30 more shared libraries and costs about 35 ms before the first frame. |
+| `xft` | on | Text drawn with Xft. Pango is the FLTK default, but it brings ~30 more shared libraries and costs about 5 ms before the first frame. Xft doesn't shape complex scripts or lay out right-to-left text; Pango does. |
 | `wayland` | off | FLTK's native Wayland backend as well as X11. Needs Pango, so: `cargo build --release --no-default-features --features wayland` (plus `libpango1.0-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libgl1-mesa-dev`). |
 
-Even with `wayland` built in, the picker uses X11 (XWayland) whenever
-`DISPLAY` is set, which keeps the Python's behaviour: placed at the pointer,
-always on top, focus forced. Set `FLTK_BACKEND=wayland` to use native
-Wayland; it's also used if there's no X display at all. Under native
-Wayland the compositor decides placement and focus, and the picker can't
-read the pointer position or stay on top. FLTK doesn't use
+With `wayland` built in, the picker uses native Wayland whenever
+`WAYLAND_DISPLAY` is set, and falls back to X11 (XWayland) if it can't
+connect. Set `FLTK_BACKEND=x11` to use XWayland anyway, which keeps the
+Python's behaviour: always on top, focus forced, placed at the pointer
+(where the X server knows it). Under native Wayland the compositor decides
+placement and focus, and the picker can't stay on top. FLTK doesn't use
 `XDG_ACTIVATION_TOKEN`, so a compositor that refuses focus without one
 (GNOME) may show a "ready" notification instead of focusing the window.
 
-**Not yet tested on a real Wayland session.** In the build container a
-headless weston crashed inside FLTK's own Wayland code during start-up, and
-a minimal FLTK window crashed the same way, so the native backend is
-unverified. X11 has been tested under Xvfb with openbox.
+**Native Wayland has only been tried by hand.** The automated GUI tests run
+under Xvfb; a headless weston crashed inside FLTK's own Wayland code during
+start-up (as did a minimal FLTK window), so there's no Wayland test run.
 
 ## Start-up time
 

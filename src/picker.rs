@@ -136,12 +136,13 @@ fn env_set(var: &str) -> bool {
     std::env::var_os(var).is_some_and(|v| !v.is_empty())
 }
 
-/// X11 unless built with the `wayland` feature and either asked for with
-/// `FLTK_BACKEND=wayland` or there's no X display at all.
+/// Which backend to try first. Without the `wayland` feature, X11. With it,
+/// native Wayland whenever there's a Wayland session, unless
+/// `FLTK_BACKEND=x11` asks for X11 (XWayland).
 fn choose_backend() -> Backend {
     if cfg!(feature = "wayland") {
         let asked = std::env::var("FLTK_BACKEND").unwrap_or_default();
-        if asked == "wayland" || (asked != "x11" && !env_set("DISPLAY") && env_set("WAYLAND_DISPLAY")) {
+        if asked == "wayland" || (asked != "x11" && env_set("WAYLAND_DISPLAY")) {
             return Backend::Wayland;
         }
     }
@@ -152,13 +153,13 @@ thread_local! {
     static DISPLAY_READY: RefCell<Option<Result<Backend, String>>> = const { RefCell::new(None) };
 }
 
-/// Connects to the display once per process.
+/// Connects to the display once per process, and says which backend FLTK
+/// ended up with.
 fn init_display() -> Result<Backend, String> {
     DISPLAY_READY.with(|r| {
         r.borrow_mut()
             .get_or_insert_with(|| {
-                let backend = choose_backend();
-                match backend {
+                match choose_backend() {
                     Backend::X11 => {
                         #[cfg(feature = "wayland")]
                         app::disable_wayland();
@@ -174,8 +175,10 @@ fn init_display() -> Result<Backend, String> {
                         }
                     }
                     Backend::Wayland => {
-                        if !env_set("WAYLAND_DISPLAY") {
-                            return Err("no Wayland display".into());
+                        // FLTK tries Wayland and falls back to X11 by itself
+                        // if it can't connect, so only rule out "neither".
+                        if !env_set("WAYLAND_DISPLAY") && !env_set("DISPLAY") {
+                            return Err("no Wayland or X display".into());
                         }
                     }
                 }
@@ -183,7 +186,12 @@ fn init_display() -> Result<Backend, String> {
                 // SAFETY: the default visual is fine for an FLTK window.
                 unsafe { app::open_display() };
                 trace::mark("display open");
-                Ok(backend)
+                // fl_display is only set once FLTK has opened an X display.
+                Ok(if x_display().is_null() {
+                    Backend::Wayland
+                } else {
+                    Backend::X11
+                })
             })
             .clone()
     })
