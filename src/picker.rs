@@ -22,7 +22,7 @@ use crate::browsers::{DEFAULT_BG, ICON_SIZE, SELECTED_BORDER};
 use crate::colour::{self, Rgb};
 use crate::config::Config;
 use crate::discover::{Targets, expand_user};
-use crate::launch::copy_external;
+use crate::launch::{TokenEnv, copy_external};
 use crate::matching::Decision;
 use crate::order::{picker_order, style_for};
 use crate::trace;
@@ -73,6 +73,7 @@ unsafe extern "C" {
     fn XRaiseWindow(d: *mut c_void, w: c_ulong) -> c_int;
     fn XSetInputFocus(d: *mut c_void, w: c_ulong, revert_to: c_int, time: c_ulong) -> c_int;
     fn XFlush(d: *mut c_void) -> c_int;
+    fn XGetWindowAttributes(d: *mut c_void, w: c_ulong, attrs: *mut XWindowAttributes) -> c_int;
 }
 
 unsafe extern "C" {
@@ -96,6 +97,34 @@ struct XClientMessageEvent {
     _pad: [c_long; 12],
 }
 
+/// `XWindowAttributes`; only `map_state` is read.
+#[repr(C)]
+struct XWindowAttributes {
+    x: c_int,
+    y: c_int,
+    width: c_int,
+    height: c_int,
+    border_width: c_int,
+    depth: c_int,
+    visual: *mut c_void,
+    root: c_ulong,
+    class: c_int,
+    bit_gravity: c_int,
+    win_gravity: c_int,
+    backing_store: c_int,
+    backing_planes: c_ulong,
+    backing_pixel: c_ulong,
+    save_under: c_int,
+    colormap: c_ulong,
+    map_installed: c_int,
+    map_state: c_int,
+    all_event_masks: c_long,
+    your_event_mask: c_long,
+    do_not_propagate_mask: c_long,
+    override_redirect: c_int,
+    screen: *mut c_void,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Backend {
     X11,
@@ -107,12 +136,13 @@ fn env_set(var: &str) -> bool {
     std::env::var_os(var).is_some_and(|v| !v.is_empty())
 }
 
-/// X11 unless built with the `wayland` feature and either asked for with
-/// `FLTK_BACKEND=wayland` or there's no X display at all.
+/// Which backend to try first. Without the `wayland` feature, X11. With it,
+/// native Wayland whenever there's a Wayland session, unless
+/// `FLTK_BACKEND=x11` asks for X11 (XWayland).
 fn choose_backend() -> Backend {
     if cfg!(feature = "wayland") {
         let asked = std::env::var("FLTK_BACKEND").unwrap_or_default();
-        if asked == "wayland" || (asked != "x11" && !env_set("DISPLAY") && env_set("WAYLAND_DISPLAY")) {
+        if asked == "wayland" || (asked != "x11" && env_set("WAYLAND_DISPLAY")) {
             return Backend::Wayland;
         }
     }
@@ -123,13 +153,13 @@ thread_local! {
     static DISPLAY_READY: RefCell<Option<Result<Backend, String>>> = const { RefCell::new(None) };
 }
 
-/// Connects to the display once per process.
+/// Connects to the display once per process, and says which backend FLTK
+/// ended up with.
 fn init_display() -> Result<Backend, String> {
     DISPLAY_READY.with(|r| {
         r.borrow_mut()
             .get_or_insert_with(|| {
-                let backend = choose_backend();
-                match backend {
+                match choose_backend() {
                     Backend::X11 => {
                         #[cfg(feature = "wayland")]
                         app::disable_wayland();
@@ -145,8 +175,10 @@ fn init_display() -> Result<Backend, String> {
                         }
                     }
                     Backend::Wayland => {
-                        if !env_set("WAYLAND_DISPLAY") {
-                            return Err("no Wayland display".into());
+                        // FLTK tries Wayland and falls back to X11 by itself
+                        // if it can't connect, so only rule out "neither".
+                        if !env_set("WAYLAND_DISPLAY") && !env_set("DISPLAY") {
+                            return Err("no Wayland or X display".into());
                         }
                     }
                 }
@@ -154,7 +186,12 @@ fn init_display() -> Result<Backend, String> {
                 // SAFETY: the default visual is fine for an FLTK window.
                 unsafe { app::open_display() };
                 trace::mark("display open");
-                Ok(backend)
+                // fl_display is only set once FLTK has opened an X display.
+                Ok(if x_display().is_null() {
+                    Backend::Wayland
+                } else {
+                    Backend::X11
+                })
             })
             .clone()
     })
@@ -196,13 +233,37 @@ fn x11_set_on_top(xid: c_ulong) {
     }
 }
 
-/// Tk's `raise` + `focus -force`.
-fn x11_raise_and_focus(xid: c_ulong) {
+/// Whether the window and all its ancestors are mapped.
+fn x11_viewable(d: *mut c_void, xid: c_ulong) -> bool {
+    // SAFETY: Xlib call on a live display; the struct is Xlib's layout.
+    unsafe {
+        let mut attrs: XWindowAttributes = std::mem::zeroed();
+        XGetWindowAttributes(d, xid, &mut attrs) != 0 && attrs.map_state == 2 /* IsViewable */
+    }
+}
+
+/// How often, and for how long, to wait for the window to become viewable.
+const FOCUS_POLL: f64 = 0.01;
+const FOCUS_TRIES: u32 = 100;
+
+/// Tk's `raise` + `focus -force`, once the window is viewable.
+///
+/// `XSetInputFocus` on a window that isn't viewable yet fails with
+/// `BadMatch`, which FLTK's error handler prints. A window manager or
+/// compositor (XWayland especially) may take a while to map the frame after
+/// `show()`, so poll until it's viewable rather than guessing a delay.
+fn x11_raise_and_focus(xid: c_ulong, tries_left: u32) {
     let d = x_display();
     if d.is_null() {
         return;
     }
-    // SAFETY: Xlib calls on a live display and our own mapped window.
+    if !x11_viewable(d, xid) {
+        if tries_left > 0 {
+            app::add_timeout3(FOCUS_POLL, move |_| x11_raise_and_focus(xid, tries_left - 1));
+        }
+        return;
+    }
+    // SAFETY: Xlib calls on a live display and our own viewable window.
     unsafe {
         XRaiseWindow(d, xid);
         XSetInputFocus(d, xid, 2 /* RevertToParent */, 0 /* CurrentTime */);
@@ -442,7 +503,7 @@ impl Row {
 struct State {
     rows: Vec<Row>,
     sel: usize,
-    result: Option<String>,
+    result: Option<Picked>,
     keymap: HashMap<String, usize>,
     above: Vec<TextBlock>,
     empty_note: Option<TextBlock>,
@@ -468,9 +529,67 @@ pub struct PickerArgs<'a> {
     pub errors: &'a [String],
 }
 
-/// Shows the picker and returns the chosen target id, or `None` if it was
-/// cancelled. `Err` if the window couldn't be shown at all.
-pub fn run_picker(a: &PickerArgs) -> Result<Option<String>, String> {
+/// The picked target, and what to tell its browser about activation.
+pub struct Picked {
+    pub id: String,
+    pub token: TokenEnv,
+}
+
+/// Activation on native Wayland: set up after the first frame.
+#[derive(Default)]
+struct Wl {
+    #[cfg(feature = "wayland")]
+    activation: Option<&'static crate::activation::Activation>,
+    /// Whether we presented the token we were started with.
+    used_token: bool,
+}
+
+impl Wl {
+    #[cfg_attr(not(feature = "wayland"), allow(unused_variables))]
+    fn token_for(&self, win: &Window) -> TokenEnv {
+        #[cfg(feature = "wayland")]
+        if let Some(a) = self.activation
+            && let Some(t) = a.new_token(wl_surface(win))
+        {
+            return TokenEnv::Token(t);
+        }
+        if self.used_token {
+            TokenEnv::Clear
+        } else {
+            TokenEnv::Inherit
+        }
+    }
+}
+
+#[cfg(feature = "wayland")]
+fn wl_surface(win: &Window) -> *mut c_void {
+    unsafe extern "C" {
+        /// cfltk: a window's handle to its `wl_surface` under Wayland.
+        fn resolve_raw_handle(handle: *mut c_void) -> *mut c_void;
+    }
+    // SAFETY: the window is shown, so its handle is a live wld_window.
+    unsafe { resolve_raw_handle(win.raw_handle()) }
+}
+
+/// Presents any token we were started with, and gets ready to make new ones.
+#[cfg(feature = "wayland")]
+fn wayland_activation(win: &Window) -> Wl {
+    let Some(a) = crate::activation::Activation::connect(app::display()) else {
+        return Wl::default();
+    };
+    let inbound = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
+    if !inbound.is_empty() {
+        a.activate(&inbound, wl_surface(win));
+    }
+    Wl {
+        activation: Some(a),
+        used_token: !inbound.is_empty(),
+    }
+}
+
+/// Shows the picker and returns the choice, or `None` if it was cancelled.
+/// `Err` if the window couldn't be shown at all.
+pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
     let backend = init_display()?;
     let (urls, dec) = (a.urls, a.dec);
     let ids = picker_order(a.cfg, a.targets, dec.choices.as_deref());
@@ -641,12 +760,25 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<String>, String> {
     }
 
     let urls_text = urls.join("\n");
+    let wl = Rc::new(RefCell::new(Wl::default()));
     {
         let state = state.clone();
+        let wl = wl.clone();
         win.handle(move |w, ev| {
+            #[cfg(feature = "wayland")]
+            if let Some(a) = wl.borrow().activation {
+                a.pump();
+            }
             let choose = |w: &mut Window, i: usize| {
+                // Before hiding: the token is for this window's key or click.
+                trace::mark("picked");
+                let token = wl.borrow().token_for(w);
+                trace::mark("activation token");
                 let mut st = state.borrow_mut();
-                st.result = Some(st.rows[i].id.clone());
+                st.result = Some(Picked {
+                    id: st.rows[i].id.clone(),
+                    token,
+                });
                 drop(st);
                 w.hide();
             };
@@ -757,13 +889,18 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<String>, String> {
     if backend == Backend::X11 {
         let xid = win.raw_handle() as c_ulong;
         x11_set_on_top(xid);
-        app::add_timeout3(0.03, move |_| x11_raise_and_focus(xid));
+        app::add_timeout3(0.03, move |_| x11_raise_and_focus(xid, FOCUS_TRIES));
     }
     win.wait_for_expose();
     app::flush();
     trace::mark("first frame");
     if trace::exit_after_first_frame() {
         return Ok(None);
+    }
+    #[cfg(feature = "wayland")]
+    if backend == Backend::Wayland {
+        *wl.borrow_mut() = wayland_activation(&win);
+        trace::mark("activation ready");
     }
 
     while win.shown() && app::wait() {}

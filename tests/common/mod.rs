@@ -76,6 +76,43 @@ impl Fixture {
         self.command(BIN).args(args).output().unwrap()
     }
 
+    pub fn run_env(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        let mut c = self.command(BIN);
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        c.args(args).output().unwrap()
+    }
+
+    /// Makes the fake browser also record its activation variables, as
+    /// `XDG_ACTIVATION_TOKEN|DESKTOP_STARTUP_ID|`, in `TESTDIR/token`. (Shell
+    /// builtins only: the CLI tests' PATH has nothing else.)
+    pub fn record_tokens(&self) {
+        std::fs::write(
+            self.bin().join("vivaldi"),
+            "#!/bin/sh\nprintf '%s|%s|' \"$XDG_ACTIVATION_TOKEN\" \"$DESKTOP_STARTUP_ID\" > \"$TESTDIR/token\"\n\
+             printf '%s\\n' \"$*\" >> \"$TESTDIR/launched\"\n",
+        )
+        .unwrap();
+    }
+
+    /// What `record_tokens` recorded, waiting briefly for it.
+    pub fn tokens(&self) -> Option<(String, String)> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let t = std::fs::read_to_string(self.root().join("token")).unwrap_or_default();
+            if let Some((a, rest)) = t.split_once('|')
+                && let Some((b, _)) = rest.split_once('|')
+            {
+                return Some((a.to_string(), b.to_string()));
+            }
+            if Instant::now() > deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     pub fn stdout(&self, args: &[&str]) -> String {
         String::from_utf8(self.run(args).stdout).unwrap()
     }

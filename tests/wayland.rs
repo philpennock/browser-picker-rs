@@ -1,0 +1,318 @@
+//! Native Wayland, each test in a headless sway of its own. Opt-in: needs
+//! `sway` and `wtype`, a build with the `wayland` feature, and
+//! `BROWSER_PICKER_SWAY_TESTS=1`:
+//!
+//! ```sh
+//! BROWSER_PICKER_SWAY_TESTS=1 cargo test --no-default-features --features wayland --test wayland
+//! ```
+//!
+//! The browser is a stand-in: `activation_probe` (an ignored test in this
+//! file, run by the others) shows a window on another workspace and presents
+//! whatever token the fake browser was started with, as a running browser
+//! does when asked to open a link.
+
+#![cfg(feature = "wayland")]
+
+mod common;
+use common::Fixture;
+
+#[allow(dead_code)]
+#[path = "../src/activation.rs"]
+mod activation;
+
+use std::io::{BufRead, BufReader};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+struct Sway {
+    child: Child,
+    runtime: tempfile::TempDir,
+    display: String,
+    ipc: PathBuf,
+}
+
+impl Sway {
+    fn start() -> Option<Sway> {
+        if std::env::var_os("BROWSER_PICKER_SWAY_TESTS").is_none_or(|v| v.is_empty()) {
+            eprintln!("note: BROWSER_PICKER_SWAY_TESTS not set; skipping Wayland tests");
+            return None;
+        }
+        let runtime = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let config = runtime.path().join("sway.conf");
+        // Switch to a window that presents a valid token: sway's default
+        // only marks it urgent.
+        std::fs::write(
+            &config,
+            "output HEADLESS-1 resolution 1280x800\nxwayland disable\nfocus_on_window_activation focus\n",
+        )
+        .unwrap();
+        let child = Command::new("sway")
+            .arg("-c")
+            .arg(&config)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", runtime.path())
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .env("WLR_BACKENDS", "headless")
+            .env("WLR_LIBINPUT_NO_DEVICES", "1")
+            .env("WLR_RENDERER", "pixman")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("sway");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let (display, ipc) = loop {
+            let names: Vec<String> = std::fs::read_dir(runtime.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            let display = names
+                .iter()
+                .find(|n| n.starts_with("wayland-") && !n.ends_with(".lock"));
+            let ipc = names.iter().find(|n| n.starts_with("sway-ipc."));
+            if let (Some(d), Some(i)) = (display, ipc) {
+                break (d.clone(), runtime.path().join(i));
+            }
+            assert!(Instant::now() < deadline, "sway didn't start");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        Some(Sway {
+            child,
+            runtime,
+            display,
+            ipc,
+        })
+    }
+
+    /// A command with this sway's Wayland and IPC sockets.
+    fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
+        let mut c = Command::new(program);
+        c.env("XDG_RUNTIME_DIR", self.runtime.path())
+            .env("WAYLAND_DISPLAY", &self.display)
+            .env("SWAYSOCK", &self.ipc)
+            .env_remove("DISPLAY");
+        c
+    }
+
+    fn msg(&self, args: &[&str]) -> serde_json::Value {
+        let out = self
+            .command("swaymsg")
+            .arg("--raw")
+            .args(args)
+            .output()
+            .expect("swaymsg");
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    fn focused_workspace(&self) -> String {
+        let ws = self.msg(&["-t", "get_workspaces"]);
+        ws.as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["focused"] == true)
+            .map(|w| w["name"].as_str().unwrap().to_string())
+            .unwrap_or_default()
+    }
+
+    /// Waits until a window with this app_id has the focus.
+    fn wait_for_focus(&self, app_id: &str) {
+        fn find(n: &serde_json::Value, app_id: &str) -> bool {
+            if n["app_id"] == app_id && n["focused"] == true {
+                return true;
+            }
+            ["nodes", "floating_nodes"].iter().any(|k| {
+                n[*k]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|c| find(c, app_id)))
+            })
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !find(&self.msg(&["-t", "get_tree"]), app_id) {
+            assert!(Instant::now() < deadline, "{app_id} never got the focus");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Presses a key. wtype brings its own virtual keyboard, so it waits a
+    /// moment for clients to set theirs up before pressing.
+    fn key(&self, k: &str) {
+        let ok = self
+            .command("wtype")
+            .args(["-s", "300", "-k", k])
+            .status()
+            .expect("wtype");
+        assert!(ok.success());
+    }
+
+    fn picker(&self, f: &Fixture, env: &[(&str, &str)]) -> Child {
+        let mut c = self.command(common::BIN);
+        c.env("HOME", f.home())
+            .env("PATH", format!("{}:/usr/bin:/bin", f.bin().display()))
+            .env("TESTDIR", f.root())
+            .args(["--ask", "https://example.org/page"])
+            .stdout(Stdio::null());
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        let child = c.spawn().unwrap();
+        self.wait_for_focus("browser-picker");
+        child
+    }
+
+    /// The stand-in browser window, on the current workspace: this test
+    /// binary, running only `activation_probe`.
+    fn probe(&self, token_file: &Path) -> Probe {
+        let mut child = self
+            .command(std::env::current_exe().unwrap())
+            .args([
+                "activation_probe",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(PROBE_VAR, token_file)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = BufReader::new(child.stdout.take().unwrap());
+        for line in out.lines() {
+            // libtest's "test activation_probe ... " comes first.
+            if line.unwrap().ends_with("probe ready") {
+                return Probe(child);
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("activation probe didn't start");
+    }
+}
+
+/// The stand-in browser, stopped when dropped.
+struct Probe(Child);
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Drop for Sway {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn wait_exit(mut c: Child) -> i32 {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(s) = c.try_wait().unwrap() {
+            return s.code().unwrap_or(-1);
+        }
+        if Instant::now() > deadline {
+            let _ = c.kill();
+            panic!("process didn't exit");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn picked_browser_is_raised_on_its_workspace() {
+    let Some(sway) = Sway::start() else { return };
+    let f = Fixture::new();
+    f.record_tokens();
+    sway.msg(&["workspace", "2"]);
+    let _probe = sway.probe(&f.root().join("token"));
+    sway.msg(&["workspace", "1"]);
+
+    let picker = sway.picker(&f, &[]);
+    sway.key("1");
+    assert_eq!(wait_exit(picker), 0);
+    let (token, startup_id) = f.tokens().expect("browser started");
+    assert!(!token.is_empty(), "no token for the browser");
+    assert_eq!(startup_id, token);
+
+    // The browser presents the token: its workspace comes forward.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while sway.focused_workspace() != "2" {
+        assert!(Instant::now() < deadline, "workspace 2 never came forward");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn token_we_were_given_is_used_not_passed_on() {
+    let Some(sway) = Sway::start() else { return };
+    let f = Fixture::new();
+    f.record_tokens();
+    let env = [("XDG_ACTIVATION_TOKEN", "stale"), ("DESKTOP_STARTUP_ID", "stale")];
+    let picker = sway.picker(&f, &env);
+    sway.key("1");
+    assert_eq!(wait_exit(picker), 0);
+    let (token, startup_id) = f.tokens().expect("browser started");
+    assert!(!token.is_empty() && token != "stale", "{token:?}");
+    assert_eq!(startup_id, token);
+}
+
+#[test]
+fn escape_cancels_on_wayland() {
+    let Some(sway) = Sway::start() else { return };
+    let f = Fixture::new();
+    let picker = sway.picker(&f, &[]);
+    sway.key("Escape");
+    assert_eq!(wait_exit(picker), 1);
+    assert!(f.launched(0).is_empty());
+}
+
+const PROBE_VAR: &str = "BROWSER_PICKER_TEST_PROBE";
+
+/// The stand-in browser: shows a window, prints "probe ready", then presents the
+/// token in the file named by `BROWSER_PICKER_TEST_PROBE` (the first
+/// `|`-separated field, as `Fixture::record_tokens` writes it). Does nothing
+/// when run as a test.
+#[test]
+#[ignore = "helper, run by the other tests"]
+fn activation_probe() {
+    use fltk::{app, prelude::*, window::Window};
+    use std::ffi::c_void;
+
+    let Some(file) = std::env::var_os(PROBE_VAR) else {
+        return;
+    };
+    unsafe extern "C" {
+        fn resolve_raw_handle(handle: *mut c_void) -> *mut c_void;
+    }
+    let _app = app::App::default();
+    let mut win = Window::new(0, 0, 300, 100, "activation probe");
+    win.set_xclass("activation-probe");
+    win.end();
+    win.show();
+    win.wait_for_expose();
+    let a = activation::Activation::connect(app::display()).expect("no xdg-activation");
+    // SAFETY: the window is shown.
+    let surface = unsafe { resolve_raw_handle(win.raw_handle()) };
+    println!("probe ready");
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        app::wait_for(0.02).unwrap();
+        if let Ok(t) = std::fs::read_to_string(&file)
+            && let Some((token, _)) = t.split_once('|')
+            && !token.is_empty()
+        {
+            a.activate(token, surface);
+            break;
+        }
+    }
+    // Stay up while the compositor acts on it.
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        app::wait_for(0.05).unwrap();
+    }
+}

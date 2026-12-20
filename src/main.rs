@@ -18,6 +18,8 @@ compile_error!(
     "FLTK's Wayland backend needs Pango/Cairo: build with --no-default-features --features wayland"
 );
 
+#[cfg(feature = "wayland")]
+mod activation;
 mod browsers;
 mod colour;
 mod config;
@@ -36,7 +38,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{Config, Unwrap, load_config};
 use crate::discover::{Targets, discover_targets};
-use crate::launch::{config_path, launch, log};
+use crate::launch::{TokenEnv, config_path, launch, log};
 use crate::matching::{Decision, decide, normalise};
 use crate::order::{picker_order, style_for};
 use crate::pyfmt::{repr, repr_list, shell_join, str_value};
@@ -392,6 +394,7 @@ fn run() -> i32 {
     errors.extend(bad.iter().map(|(b, _)| format!("ignored (not a web link): {b}")));
     trace::mark("decided");
 
+    let mut token = TokenEnv::Inherit;
     let (chosen, how) = match &first.target {
         Some(t) if a.mode != Mode::Ask && errors.is_empty() => (Some(t.clone()), first.reason.clone()),
         _ => {
@@ -403,7 +406,13 @@ fn run() -> i32 {
                 errors: &errors,
             };
             match picker::run_picker(&args) {
-                Ok(c) => (c, "picked".to_string()),
+                Ok(c) => {
+                    let chosen = c.map(|p| {
+                        token = p.token;
+                        p.id
+                    });
+                    (chosen, "picked".to_string())
+                }
                 Err(e) => {
                     // No display, or the toolkit failed: don't lose the click.
                     let order = picker_order(&cfg, &targets, first.choices.as_deref());
@@ -424,7 +433,7 @@ fn run() -> i32 {
     let Some(t) = targets.get(&chosen) else {
         return 1;
     };
-    if let Err(e) = launch(t, &open_urls) {
+    if let Err(e) = launch(t, &open_urls, &token) {
         picker::gui_error(&format!("Could not start {}: {e}", shell_join(&t.argv)));
         return 1;
     }

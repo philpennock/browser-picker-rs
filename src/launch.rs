@@ -40,13 +40,41 @@ fn apps_dir() -> PathBuf {
 /// Starts the browser detached: its own session, no inherited descriptors,
 /// stdio on /dev/null, never through a shell. Spawn failures (such as a
 /// missing executable) are returned.
-pub fn launch(t: &Target, urls: &[String]) -> std::io::Result<()> {
+/// What the browser is told about activation, in `XDG_ACTIVATION_TOKEN`
+/// and (as GLib does) `DESKTOP_STARTUP_ID`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub enum TokenEnv {
+    /// Whatever we were started with (no picker, or nothing to say).
+    #[default]
+    Inherit,
+    /// A token for the pick, so the browser's window can be raised.
+    #[cfg_attr(not(feature = "wayland"), allow(dead_code))]
+    Token(String),
+    /// The picker used up the token we were given: don't pass it on.
+    Clear,
+}
+
+pub fn launch(t: &Target, urls: &[String], token: &TokenEnv) -> std::io::Result<()> {
     let argv = t.command(urls);
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    const TOKEN_VARS: [&str; 2] = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"];
+    match token {
+        TokenEnv::Inherit => {}
+        TokenEnv::Token(t) => {
+            for v in TOKEN_VARS {
+                cmd.env(v, t);
+            }
+        }
+        TokenEnv::Clear => {
+            for v in TOKEN_VARS {
+                cmd.env_remove(v);
+            }
+        }
+    }
     // Descriptors other libraries opened without close-on-exec (such as a
     // display connection) mustn't leak into the browser. Mark them
     // close-on-exec rather than closing them: closing would also close the
