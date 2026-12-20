@@ -56,7 +56,7 @@ so run it from where the binary will live.
 | Feature | Default | What it does |
 |---|---|---|
 | `xft` | on | Text drawn with Xft. Pango is the FLTK default, but it brings ~30 more shared libraries and costs about 5 ms before the first frame. Xft doesn't shape complex scripts or lay out right-to-left text; Pango does. |
-| `wayland` | off | FLTK's native Wayland backend as well as X11. Needs Pango, so: `cargo build --release --no-default-features --features wayland` (plus `libpango1.0-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libgl1-mesa-dev`). |
+| `wayland` | off | FLTK's native Wayland backend as well as X11. Needs Pango, so: `cargo build --release --no-default-features --features wayland` (plus `libpango1.0-dev libwayland-dev wayland-protocols libxkbcommon-dev libgl1-mesa-dev`). |
 
 With `wayland` built in, the picker uses native Wayland whenever
 `WAYLAND_DISPLAY` is set, and falls back to X11 (XWayland) if it can't
@@ -64,6 +64,18 @@ connect. Set `FLTK_BACKEND=x11` to use XWayland anyway, which keeps the
 Python's behaviour: always on top, focus forced, placed at the pointer
 (where the X server knows it). Under native Wayland the compositor decides
 placement and focus, and the picker can't stay on top.
+
+FLTK's own build options are in
+[`cmake/fltk-options.cmake`](cmake/fltk-options.cmake), which
+[`.cargo/config.toml`](.cargo/config.toml) hands to `fltk-sys` as
+`CFLTK_TOOLCHAIN`. It turns off FLTK's D-Bus support, which the Wayland
+backend only uses to read the cursor theme. That leaves out libdbus (48
+shared libraries instead of 56) and two blocking calls at start-up; the
+pointer over the picker uses `$XCURSOR_THEME` and `$XCURSOR_SIZE` if both
+are set, else the default theme at size 24. CMake reads the file only
+when FLTK's build directory is first configured, so in a checkout built
+before it existed run `cargo clean -p fltk-sys` once; a test fails until
+you do.
 
 ### Activation tokens (native Wayland)
 
@@ -84,6 +96,25 @@ from another workspace, for a token tied to something the user just did
 Whether the compositor switches workspace is its decision: sway, for one,
 only marks the window urgent unless `focus_on_window_activation focus` is
 set. Getting the token takes well under a millisecond, after you pick.
+
+### Dark mode
+
+`appearance = "dark"` or `"light"` in rules.toml fixes the picker's look;
+the default, `"auto"`, follows the desktop's light/dark preference (GNOME,
+KDE and others publish it through the `xdg-desktop-portal` Settings
+interface). The question goes over the session bus on a thread of its own,
+started before the display connection, so a running portal's answer (a
+millisecond or two) costs nothing. With no answer within 20 ms of start,
+or no session bus at all, the picker is light. The D-Bus client is a
+hundred-odd lines in [`src/dbus.rs`](src/dbus.rs): one method call, no
+library.
+
+Rows keep the colours their styles give them. A styled `fg` without a `bg`
+is kept only if it still reads on the dark row colour (4.5:1 contrast);
+otherwise the row gets white text.
+
+The picker reads the preference once, as it opens: it doesn't change
+colour while open.
 
 ## Start-up time
 
@@ -151,6 +182,8 @@ Deliberate, and covered by tests (`KNOWN_DIFFERENCES` in
 - Empty entries in `$PATH` aren't searched (`shutil.which` treats them as
   the current directory).
 - `--list` and `--explain` exit quietly when their output pipe closes.
+- **New in rules.toml:** `appearance` (see [Dark mode](#dark-mode)). The
+  Python rejects it as an unknown key.
 
 Everything else, including `--list` and `--explain` output and every
 config error message, is checked against the Python by the parity tests.
@@ -166,8 +199,8 @@ cargo test
   `--list` output exactly. It needs Python 3.11+ (`BROWSER_PICKER_PYTHON`
   to choose one); without it, it's skipped with a note.
 - [`tests/cli.rs`](tests/cli.rs): config errors, hiding and ordering,
-  launching (with a fake `vivaldi`), logging, `--edit`, `--install` and
-  the command line.
+  launching (with a fake `vivaldi`), logging, `--edit`, `--install`, the
+  command line, and that the binary doesn't link libdbus.
 - [`tests/gui.rs`](tests/gui.rs) drives the window with xdotool. It's
   opt-in, since it types into whatever display it's given:
 
@@ -179,6 +212,8 @@ BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --test gui -- --test-threads=1
 
 It covers Enter on the suggestion, letter and number keys, arrows and Tab,
 Escape, the error banner, Ctrl+C copying, clicks, motion selecting a row,
+the dark and light palettes (sampling the window with ImageMagick's
+`import`),
 the browser starting in its own session with no inherited descriptors, and
 the bug the brief warns about: a window that opens with a row under a
 resting pointer keeps the suggested target selected. It also fails on any X
@@ -208,6 +243,7 @@ src/matching.rs   unwrapping, normalising, rule matching, decide()
 src/order.rs      picker order, hiding, styles
 src/picker.rs     the FLTK window (the only module that uses FLTK)
 src/activation.rs Wayland activation tokens, on FLTK's connection
+src/dbus.rs       just enough D-Bus to ask the portal for light or dark
 src/launch.rs     launching, the log, clipboard, --install, --edit
 src/fnmatch.rs    Python's fnmatchcase
 src/pyfmt.rs      Python-compatible repr() and shlex quoting for output

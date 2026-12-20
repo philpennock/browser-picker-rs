@@ -35,9 +35,8 @@ pub fn parse(s: &str) -> Option<Rgb> {
         })
 }
 
-/// Black or white, whichever reads better on `bg` (WCAG relative
-/// luminance above 0.179 gives black).
-pub fn contrast(bg: Rgb) -> Rgb {
+/// WCAG relative luminance, 0 (black) to 1 (white).
+fn luminance(c: Rgb) -> f64 {
     fn lin(c: u8) -> f64 {
         let c = f64::from(c) / 255.0;
         if c <= 0.04045 {
@@ -46,8 +45,23 @@ pub fn contrast(bg: Rgb) -> Rgb {
             ((c + 0.055) / 1.055).powf(2.4)
         }
     }
-    let lum = 0.2126 * lin(bg.0) + 0.7152 * lin(bg.1) + 0.0722 * lin(bg.2);
-    if lum > 0.179 { (0, 0, 0) } else { (255, 255, 255) }
+    0.2126 * lin(c.0) + 0.7152 * lin(c.1) + 0.0722 * lin(c.2)
+}
+
+/// Black or white, whichever reads better on `bg` (luminance above 0.179
+/// gives black).
+pub fn contrast(bg: Rgb) -> Rgb {
+    if luminance(bg) > 0.179 {
+        (0, 0, 0)
+    } else {
+        (255, 255, 255)
+    }
+}
+
+/// WCAG contrast ratio, 1 (none) to 21 (black on white).
+pub fn ratio(a: Rgb, b: Rgb) -> f64 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
 #[cfg(test)]
@@ -73,5 +87,12 @@ mod tests {
         assert_eq!(contrast((0x10, 0xb9, 0x81)), (0, 0, 0));
         assert_eq!(contrast((0xc6, 0x28, 0x28)), (255, 255, 255));
         assert_eq!(contrast((0xe6, 0xe6, 0xe6)), (0, 0, 0));
+    }
+
+    #[test]
+    fn contrast_ratios() {
+        assert!((ratio((0, 0, 0), (255, 255, 255)) - 21.0).abs() < 1e-9);
+        assert_eq!(ratio((9, 9, 9), (9, 9, 9)), 1.0);
+        assert!(ratio((0, 0, 0), (0x3a, 0x3a, 0x3a)) < 2.0);
     }
 }

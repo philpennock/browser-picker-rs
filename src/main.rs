@@ -23,6 +23,7 @@ mod activation;
 mod browsers;
 mod colour;
 mod config;
+mod dbus;
 mod discover;
 mod fnmatch;
 mod launch;

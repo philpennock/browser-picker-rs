@@ -11,6 +11,8 @@ use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_long, c_ulong, c_void};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use fltk::enums::{Color, Event, Font, Key, Shortcut};
 use fltk::image::SharedImage;
@@ -20,7 +22,7 @@ use fltk::{app, draw};
 
 use crate::browsers::{DEFAULT_BG, ICON_SIZE, SELECTED_BORDER};
 use crate::colour::{self, Rgb};
-use crate::config::Config;
+use crate::config::{Appearance, Config};
 use crate::discover::{Targets, expand_user};
 use crate::launch::{TokenEnv, copy_external};
 use crate::matching::Decision;
@@ -29,11 +31,87 @@ use crate::trace;
 
 // ---- Look -----------------------------------------------------------------
 
-const WINDOW_BG: Rgb = (0xd9, 0xd9, 0xd9); // Tk's default background
-const GREY_URL: Rgb = (0x66, 0x66, 0x66); // gray40
-const GREY_TEXT: Rgb = (0x73, 0x73, 0x73); // gray45
-const ERROR_RED: Rgb = (0xb0, 0x00, 0x20);
-const BLACK: Rgb = (0, 0, 0);
+/// The picker's own colours. Rows styled in rules.toml keep theirs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Palette {
+    window: Rgb,
+    text: Rgb,
+    /// The unwrapped link.
+    url_grey: Rgb,
+    /// The reason and the hint.
+    text_grey: Rgb,
+    error: Rgb,
+    /// Rows without a `bg` style.
+    row: Rgb,
+    selected: Rgb,
+}
+
+const LIGHT: Palette = Palette {
+    window: (0xd9, 0xd9, 0xd9), // Tk's default background
+    text: (0, 0, 0),
+    url_grey: (0x66, 0x66, 0x66),  // gray40
+    text_grey: (0x73, 0x73, 0x73), // gray45
+    error: (0xb0, 0x00, 0x20),
+    row: DEFAULT_BG,
+    selected: SELECTED_BORDER,
+};
+
+/// Every text colour keeps at least 4.5:1 contrast on `window`.
+const DARK: Palette = Palette {
+    window: (0x24, 0x24, 0x24),
+    text: (0xf2, 0xf2, 0xf2),
+    url_grey: (0xa8, 0xa8, 0xa8),
+    text_grey: (0x9c, 0x9c, 0x9c),
+    error: (0xff, 0x7b, 0x72),
+    row: (0x3a, 0x3a, 0x3a),
+    selected: (0xe8, 0xe8, 0xe8),
+};
+
+/// A row's text colour. A styled `fg` on the palette's own row colour was
+/// probably chosen for the light one: it's kept only if it still reads.
+fn row_fg(styled: Option<Rgb>, styled_bg: bool, bg: Rgb) -> Rgb {
+    match styled {
+        Some(fg) if styled_bg || colour::ratio(fg, bg) >= 4.5 => fg,
+        _ => colour::contrast(bg),
+    }
+}
+
+/// How long the picker waits for the desktop's answer before drawing in
+/// light: a portal that's running answers in a millisecond or two.
+const SCHEME_WAIT: Duration = Duration::from_millis(20);
+
+/// Asks the desktop for its light/dark preference, on a thread, so the
+/// answer arrives while the display connection is being set up.
+fn ask_colour_scheme(appearance: Appearance) -> Option<mpsc::Receiver<Option<u32>>> {
+    (appearance == Appearance::Auto).then(|| {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::dbus::colour_scheme(Duration::from_millis(250)));
+        });
+        rx
+    })
+}
+
+fn choose_palette(
+    appearance: Appearance,
+    answer: Option<mpsc::Receiver<Option<u32>>>,
+    asked: Instant,
+) -> Palette {
+    let (pal, why) = match appearance {
+        Appearance::Light => (LIGHT, "light (rules.toml)"),
+        Appearance::Dark => (DARK, "dark (rules.toml)"),
+        Appearance::Auto => {
+            let wait = SCHEME_WAIT.saturating_sub(asked.elapsed());
+            match answer.map(|rx| rx.recv_timeout(wait)) {
+                Some(Ok(Some(1))) => (DARK, "dark (desktop)"),
+                Some(Ok(Some(_))) => (LIGHT, "light (desktop)"),
+                _ => (LIGHT, "light (desktop didn't say)"),
+            }
+        }
+    };
+    trace::mark(&format!("appearance: {why}"));
+    pal
+}
 
 const FONT: Font = Font::Helvetica;
 const BOLD: Font = Font::HelveticaBold;
@@ -449,9 +527,9 @@ impl Row {
         2 * BORDER + 2 * ROW_PAD_X + 2 * number_width() + icons + label + 12
     }
 
-    fn draw(&self, x: i32, w: i32, selected: bool) {
+    fn draw(&self, x: i32, w: i32, selected: bool, pal: &Palette) {
         let y = self.y;
-        let frame = if selected { SELECTED_BORDER } else { WINDOW_BG };
+        let frame = if selected { pal.selected } else { pal.window };
         draw::draw_rect_fill(x, y, w, ROW_H, col(frame));
         draw::draw_rect_fill(
             x + BORDER,
@@ -590,7 +668,10 @@ fn wayland_activation(win: &Window) -> Wl {
 /// Shows the picker and returns the choice, or `None` if it was cancelled.
 /// `Err` if the window couldn't be shown at all.
 pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
+    let asked = Instant::now();
+    let scheme = ask_colour_scheme(a.cfg.appearance);
     let backend = init_display()?;
+    let pal = choose_palette(a.cfg.appearance, scheme, asked);
     let (urls, dec) = (a.urls, a.dec);
     let ids = picker_order(a.cfg, a.targets, dec.choices.as_deref());
 
@@ -610,20 +691,20 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
         y += b.height() + gap_after;
         above.push(b);
     };
-    push(&short(&shown, 300), MONO, MONO_SIZE, BLACK, 0, 0);
+    push(&short(&shown, 300), MONO, MONO_SIZE, pal.text, 0, 0);
     if urls.first().is_some_and(|u| *u != dec.match_url) {
         push(
             &format!("→ {}", short(&dec.match_url, 300)),
             MONO,
             MONO_SIZE,
-            GREY_URL,
+            pal.url_grey,
             0,
             0,
         );
     }
-    push(&dec.reason, FONT, FONT_SIZE, GREY_TEXT, 2, 6);
+    push(&dec.reason, FONT, FONT_SIZE, pal.text_grey, 2, 6);
     for e in a.errors {
-        push(&format!("⚠ {e}"), FONT, FONT_SIZE, ERROR_RED, 0, 0);
+        push(&format!("⚠ {e}"), FONT, FONT_SIZE, pal.error, 0, 0);
     }
     trace::mark("text laid out");
 
@@ -635,10 +716,9 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
         let Some(t) = a.targets.get(tid) else { continue };
         let st = style_for(a.cfg, t);
         let s = |k: &str| st.get(k).and_then(|v| v.as_str());
-        let bg = s("bg").and_then(colour::parse).unwrap_or(DEFAULT_BG);
-        let fg = s("fg")
-            .and_then(colour::parse)
-            .unwrap_or_else(|| colour::contrast(bg));
+        let styled_bg = s("bg").and_then(colour::parse);
+        let bg = styled_bg.unwrap_or(pal.row);
+        let fg = row_fg(s("fg").and_then(colour::parse), styled_bg.is_some(), bg);
         let key = s("key").map(str::to_lowercase);
         if let Some(k) = &key {
             keymap.insert(k.clone(), i);
@@ -680,14 +760,14 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
             "No browsers found. Check BROWSERS in src/browsers.rs.",
             FONT,
             FONT_SIZE,
-            ERROR_RED,
+            pal.error,
             y + 6,
         );
         y += 6 + b.height() + 6;
         b
     });
     y += 8;
-    let hint = TextBlock::new(HINT, FONT, FONT_SIZE, GREY_TEXT, y);
+    let hint = TextBlock::new(HINT, FONT, FONT_SIZE, pal.text_grey, y);
     y += hint.height() + PAD_Y;
 
     let content_w = above
@@ -737,7 +817,7 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
 
     let mut win = Window::new(x, y, width, height, "Open link with…");
     win.set_xclass("browser-picker");
-    win.set_color(col(WINDOW_BG));
+    win.set_color(col(pal.window));
     win.make_resizable(false);
     win.end();
 
@@ -745,12 +825,12 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
         let state = state.clone();
         win.draw(move |w| {
             let st = state.borrow();
-            draw::draw_rect_fill(0, 0, w.w(), w.h(), col(WINDOW_BG));
+            draw::draw_rect_fill(0, 0, w.w(), w.h(), col(pal.window));
             for b in &st.above {
                 b.draw(PAD_X);
             }
             for (i, r) in st.rows.iter().enumerate() {
-                r.draw(PAD_X, st.width - 2 * PAD_X, i == st.sel);
+                r.draw(PAD_X, st.width - 2 * PAD_X, i == st.sel, &pal);
             }
             if let Some(b) = &st.empty_note {
                 b.draw(PAD_X);
@@ -806,7 +886,7 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
                                 app::copy(&urls_text);
                                 let mut st = state.borrow_mut();
                                 let hint_y = st.hint.y;
-                                st.hint = TextBlock::new(COPIED_NOTE, FONT, FONT_SIZE, GREY_TEXT, hint_y);
+                                st.hint = TextBlock::new(COPIED_NOTE, FONT, FONT_SIZE, pal.text_grey, hint_y);
                                 let need = hint_y + st.hint.height() + PAD_Y;
                                 drop(st);
                                 if need > w.h() {
@@ -916,4 +996,62 @@ pub fn gui_error(text: &str) {
     }
     fltk::dialog::message_title_default("browser-picker");
     fltk::dialog::alert_default(&text.replace('@', "@@"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dark_palette_text_is_readable() {
+        for (name, c) in [
+            ("text", DARK.text),
+            ("url_grey", DARK.url_grey),
+            ("text_grey", DARK.text_grey),
+            ("error", DARK.error),
+        ] {
+            let r = colour::ratio(c, DARK.window);
+            assert!(r >= 4.5, "{name}: {r:.2}:1 on the window");
+        }
+        assert!(colour::ratio(colour::contrast(DARK.row), DARK.row) >= 4.5);
+    }
+
+    #[test]
+    fn configured_appearance_skips_the_desktop() {
+        let now = Instant::now();
+        assert_eq!(choose_palette(Appearance::Dark, None, now), DARK);
+        assert_eq!(choose_palette(Appearance::Light, None, now), LIGHT);
+        assert!(ask_colour_scheme(Appearance::Dark).is_none());
+    }
+
+    #[test]
+    fn auto_follows_the_desktop_or_falls_back_to_light() {
+        let answer = |v: Option<u32>| {
+            let (tx, rx) = mpsc::channel();
+            tx.send(v).unwrap();
+            Some(rx)
+        };
+        let now = Instant::now();
+        assert_eq!(choose_palette(Appearance::Auto, answer(Some(1)), now), DARK);
+        assert_eq!(choose_palette(Appearance::Auto, answer(Some(2)), now), LIGHT);
+        assert_eq!(choose_palette(Appearance::Auto, answer(Some(0)), now), LIGHT);
+        assert_eq!(choose_palette(Appearance::Auto, answer(None), now), LIGHT);
+        // A desktop that doesn't answer in time.
+        let (_tx, rx) = mpsc::channel();
+        let t = Instant::now();
+        assert_eq!(choose_palette(Appearance::Auto, Some(rx), t), LIGHT);
+        assert!(t.elapsed() < SCHEME_WAIT + Duration::from_millis(50));
+    }
+
+    #[test]
+    fn styled_fg_must_read_on_the_palette_row() {
+        let black = Some((0, 0, 0));
+        // Chosen with its own bg: kept, even if it's a poor choice.
+        assert_eq!(row_fg(black, true, (0x20, 0x20, 0x20)), (0, 0, 0));
+        // On the light row: reads, kept.
+        assert_eq!(row_fg(black, false, LIGHT.row), (0, 0, 0));
+        // On the dark row: unreadable, replaced.
+        assert_eq!(row_fg(black, false, DARK.row), (255, 255, 255));
+        assert_eq!(row_fg(None, false, DARK.row), (255, 255, 255));
+    }
 }

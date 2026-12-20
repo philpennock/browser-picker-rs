@@ -297,6 +297,19 @@ fn empty_target_is_an_error() {
     assert_eq!(errors(&f), ["rule 1: unknown target(s) ''"]);
 }
 
+#[test]
+fn appearance_is_checked() {
+    for ok in ["auto", "light", "dark"] {
+        let f = Fixture::with_rules(&format!("appearance = \"{ok}\"\n"));
+        assert!(errors(&f).is_empty(), "{ok}");
+    }
+    let f = Fixture::with_rules("appearance = \"dim\"\n");
+    assert_eq!(
+        errors(&f),
+        [r#"appearance: must be "auto", "light" or "dark", not 'dim'"#]
+    );
+}
+
 // ---- Launching (§10.5) -----------------------------------------------------
 
 #[test]
@@ -604,5 +617,20 @@ fn install_writes_desktop_entry() {
     assert!(
         stdout
             .contains("skipped (not installed): xdg-settings set default-web-browser browser-picker.desktop")
+    );
+}
+
+// ---- The build ---------------------------------------------------------------
+
+#[test]
+fn binary_does_not_link_libdbus() {
+    // FLTK's Wayland backend links libdbus unless cmake/fltk-options.cmake
+    // reached its build (via .cargo/config.toml). CMake reads that file only
+    // when FLTK's build directory is first configured.
+    let bin = std::fs::read(common::BIN).unwrap();
+    assert!(
+        !bin.windows(12).any(|w| w == b"libdbus-1.so"),
+        "the binary links libdbus: FLTK was configured without \
+         cmake/fltk-options.cmake. `cargo clean -p fltk-sys` and rebuild."
     );
 }

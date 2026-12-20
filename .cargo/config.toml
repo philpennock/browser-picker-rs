@@ -1,0 +1,3 @@
+[env]
+# FLTK build options; see the file. An already set CFLTK_TOOLCHAIN wins.
+CFLTK_TOOLCHAIN = { value = "cmake/fltk-options.cmake", relative = true }

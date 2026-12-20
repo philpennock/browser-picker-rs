@@ -129,6 +129,14 @@ impl Picker {
     }
 }
 
+/// A failed assertion mustn't leave a window open to cover later tests.
+impl Drop for Picker {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 const UNMATCHED: &str = "https://example.org/page";
 
 #[test]
@@ -311,6 +319,54 @@ fn ctrl_c_copies_and_closes() {
         String::from_utf8_lossy(&out.stdout),
         format!("{UNMATCHED}\nhttps://example.org/two")
     );
+}
+
+/// The colour of one pixel of the picker's client area, as `#rrggbb`.
+fn pixel(p: &Picker, x: i32, y: i32) -> String {
+    let out = Command::new("import")
+        .env("DISPLAY", &p.display)
+        .args([
+            "-window",
+            &p.window,
+            "-crop",
+            &format!("1x1+{x}+{y}"),
+            "-depth",
+            "8",
+            "txt:-",
+        ])
+        .output()
+        .expect("import (ImageMagick)");
+    let out = String::from_utf8_lossy(&out.stdout);
+    out.split_whitespace()
+        .find(|w| w.starts_with('#') && w.len() == 7)
+        .unwrap_or_else(|| panic!("no pixel in {out:?}"))
+        .to_lowercase()
+}
+
+#[test]
+fn appearance_picks_the_palette() {
+    let Some(d) = display() else { return };
+    if Command::new("import").arg("-version").output().is_err() {
+        eprintln!("note: no ImageMagick import; skipping");
+        return;
+    }
+    // `auto` with no session bus (the picker runs with a cleared
+    // environment) falls back to light.
+    for (appearance, bg) in [("dark", "#242424"), ("light", "#d9d9d9"), ("auto", "#d9d9d9")] {
+        let rules = format!("appearance = \"{appearance}\"\n{}", common::FIXTURE_RULES);
+        let f = Fixture::with_rules(&rules);
+        let p = Picker::open(&f, &d, &[UNMATCHED]);
+        // Polled: a capture can land before the first paint.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut seen = pixel(&p, 2, 2);
+        while seen != bg && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+            seen = pixel(&p, 2, 2);
+        }
+        assert_eq!(seen, bg, "window background for {appearance}");
+        p.key("Escape");
+        assert_eq!(p.wait(), 1);
+    }
 }
 
 #[test]
