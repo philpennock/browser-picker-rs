@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Send each clicked link to the right browser profile by rule, or ask with a small, fast picker window (Linux)"
 rust-version = "1.88"
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/philpennock/browser-picker-rs"
 readme = "README.md"
 keywords = ["browser", "profiles", "url-handler", "linux", "desktop"]

@@ -282,3 +282,11 @@ FLTK's build directory is first configured: after changing it, run `cargo
 clean -p fltk-sys`.
 
 Releases: see [RELEASING.md](RELEASING.md).
+
+## Licence
+
+Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE)
+or the [MIT licence](LICENSE-MIT), at your option. Unless you say
+otherwise, any contribution you submit for inclusion in this work, as
+defined in the Apache-2.0 licence, is dual-licensed as above, without any
+additional terms or conditions.
