@@ -39,9 +39,18 @@ pub enum Unwrap {
     Open,
 }
 
+/// Light or dark picker. `Auto` asks the desktop (over D-Bus).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Appearance {
+    Auto,
+    Light,
+    Dark,
+}
+
 #[derive(Debug)]
 pub struct Config {
     pub path: PathBuf,
+    pub appearance: Appearance,
     /// `None` is "ask".
     pub fallback: Option<String>,
     pub unwrap: Unwrap,
@@ -61,6 +70,7 @@ impl Config {
     fn empty(path: &Path) -> Self {
         Config {
             path: path.to_path_buf(),
+            appearance: Appearance::Auto,
             fallback: None,
             unwrap: Unwrap::Match,
             order: vec![],
@@ -78,7 +88,16 @@ impl Config {
     }
 }
 
-const TOP_KEYS: &[&str] = &["fallback", "unwrap", "order", "style", "rules", "log", "hide"];
+const TOP_KEYS: &[&str] = &[
+    "fallback",
+    "unwrap",
+    "order",
+    "style",
+    "rules",
+    "log",
+    "hide",
+    "appearance",
+];
 const RULE_KEYS: &[&str] = &[
     "note",
     "url",
@@ -205,6 +224,20 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
                 repr_value(v)
             ));
             Unwrap::Match
+        }
+    };
+
+    cfg.appearance = match data.get("appearance") {
+        None => Appearance::Auto,
+        Some(Value::String(s)) if s == "auto" => Appearance::Auto,
+        Some(Value::String(s)) if s == "light" => Appearance::Light,
+        Some(Value::String(s)) if s == "dark" => Appearance::Dark,
+        Some(v) => {
+            errs.push(format!(
+                "appearance: must be \"auto\", \"light\" or \"dark\", not {}",
+                repr_value(v)
+            ));
+            Appearance::Auto
         }
     };
 

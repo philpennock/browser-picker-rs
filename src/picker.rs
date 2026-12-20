@@ -11,6 +11,8 @@ use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_long, c_ulong, c_void};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use fltk::enums::{Color, Event, Font, Key, Shortcut};
 use fltk::image::SharedImage;
@@ -20,7 +22,8 @@ use fltk::{app, draw};
 
 use crate::browsers::{DEFAULT_BG, ICON_SIZE, SELECTED_BORDER};
 use crate::colour::{self, Rgb};
-use crate::config::Config;
+use crate::config::{Appearance, Config};
+use crate::dbus::Looks;
 use crate::discover::{Targets, expand_user};
 use crate::launch::{TokenEnv, copy_external};
 use crate::matching::Decision;
@@ -29,11 +32,130 @@ use crate::trace;
 
 // ---- Look -----------------------------------------------------------------
 
-const WINDOW_BG: Rgb = (0xd9, 0xd9, 0xd9); // Tk's default background
-const GREY_URL: Rgb = (0x66, 0x66, 0x66); // gray40
-const GREY_TEXT: Rgb = (0x73, 0x73, 0x73); // gray45
-const ERROR_RED: Rgb = (0xb0, 0x00, 0x20);
-const BLACK: Rgb = (0, 0, 0);
+/// The picker's own colours. Rows styled in rules.toml keep their `bg`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Palette {
+    window: Rgb,
+    text: Rgb,
+    /// The unwrapped link.
+    url_grey: Rgb,
+    /// The reason and the hint.
+    text_grey: Rgb,
+    error: Rgb,
+    /// Rows without a `bg` style.
+    row: Rgb,
+    selected: Rgb,
+    /// A line round every row (high contrast).
+    outline: Option<Rgb>,
+    /// A row's styled `fg` needs this contrast ratio with its `bg`, or the
+    /// row gets black or white text instead.
+    min_contrast: f64,
+}
+
+const LIGHT: Palette = Palette {
+    window: (0xd9, 0xd9, 0xd9), // Tk's default background
+    text: (0, 0, 0),
+    url_grey: (0x66, 0x66, 0x66),  // gray40
+    text_grey: (0x73, 0x73, 0x73), // gray45
+    error: (0xb0, 0x00, 0x20),
+    row: DEFAULT_BG,
+    selected: SELECTED_BORDER,
+    outline: None,
+    min_contrast: 4.5, // WCAG AA
+};
+
+/// Every text colour keeps at least 4.5:1 contrast on `window`.
+const DARK: Palette = Palette {
+    window: (0x24, 0x24, 0x24),
+    text: (0xf2, 0xf2, 0xf2),
+    url_grey: (0xa8, 0xa8, 0xa8),
+    text_grey: (0x9c, 0x9c, 0x9c),
+    error: (0xff, 0x7b, 0x72),
+    row: (0x3a, 0x3a, 0x3a),
+    selected: (0xe8, 0xe8, 0xe8),
+    outline: None,
+    min_contrast: 4.5,
+};
+
+/// High contrast: every text colour at least 7:1 (WCAG AAA), and rows
+/// outlined so their edges don't depend on colour.
+const HIGH_LIGHT: Palette = Palette {
+    window: (0xff, 0xff, 0xff),
+    text: (0, 0, 0),
+    url_grey: (0x33, 0x33, 0x33),
+    text_grey: (0x33, 0x33, 0x33),
+    error: (0xa0, 0x00, 0x00),
+    row: (0xff, 0xff, 0xff),
+    selected: (0, 0, 0),
+    outline: Some((0, 0, 0)),
+    min_contrast: 7.0,
+};
+
+const HIGH_DARK: Palette = Palette {
+    window: (0, 0, 0),
+    text: (0xff, 0xff, 0xff),
+    url_grey: (0xd6, 0xd6, 0xd6),
+    text_grey: (0xd6, 0xd6, 0xd6),
+    error: (0xff, 0x80, 0x80),
+    row: (0, 0, 0),
+    selected: (0xff, 0xff, 0xff),
+    outline: Some((0xff, 0xff, 0xff)),
+    min_contrast: 7.0,
+};
+
+/// A row's text colour: its styled `fg` if that reads on its `bg`, else
+/// black or white, whichever reads better. So one `fg` serves light, dark
+/// and high contrast, stepping aside where it wouldn't read.
+fn row_fg(styled: Option<Rgb>, bg: Rgb, pal: &Palette) -> Rgb {
+    match styled {
+        Some(fg) if colour::ratio(fg, bg) >= pal.min_contrast => fg,
+        _ => colour::contrast(bg),
+    }
+}
+
+/// How long the picker waits for the desktop's answer before going with
+/// the defaults: a portal that's running answers in a millisecond or two.
+const DESKTOP_WAIT: Duration = Duration::from_millis(20);
+
+/// Asks the desktop how apps should look, on a thread, so the answer
+/// arrives while the display connection is being set up. High contrast
+/// follows the desktop whatever `appearance` says, so this always asks.
+fn ask_desktop() -> mpsc::Receiver<Looks> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(crate::dbus::desktop_looks(Duration::from_millis(250)));
+    });
+    rx
+}
+
+fn choose_palette(appearance: Appearance, answer: &mpsc::Receiver<Looks>, asked: Instant) -> Palette {
+    let looks = answer
+        .recv_timeout(DESKTOP_WAIT.saturating_sub(asked.elapsed()))
+        .ok();
+    let desktop = looks.unwrap_or_default();
+    let (dark, why) = match appearance {
+        Appearance::Light => (false, "rules.toml"),
+        Appearance::Dark => (true, "rules.toml"),
+        Appearance::Auto if looks.is_none() => (false, "desktop didn't say"),
+        Appearance::Auto => (desktop.colour_scheme == Some(1), "desktop"),
+    };
+    let pal = match (dark, desktop.high_contrast) {
+        (false, false) => LIGHT,
+        (true, false) => DARK,
+        (false, true) => HIGH_LIGHT,
+        (true, true) => HIGH_DARK,
+    };
+    trace::mark(&format!(
+        "appearance: {} ({why}){}",
+        if dark { "dark" } else { "light" },
+        if desktop.high_contrast {
+            ", high contrast"
+        } else {
+            ""
+        }
+    ));
+    pal
+}
 
 const FONT: Font = Font::Helvetica;
 const BOLD: Font = Font::HelveticaBold;
@@ -449,10 +571,16 @@ impl Row {
         2 * BORDER + 2 * ROW_PAD_X + 2 * number_width() + icons + label + 12
     }
 
-    fn draw(&self, x: i32, w: i32, selected: bool) {
+    fn draw(&self, x: i32, w: i32, selected: bool, pal: &Palette) {
         let y = self.y;
-        let frame = if selected { SELECTED_BORDER } else { WINDOW_BG };
+        let frame = if selected { pal.selected } else { pal.window };
         draw::draw_rect_fill(x, y, w, ROW_H, col(frame));
+        if let (Some(line), false) = (pal.outline, selected) {
+            // Hugging the row, inside the selection frame's space.
+            let (o, h) = (BORDER - 1, ROW_H - 2 * BORDER + 2);
+            draw::set_draw_color(col(line));
+            draw::draw_rect(x + o, y + o, w - 2 * o, h);
+        }
         draw::draw_rect_fill(
             x + BORDER,
             y + BORDER,
@@ -590,7 +718,10 @@ fn wayland_activation(win: &Window) -> Wl {
 /// Shows the picker and returns the choice, or `None` if it was cancelled.
 /// `Err` if the window couldn't be shown at all.
 pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
+    let asked = Instant::now();
+    let desktop = ask_desktop();
     let backend = init_display()?;
+    let pal = choose_palette(a.cfg.appearance, &desktop, asked);
     let (urls, dec) = (a.urls, a.dec);
     let ids = picker_order(a.cfg, a.targets, dec.choices.as_deref());
 
@@ -610,20 +741,20 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
         y += b.height() + gap_after;
         above.push(b);
     };
-    push(&short(&shown, 300), MONO, MONO_SIZE, BLACK, 0, 0);
+    push(&short(&shown, 300), MONO, MONO_SIZE, pal.text, 0, 0);
     if urls.first().is_some_and(|u| *u != dec.match_url) {
         push(
             &format!("→ {}", short(&dec.match_url, 300)),
             MONO,
             MONO_SIZE,
-            GREY_URL,
+            pal.url_grey,
             0,
             0,
         );
     }
-    push(&dec.reason, FONT, FONT_SIZE, GREY_TEXT, 2, 6);
+    push(&dec.reason, FONT, FONT_SIZE, pal.text_grey, 2, 6);
     for e in a.errors {
-        push(&format!("⚠ {e}"), FONT, FONT_SIZE, ERROR_RED, 0, 0);
+        push(&format!("⚠ {e}"), FONT, FONT_SIZE, pal.error, 0, 0);
     }
     trace::mark("text laid out");
 
@@ -635,10 +766,8 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
         let Some(t) = a.targets.get(tid) else { continue };
         let st = style_for(a.cfg, t);
         let s = |k: &str| st.get(k).and_then(|v| v.as_str());
-        let bg = s("bg").and_then(colour::parse).unwrap_or(DEFAULT_BG);
-        let fg = s("fg")
-            .and_then(colour::parse)
-            .unwrap_or_else(|| colour::contrast(bg));
+        let bg = s("bg").and_then(colour::parse).unwrap_or(pal.row);
+        let fg = row_fg(s("fg").and_then(colour::parse), bg, &pal);
         let key = s("key").map(str::to_lowercase);
         if let Some(k) = &key {
             keymap.insert(k.clone(), i);
@@ -680,14 +809,14 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
             "No browsers found. Check BROWSERS in src/browsers.rs.",
             FONT,
             FONT_SIZE,
-            ERROR_RED,
+            pal.error,
             y + 6,
         );
         y += 6 + b.height() + 6;
         b
     });
     y += 8;
-    let hint = TextBlock::new(HINT, FONT, FONT_SIZE, GREY_TEXT, y);
+    let hint = TextBlock::new(HINT, FONT, FONT_SIZE, pal.text_grey, y);
     y += hint.height() + PAD_Y;
 
     let content_w = above
@@ -737,7 +866,7 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
 
     let mut win = Window::new(x, y, width, height, "Open link with…");
     win.set_xclass("browser-picker");
-    win.set_color(col(WINDOW_BG));
+    win.set_color(col(pal.window));
     win.make_resizable(false);
     win.end();
 
@@ -745,12 +874,12 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
         let state = state.clone();
         win.draw(move |w| {
             let st = state.borrow();
-            draw::draw_rect_fill(0, 0, w.w(), w.h(), col(WINDOW_BG));
+            draw::draw_rect_fill(0, 0, w.w(), w.h(), col(pal.window));
             for b in &st.above {
                 b.draw(PAD_X);
             }
             for (i, r) in st.rows.iter().enumerate() {
-                r.draw(PAD_X, st.width - 2 * PAD_X, i == st.sel);
+                r.draw(PAD_X, st.width - 2 * PAD_X, i == st.sel, &pal);
             }
             if let Some(b) = &st.empty_note {
                 b.draw(PAD_X);
@@ -806,7 +935,7 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
                                 app::copy(&urls_text);
                                 let mut st = state.borrow_mut();
                                 let hint_y = st.hint.y;
-                                st.hint = TextBlock::new(COPIED_NOTE, FONT, FONT_SIZE, GREY_TEXT, hint_y);
+                                st.hint = TextBlock::new(COPIED_NOTE, FONT, FONT_SIZE, pal.text_grey, hint_y);
                                 let need = hint_y + st.hint.height() + PAD_Y;
                                 drop(st);
                                 if need > w.h() {
@@ -916,4 +1045,87 @@ pub fn gui_error(text: &str) {
     }
     fltk::dialog::message_title_default("browser-picker");
     fltk::dialog::alert_default(&text.replace('@', "@@"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palette_text_is_readable() {
+        for (pal, min) in [(DARK, 4.5), (HIGH_LIGHT, 7.0), (HIGH_DARK, 7.0)] {
+            for (name, c) in [
+                ("text", pal.text),
+                ("url_grey", pal.url_grey),
+                ("text_grey", pal.text_grey),
+                ("error", pal.error),
+            ] {
+                let r = colour::ratio(c, pal.window);
+                assert!(r >= min, "{name}: {r:.2}:1 on {:?}", pal.window);
+            }
+            assert!(colour::ratio(colour::contrast(pal.row), pal.row) >= min);
+        }
+    }
+
+    fn answer(looks: Option<Looks>) -> mpsc::Receiver<Looks> {
+        let (tx, rx) = mpsc::channel();
+        if let Some(l) = looks {
+            tx.send(l).unwrap();
+        } else {
+            // A desktop that doesn't answer in time.
+            std::mem::forget(tx);
+        }
+        rx
+    }
+
+    fn looks(colour_scheme: Option<u32>, high_contrast: bool) -> Option<Looks> {
+        Some(Looks {
+            colour_scheme,
+            high_contrast,
+        })
+    }
+
+    #[test]
+    fn appearance_follows_rules_toml_then_the_desktop() {
+        use Appearance::*;
+        let now = Instant::now;
+        let cases = [
+            (Auto, looks(Some(1), false), DARK),
+            (Auto, looks(Some(2), false), LIGHT),
+            (Auto, looks(Some(0), false), LIGHT),
+            (Auto, looks(None, false), LIGHT),
+            (Auto, None, LIGHT),
+            // rules.toml beats the desktop's light or dark...
+            (Light, looks(Some(1), false), LIGHT),
+            (Dark, looks(Some(2), false), DARK),
+            (Dark, None, DARK),
+            // ...but high contrast always follows the desktop.
+            (Auto, looks(Some(1), true), HIGH_DARK),
+            (Auto, looks(None, true), HIGH_LIGHT),
+            (Light, looks(Some(1), true), HIGH_LIGHT),
+            (Dark, looks(Some(2), true), HIGH_DARK),
+        ];
+        for (appearance, desktop, want) in cases {
+            let got = choose_palette(appearance, &answer(desktop), now());
+            assert_eq!(got, want, "{appearance:?} with {desktop:?}");
+        }
+        let t = Instant::now();
+        choose_palette(Auto, &answer(None), t);
+        assert!(t.elapsed() < DESKTOP_WAIT + Duration::from_millis(50));
+    }
+
+    #[test]
+    fn styled_fg_is_kept_where_it_reads() {
+        let (black, white) = ((0, 0, 0), (255, 255, 255));
+        let green = (0x10, 0xb9, 0x81); // black 8.3:1, white 2.5:1
+        let (firebrick, pink) = ((0xb2, 0x22, 0x22), (0xff, 0xcc, 0xcc)); // 4.7:1
+        assert_eq!(row_fg(Some(black), LIGHT.row, &LIGHT), black);
+        // Set for the light row, unreadable on the dark one.
+        assert_eq!(row_fg(Some(black), DARK.row, &DARK), white);
+        assert_eq!(row_fg(Some(white), green, &LIGHT), black);
+        assert_eq!(row_fg(Some(pink), firebrick, &LIGHT), pink);
+        // High contrast asks more of it.
+        assert_eq!(row_fg(Some(pink), firebrick, &HIGH_LIGHT), white);
+        assert_eq!(row_fg(None, DARK.row, &DARK), white);
+    }
 }
