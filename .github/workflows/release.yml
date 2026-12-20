@@ -1,0 +1,44 @@
+# Publishes to crates.io when a version tag (v1.2.3) is pushed, using
+# crates.io Trusted Publishing: no API token is stored anywhere. See
+# RELEASING.md for the one-time setup.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    # Name this environment in the crate's Trusted Publishing settings, and
+    # give it required reviewers and a v* tag rule in GitHub.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # to exchange for a short-lived crates.io token
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake g++ libx11-dev libxext-dev \
+            libxft-dev libxinerama-dev libxcursor-dev libxrender-dev libxfixes-dev libfontconfig-dev
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: The tag matches Cargo.toml
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
+          if [ "$GITHUB_REF" != "refs/tags/v$version" ]; then
+            echo "::error::tag $GITHUB_REF, but Cargo.toml has version $version"
+            exit 1
+          fi
+      - run: cargo test --locked
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

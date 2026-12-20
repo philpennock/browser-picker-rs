@@ -14,7 +14,7 @@ use crate::browsers::{BROWSERS, HIDE};
 use crate::colour;
 use crate::discover::Targets;
 use crate::order::resolve_hidden;
-use crate::pyfmt::{repr, repr_value, str_value, truthy};
+use crate::quote::{repr, repr_value, str_value, truthy};
 
 #[derive(Debug)]
 pub struct Rule {

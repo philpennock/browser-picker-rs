@@ -1,214 +1,239 @@
 # browser-picker
 
-Registered as the desktop's http/https handler on Linux, `browser-picker`
-sends each clicked link straight to the right browser profile by rule, or
-shows a small window asking which profile to use. It always passes the
-profile explicitly, so Chromium's stale `last_used` profile is never
-consulted.
+If you keep work and personal life in separate browser profiles, every link
+you click elsewhere (chat, mail, a terminal) lands in whichever profile the
+browser last used. `browser-picker` fixes that on Linux: register it as
+the default browser, and it sends each link to the right profile by your
+rules, or asks with a small window that's there before you notice it
+and answers to one key press.
 
-This is a Rust port of the Python script in
-[`reference/browser-picker`](reference/browser-picker), which stays in the
-repository as the reference implementation and for the parity tests. The
-handoff brief is [`RUST-PORT-BRIEF.md`](RUST-PORT-BRIEF.md). The
-configuration file, its rules and the command line are the same.
+![The picker, light](docs/picker-light.png) ![The picker, dark](docs/picker-dark.png)
 
-```
-browser-picker [URL...]            normal use (what the desktop runs)
-browser-picker --ask URL...        always show the picker
-browser-picker --explain [URL...]  print the decision; open nothing
-browser-picker --list              list targets, styles, skipped browsers
-browser-picker --install           register as the default web browser
-browser-picker -e | --edit         open an editor on the rules file
-browser-picker --config PATH ...   use another rules file (any mode)
-```
+- **Rules** by URL pattern, host or regex: open in a given profile, or ask
+  with a short list and a suggested default.
+- **Fast:** the window is drawn under 20 ms after the program starts; a
+  link that matches a rule is handed to the browser in about 5 ms, with no
+  window at all.
+- **Keyboard first:** number keys, a letter per profile, arrows and Enter,
+  Escape to cancel, Ctrl+C to copy the link instead.
+- **Sees through redirect wrappers** (Google, Outlook Safe Links, Slack,
+  Facebook, YouTube), so rules match where the link really goes.
+- **Fits the desktop:** native Wayland or X11, follows dark mode and high
+  contrast, and hands the browser an activation token so its window comes
+  forward, even from another workspace.
+- **Careful with your links:** nothing is logged unless you ask, a link
+  can never become a browser option, and anything that isn't an http(s)
+  link is refused. See [Privacy and security](#privacy-and-security).
 
-Rules live in `~/.config/browser-picker/rules.toml`;
-[`reference/rules.toml`](reference/rules.toml) is a commented example. The
-browsers on offer are compiled in: edit the table in
-[`src/browsers.rs`](src/browsers.rs) and rebuild.
+Supported browsers: Vivaldi, Chrome and Firefox, each with all its
+profiles. Others are a few lines in [`src/browsers.rs`](src/browsers.rs);
+issues and pull requests are welcome.
 
-## Building and installing
+## Install
 
-FLTK is built from source as part of the build, so you need CMake, a C++
-compiler and the X11 development headers. On Debian or Ubuntu:
+FLTK, the toolkit, is compiled as part of the build, so you need CMake, a
+C++ compiler and the X11 headers. On Debian or Ubuntu:
 
 ```bash
 sudo apt install cmake g++ libx11-dev libxext-dev libxft-dev libxinerama-dev libxcursor-dev libxrender-dev libxfixes-dev libfontconfig-dev
 ```
 
 ```bash
-cargo build --release
+cargo install --locked browser-picker
+```
+
+Then make it the default browser. This writes a desktop entry pointing at
+the binary you run, so run the installed one:
+
+```bash
+~/.cargo/bin/browser-picker --install
+```
+
+It runs `xdg-settings` and `xdg-mime` for you, and says what it did. To
+undo it, choose another default browser in your desktop's settings.
+
+### Native Wayland
+
+The default build uses X11, which works everywhere through XWayland. For
+native Wayland (no XWayland, and activation tokens so the browser comes
+forward), build with the `wayland` feature. It needs Pango and the Wayland
+headers too:
+
+```bash
+sudo apt install libpango1.0-dev libwayland-dev wayland-protocols libxkbcommon-dev libgl1-mesa-dev
+```
+
+From a checkout of this repository, which also turns off FLTK's own D-Bus
+use (8 fewer shared libraries and two blocking calls at start-up):
+
+```bash
+cargo install --locked --path . --no-default-features --features wayland
+```
+
+From crates.io, the same FLTK option has to be passed by hand, as cargo
+doesn't read a crate's own build settings when installing it. Without it
+everything still works, just linked to libdbus:
+
+```bash
+printf 'set(FLTK_USE_DBUS OFF CACHE BOOL "" FORCE)\n' > "$HOME/fltk-no-dbus.cmake"
 ```
 
 ```bash
-install -m 755 target/release/browser-picker ~/.local/bin/
+CFLTK_TOOLCHAIN="$HOME/fltk-no-dbus.cmake" cargo install --locked browser-picker --no-default-features --features wayland
+```
+
+A Wayland build uses native Wayland when `WAYLAND_DISPLAY` is set and
+falls back to X11 otherwise. `FLTK_BACKEND=x11` forces X11, which can keep
+the picker on top and place it at the pointer; under Wayland the
+compositor decides those.
+
+## Configure
+
+```bash
+browser-picker --edit
+```
+
+opens `~/.config/browser-picker/rules.toml` in `$EDITOR`. Start from
+[`examples/rules.toml`](examples/rules.toml), which explains every setting
+in its comments. In short:
+
+```toml
+fallback = "ask"            # no rule matched: ask, or name a target
+
+[[rules]]
+url = "https://github.com/my-employer/*"
+target = "vivaldi/Work"
+
+[[rules]]
+host = "docs.google.com"
+ask = ["vivaldi/Work", "vivaldi/Personal"]
+suggest = "vivaldi/Work"
+
+[style."vivaldi/Work"]
+bg = "#10B981"
+key = "w"
+```
+
+Targets are `browser/profile name`. To see what it found, and what it
+would do with a link:
+
+```bash
+browser-picker --list
 ```
 
 ```bash
-~/.local/bin/browser-picker --install
+browser-picker --explain 'https://docs.google.com/document/d/x'
 ```
 
-`--install` writes the desktop entry pointing at the binary it was run as,
-so run it from where the binary will live.
+A mistake in the file never sends a link to the wrong place: every link
+then shows the picker, with the error at the top.
 
-### Features
+### Command line
 
-| Feature | Default | What it does |
-|---|---|---|
-| `xft` | on | Text drawn with Xft. Pango is the FLTK default, but it brings ~30 more shared libraries and costs about 5 ms before the first frame. Xft doesn't shape complex scripts or lay out right-to-left text; Pango does. |
-| `wayland` | off | FLTK's native Wayland backend as well as X11. Needs Pango, so: `cargo build --release --no-default-features --features wayland` (plus `libpango1.0-dev libwayland-dev wayland-protocols libxkbcommon-dev libgl1-mesa-dev`). |
-
-With `wayland` built in, the picker uses native Wayland whenever
-`WAYLAND_DISPLAY` is set, and falls back to X11 (XWayland) if it can't
-connect. Set `FLTK_BACKEND=x11` to use XWayland anyway, which keeps the
-Python's behaviour: always on top, focus forced, placed at the pointer
-(where the X server knows it). Under native Wayland the compositor decides
-placement and focus, and the picker can't stay on top.
-
-FLTK's own build options are in
-[`cmake/fltk-options.cmake`](cmake/fltk-options.cmake), which
-[`.cargo/config.toml`](.cargo/config.toml) hands to `fltk-sys` as
-`CFLTK_TOOLCHAIN`. It turns off FLTK's D-Bus support, which the Wayland
-backend only uses to read the cursor theme. That leaves out libdbus (48
-shared libraries instead of 56) and two blocking calls at start-up; the
-pointer over the picker uses `$XCURSOR_THEME` and `$XCURSOR_SIZE` if both
-are set, else the default theme at size 24. CMake reads the file only
-when FLTK's build directory is first configured, so in a checkout built
-before it existed run `cargo clean -p fltk-sys` once; a test fails until
-you do.
-
-### Activation tokens (native Wayland)
-
-A Wayland compositor only lets a window take focus, or brings it forward
-from another workspace, for a token tied to something the user just did
-(`xdg-activation-v1`). The picker uses them both ways:
-
-- **Picker:** if whatever opened the link passed `XDG_ACTIVATION_TOKEN`,
-  the picker presents it, so it gets the focus where the compositor would
-  otherwise only flag it (GNOME's "is ready" notification).
-- **Browser:** when you pick a target, the picker asks the compositor for a
-  token for that key press or click and starts the browser with it in
-  `XDG_ACTIVATION_TOKEN` and `DESKTOP_STARTUP_ID`. The browser presents it
-  for its window, so the compositor raises it, switching workspace if it's
-  on another one. When no picker shows (a rule matched), the browser gets
-  the token we were given, untouched.
-
-Whether the compositor switches workspace is its decision: sway, for one,
-only marks the window urgent unless `focus_on_window_activation focus` is
-set. Getting the token takes well under a millisecond, after you pick.
-
-### Dark mode and high contrast
-
-`appearance = "dark"` or `"light"` in rules.toml fixes the picker's look;
-the default, `"auto"`, follows the desktop's light/dark preference (GNOME,
-KDE and others publish it through the `xdg-desktop-portal` Settings
-interface). High contrast always follows the desktop: the portal's
-`contrast` setting, or GNOME's own high-contrast switch on older portals.
-It makes every text colour at least 7:1 against its background and
-outlines the rows, in light or dark.
-
-The questions go over the session bus on a thread of their own, started
-before the display connection, so a running portal's answer (a
-millisecond or two) costs nothing. With no answer within 20 ms of start,
-or no session bus at all, the picker is light, normal contrast. The D-Bus
-client is a couple of hundred lines in [`src/dbus.rs`](src/dbus.rs): a few
-method calls, no library. The picker reads the desktop once, as it opens.
-
-A style's `bg` is that target's colour in every appearance. Its `fg` is
-used where it reads on that `bg` (4.5:1, or 7:1 in high contrast);
-otherwise the row gets black or white text, whichever reads better. So one
-`fg` serves every appearance: `fg = "black"` without a `bg`, say, reads
-on the light row and gives way to white on the dark one.
-
-## Start-up time
-
-Measured in a 2-core VM under Xvfb + openbox, from starting the process to
-the window being visible (`tools/bench.sh`, 20 runs each, same config):
-
-| | median | min |
-|---|---|---|
-| Python 3.12 + Tk | 124 ms | 111 ms |
-| Rust + FLTK (Xft) | 30 ms | 24 ms |
-
-Inside the process (`BROWSER_PICKER_TRACE=1`), the first frame is drawn
-about 12 ms after `main` starts: ~3.5 ms connecting to the display, ~4 ms
-loading fonts, ~4 ms to map and draw the window. Rule-matched links never
-open a display connection: the browser is started under 1 ms after `main`,
-and a whole run takes about 4 ms.
-
-To measure on the real desktop:
-
-```bash
-BROWSER_PICKER_TRACE=1 browser-picker --ask https://example.org/
+```
+browser-picker [URL...]            what the desktop runs
+browser-picker --ask URL...        always show the picker
+browser-picker --explain [URL...]  print the decision; open nothing
+browser-picker --list              list targets, styles, skipped browsers
+browser-picker --install           register as the default web browser
+browser-picker -e | --edit         edit the rules file
+browser-picker --config PATH ...   use another rules file (any mode)
 ```
 
-```bash
-tools/bench.sh 20 target/release/browser-picker
-```
+With no link, the chosen browser opens a new tab or window.
 
-```bash
-tools/bench.sh 20 python3 reference/browser-picker
-```
+### Look
 
-`BROWSER_PICKER_TRACE=exit` closes the picker as soon as it has drawn, for
-timing whole runs.
+`appearance = "auto"` (the default) follows the desktop's dark-mode
+setting, read once from `xdg-desktop-portal` as the picker opens;
+`"light"` or `"dark"` fix it. High contrast always follows the desktop,
+and makes every text colour at least 7:1 against its background.
 
-## Differences from the Python
+A style's `bg` colours that row in every appearance. Its `fg` is used
+where it reads on that `bg`; otherwise the row gets black or white text,
+whichever reads better, so one `fg` serves light, dark and high contrast.
 
-Deliberate, and covered by tests (`KNOWN_DIFFERENCES` in
-[`tests/parity.rs`](tests/parity.rs) and the tests in
-[`tests/cli.rs`](tests/cli.rs)):
+### Wayland focus and workspaces
 
-- **Links are parsed the way browsers parse them** (the `url` crate, which
-  follows the WHATWG URL standard) instead of with `urlsplit`. So `.` and
-  `..` path segments are resolved, spaces and non-ASCII in the path and
-  query are percent-encoded before rules see them, and a backslash counts
-  as a slash in http(s) links (`https://evil.example\@github.com/` goes to
-  evil.example, and now matches as evil.example). IDNA uses UTS #46 rather
-  than IDNA 2003, which only matters for a few characters such as `ß`.
-- **A string that isn't a valid URL is not a link**: rejected like `ftp:`,
-  with `(not a valid link)` in `--explain`.
-- **Regexes** use the `regex` crate: no look-around or backreferences. Such
-  a pattern is reported as a bad regex, not silently dropped.
-- **Style values are checked**: a `bg` or `fg` that isn't a colour, or a
-  `label`, `icon` or `browser_icon` of the wrong type, is a config error
-  (so the picker shows it), where the Python fell back to defaults
-  silently. Colours are `#rgb`, `#rrggbb` (and the 12- and 16-bit forms) or
-  an X11 colour name, as Tk accepts on X11.
-- **A row's `fg` must read on its `bg`** (4.5:1, 7:1 in high contrast), or
-  black or white is used instead; the Python used it regardless.
-- **`target = ""`** (and an empty `suggest` or `ask` entry) is an unknown
-  target. The Python quietly treated it as "ask everything".
-- **Messages from libraries** (TOML syntax errors, regex errors, file
-  errors) are worded differently; the other config errors are identical.
-  TOML 1.1 syntax is accepted.
-- **The window** uses FLTK's fonts and looks a little different. It's
-  clamped to the monitor under the pointer rather than to the whole X
-  screen, and long URLs wrap mid-word instead of leaving a lone `→`.
-- Empty entries in `$PATH` aren't searched (`shutil.which` treats them as
-  the current directory).
-- `--list` and `--explain` exit quietly when their output pipe closes.
-- **New in rules.toml:** `appearance` (see [Dark mode](#dark-mode-and-high-contrast)). The
-  Python rejects it as an unknown key.
+Under Wayland a window only takes the focus, or comes forward from another
+workspace, with an activation token from something you just did. The
+picker uses one if whatever opened the link passed it, and asks for a
+fresh one for your key press or click to pass on to the browser. What the
+compositor does with it is its own policy: sway switches to the browser's
+workspace with `focus_on_window_activation focus` (otherwise it marks the
+window urgent), and some desktops show a "ready" notification instead.
 
-Everything else, including `--list` and `--explain` output and every
-config error message, is checked against the Python by the parity tests.
+## Privacy and security
 
-## Tests
+Links can carry private things, and they arrive from anywhere, so
+`browser-picker` treats them carefully:
+
+- **No network, no telemetry.** It talks to the display server, reads
+  three appearance settings over the session bus, and starts the browser.
+  Nothing else.
+- **No log unless you ask.** `log = true` records each decision (the
+  target, why, and the links) in `~/.local/state/browser-picker/log`,
+  readable only by you, rotated at 1 MB.
+- **Links stay off the terminal.** Refused links aren't echoed in error
+  messages, and `--explain` escapes control characters, so a crafted link
+  can't rewrite your terminal.
+- **A link is only ever a link.** Each is parsed the way browsers parse
+  them; anything but http and https is refused, and none can start with
+  `-`, so a link can't turn into a browser option. The desktop entry
+  passes links after `--` for the same reason.
+- **The session bus isn't trusted.** The D-Bus client is a few hundred
+  lines of its own, with no library. It accepts answers only from the
+  portal's current owner, bounds every read in size and time, and can't
+  be stalled: the worst a broken or hostile bus can do is leave the picker
+  in light mode.
+- **Ready for a sandbox.** Everything the picker needs (the log file, the
+  bus socket, the browser and clipboard programs) is found and opened
+  before the window is drawn. After that it uses only what it holds and
+  starts programs it already found. That is the point where OpenBSD's
+  `pledge` and `unveil`, or Landlock and seccomp on Linux, could take
+  everything else away. None is applied today; the tests check with
+  `strace` that nothing new is opened after that point.
+
+Like any program a desktop starts with a link, the browser receives the
+link on its command line, where other processes of yours can read it.
+
+Ctrl+C copies with `wl-copy`, `xclip` or `xsel` if one is installed, so
+the copy outlives the picker; without one the link stays on the clipboard
+only while the window is open, and the picker says so.
+
+## Troubleshooting
+
+- **Why did it open there?** `browser-picker --explain URL` shows the rule
+  that matched, the unwrapped link, and the target.
+- **A profile is missing.** `browser-picker --list` shows what was found,
+  and which browsers were skipped as not installed.
+- **No display** (from a terminal over SSH, say): the picker can't open, so
+  the suggested or first target is used and the reason is printed.
+- **Start-up timings:** `BROWSER_PICKER_TRACE=1 browser-picker --ask URL`
+  prints how long each step took.
+- **Cursor theme under Wayland:** set both `XCURSOR_THEME` and
+  `XCURSOR_SIZE`; otherwise it's the default theme at size 24.
+
+## Development
 
 ```bash
 cargo test
 ```
 
-- [`tests/parity.rs`](tests/parity.rs) runs the Python reference and the
-  Rust binary over the same links and configs and compares `--explain` and
-  `--list` output exactly. It needs Python 3.11+ (`BROWSER_PICKER_PYTHON`
-  to choose one); without it, it's skipped with a note.
-- [`tests/cli.rs`](tests/cli.rs): config errors, hiding and ordering,
-  launching (with a fake `vivaldi`), logging, `--edit`, `--install`, the
-  command line, and that the binary doesn't link libdbus.
-- [`tests/gui.rs`](tests/gui.rs) drives the window with xdotool. It's
-  opt-in, since it types into whatever display it's given:
+That runs everything that needs no display:
+
+- [`tests/cli.rs`](tests/cli.rs): config errors, ordering and hiding,
+  launching (with a stand-in `vivaldi`), logging and its permissions,
+  `--edit`, `--install`, the command line, hostile links.
+- [`tests/golden.rs`](tests/golden.rs) compares `--explain`, `--list` and
+  config-error output for a corpus of links and configs with the
+  transcripts in [`tests/golden/`](tests/golden). After an intended
+  change, re-record them with `BROWSER_PICKER_BLESS=1 cargo test --test
+  golden` and review the diff.
+- Unit tests, including a fake D-Bus peer that lies, trickles and stalls.
+
+The window tests are opt-in, since they type into the display they're
+given. On X11, with `xdotool`, ImageMagick and `strace`:
 
 ```bash
 Xvfb :99 -screen 0 1280x800x24 &
@@ -216,43 +241,44 @@ DISPLAY=:99 openbox &
 BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --test gui -- --test-threads=1
 ```
 
-It covers Enter on the suggestion, letter and number keys, arrows and Tab,
-Escape, the error banner, Ctrl+C copying, clicks, motion selecting a row,
-the dark and light palettes (sampling the window with ImageMagick's
-`import`),
-the browser starting in its own session with no inherited descriptors, and
-the bug the brief warns about: a window that opens with a row under a
-resting pointer keeps the suggested target selected. It also fails on any X
-error the picker prints, and runs one picker under its own Xvfb with a
-window manager that maps windows late, to check focus still arrives.
-
-- [`tests/wayland.rs`](tests/wayland.rs) runs the picker under native
-  Wayland, each test in a headless sway of its own, typing with `wtype`.
-  It's opt-in and needs a build with the `wayland` feature:
+Under Wayland, each test in a headless sway of its own, typing with
+`wtype`:
 
 ```bash
 BROWSER_PICKER_SWAY_TESTS=1 cargo test --no-default-features --features wayland --test wayland
 ```
 
-It checks that a picked browser presenting the picker's token is brought
-forward from another workspace, that a token we were given is used for the
-picker and not passed on, and that Escape cancels.
+They cover keys, clicks, pointer motion, both palettes, activation tokens
+across workspaces, descriptors not leaking into the browser or clipboard
+tool, and nothing being opened after start-up.
 
-## Source layout
+`tools/bench.sh` times whole runs from outside; `BROWSER_PICKER_TRACE=exit`
+closes the picker as soon as it has drawn, for timing.
+
+### Source layout
 
 ```
-src/main.rs       command line, --list, --explain, the main flow
-src/browsers.rs   the dispatch table: browsers, HIDE, redirectors, constants
-src/discover.rs   targets from Local State, profiles.ini and $PATH
-src/config.rs     rules.toml loading and checking (collects every error)
-src/matching.rs   unwrapping, normalising, rule matching, decide()
-src/order.rs      picker order, hiding, styles
-src/picker.rs     the FLTK window (the only module that uses FLTK)
-src/activation.rs Wayland activation tokens, on FLTK's connection
-src/dbus.rs       just enough D-Bus to ask the portal for light or dark
-src/launch.rs     launching, the log, clipboard, --install, --edit
-src/fnmatch.rs    Python's fnmatchcase
-src/pyfmt.rs      Python-compatible repr() and shlex quoting for output
-src/colour.rs     colour parsing; src/x11_colours.rs is the name table
-src/trace.rs      BROWSER_PICKER_TRACE timings
+src/main.rs        command line, --list, --explain, the main flow
+src/browsers.rs    the browsers, link wrappers and other built-in tables
+src/discover.rs    targets from Local State, profiles.ini and $PATH
+src/config.rs      rules.toml loading and checking (collects every error)
+src/matching.rs    unwrapping, normalising, rule matching
+src/order.rs       picker order, hiding, styles
+src/picker.rs      the window (the only module that uses FLTK)
+src/activation.rs  Wayland activation tokens, on FLTK's connection
+src/dbus.rs        just enough D-Bus to read the desktop's appearance
+src/launch.rs      starting the browser, the log, clipboard, --install, --edit
+src/fnmatch.rs     shell-style globs for url and host patterns
+src/quote.rs       quoting for output and error messages
+src/colour.rs      colour parsing; src/x11_colours.rs is the name table
+src/trace.rs       BROWSER_PICKER_TRACE timings
+cmake/             FLTK build options (see .cargo/config.toml)
 ```
+
+FLTK's build options live in
+[`cmake/fltk-options.cmake`](cmake/fltk-options.cmake), handed to the build
+by [`.cargo/config.toml`](.cargo/config.toml). CMake reads it only when
+FLTK's build directory is first configured: after changing it, run `cargo
+clean -p fltk-sys`.
+
+Releases: see [RELEASING.md](RELEASING.md).

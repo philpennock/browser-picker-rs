@@ -298,7 +298,7 @@ fn init_display() -> Result<Backend, String> {
                             let d = XOpenDisplay(std::ptr::null());
                             if d.is_null() {
                                 let name = std::env::var("DISPLAY").unwrap_or_default();
-                                return Err(format!("can't open display {}", crate::pyfmt::repr(&name)));
+                                return Err(format!("can't open display {}", crate::quote::repr(&name)));
                             }
                             fl_display = d;
                         }
@@ -1056,7 +1056,7 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
 /// Prints `summary`, and shows it with `detail` in a dialog if there's a
 /// display. Links go in `detail`: stderr often ends up in the journal.
 pub fn gui_error(summary: &str, detail: &str) {
-    eprintln!("browser-picker: {}", crate::pyfmt::printable(summary));
+    eprintln!("browser-picker: {}", crate::quote::printable(summary));
     let text = if detail.is_empty() {
         summary.to_string()
     } else {

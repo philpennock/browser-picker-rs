@@ -2,8 +2,22 @@
 name = "browser-picker"
 version = "0.1.0"
 edition = "2024"
-description = "Send each clicked link to the right browser profile, or ask"
+description = "Send each clicked link to the right browser profile by rule, or ask with a small, fast picker window (Linux)"
 rust-version = "1.88"
+repository = "https://github.com/philpennock/browser-picker-rs"
+readme = "README.md"
+keywords = ["browser", "profiles", "url-handler", "linux", "desktop"]
+categories = ["command-line-utilities", "gui"]
+# What goes to crates.io: the program, the example rules and the FLTK
+# build options. Tests and screenshots stay in the repository.
+include = [
+    "/src/**/*.rs",
+    "/cmake/fltk-options.cmake",
+    "/examples/rules.toml",
+    "/README.md",
+    "/LICENSE*",
+    "/Cargo.lock",
+]
 
 [dependencies]
 fltk = { version = "1.5.24", default-features = false }

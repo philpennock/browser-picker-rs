@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  X11_DEPS: >-
+    cmake g++ libx11-dev libxext-dev libxft-dev libxinerama-dev
+    libxcursor-dev libxrender-dev libxfixes-dev libfontconfig-dev
+    fonts-dejavu-core
+
+jobs:
+  x11:
+    name: X11 build, with window tests on Xvfb
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $X11_DEPS \
+            xvfb openbox xdotool x11-utils xclip imagemagick strace
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - name: Window tests
+        run: |
+          Xvfb :99 -screen 0 1280x800x24 &
+          sleep 1
+          DISPLAY=:99 openbox &
+          sleep 1
+          BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --locked --test gui -- --test-threads=1
+      - name: The crate as published builds
+        run: cargo package --locked
+
+  wayland:
+    name: Wayland build, with window tests in headless sway
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $X11_DEPS \
+            libpango1.0-dev libwayland-dev wayland-protocols libxkbcommon-dev \
+            libgl1-mesa-dev sway wtype strace
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - run: cargo clippy --locked --no-default-features --features wayland --all-targets -- -D warnings
+      - run: BROWSER_PICKER_SWAY_TESTS=1 cargo test --locked --no-default-features --features wayland
