@@ -1,0 +1,589 @@
+//! Behaviour from the port brief (§10.3–10.5), checked against the Rust
+//! binary alone: config errors, hiding and ordering, launching, logging and
+//! the command line. The fixture has no DISPLAY, so wherever the picker
+//! would be shown the program falls back to the suggested or first target
+//! and says so on stderr.
+
+mod common;
+use common::{Fixture, rules_with};
+
+/// Target ids in the order `--list` shows them, hidden ones marked.
+fn listed(f: &Fixture) -> Vec<String> {
+    f.stdout(&["--list"])
+        .lines()
+        .filter_map(|l| {
+            let l = l.strip_prefix("  '")?;
+            let (id, rest) = l.split_once('\'')?;
+            Some(if rest.contains("[hidden]") {
+                format!("{id} [hidden]")
+            } else {
+                id.to_string()
+            })
+        })
+        .collect()
+}
+
+fn errors(f: &Fixture) -> Vec<String> {
+    f.stdout(&["--list"])
+        .lines()
+        .filter_map(|l| l.strip_prefix("  config error: ").map(String::from))
+        .collect()
+}
+
+// ---- Discovery, order and hiding (§10.1, §10.4) -----------------------------
+
+#[test]
+fn discovery_order() {
+    let f = Fixture::with_rules("");
+    assert_eq!(
+        listed(&f),
+        [
+            "vivaldi/Personal",
+            "vivaldi/Work",
+            "vivaldi/Consulting",
+            "vivaldi/Old Test",
+            "vivaldi/Banking",
+            "vivaldi/Social"
+        ]
+    );
+}
+
+#[test]
+fn sample_order_with_nothing_hidden() {
+    let f = Fixture::new();
+    assert_eq!(
+        listed(&f),
+        [
+            "vivaldi/Work",
+            "vivaldi/Consulting",
+            "vivaldi/Personal",
+            "vivaldi/Old Test",
+            "vivaldi/Banking",
+            "vivaldi/Social"
+        ]
+    );
+    assert!(errors(&f).is_empty());
+}
+
+#[test]
+fn hide_pattern_spares_mentioned_targets() {
+    let f = Fixture::with_rules(&rules_with(&[("hide", "[\"vivaldi/*\"]")]));
+    assert_eq!(
+        listed(&f),
+        [
+            "vivaldi/Work",
+            "vivaldi/Consulting",
+            "vivaldi/Personal",
+            "vivaldi/Banking",
+            "vivaldi/Social",
+            "vivaldi/Old Test [hidden]"
+        ]
+    );
+    // Banking is a rule's target in the fixture, so it stays; Social
+    // Social has a style and a rule; Old Test is mentioned nowhere.
+}
+
+#[test]
+fn hide_pattern_spares_rule_targets() {
+    // Only rules mention Banking in the fixture; take those out and it hides.
+    let rules = rules_with(&[("hide", "[\"vivaldi/*\"]")]);
+    let without = rules.replace("\"vivaldi/Banking\"", "\"vivaldi/Personal\"");
+    assert!(listed(&Fixture::with_rules(&without)).contains(&"vivaldi/Banking [hidden]".to_string()));
+    assert!(listed(&Fixture::with_rules(&rules)).contains(&"vivaldi/Banking".to_string()));
+}
+
+#[test]
+fn exact_hide_wins_and_unknown_is_an_error() {
+    let f = Fixture::with_rules(&rules_with(&[(
+        "hide",
+        "[\"vivaldi/*\", \"vivaldi/Personal\", \"vivaldi/Nope\"]",
+    )]));
+    let l = listed(&f);
+    assert!(l.contains(&"vivaldi/Personal [hidden]".to_string()), "{l:?}");
+    assert_eq!(errors(&f), ["hide: unknown target 'vivaldi/Nope'"]);
+}
+
+#[test]
+fn order_patterns() {
+    let f = Fixture::with_rules(&rules_with(&[(
+        "order",
+        "[\"*/Old*\", \"vivaldi/Work\", \"vivaldi/*\", \"firefox/*\", \"vivaldi/Nope\"]",
+    )]));
+    assert_eq!(
+        listed(&f),
+        [
+            "vivaldi/Old Test",
+            "vivaldi/Work",
+            "vivaldi/Personal",
+            "vivaldi/Consulting",
+            "vivaldi/Banking",
+            "vivaldi/Social"
+        ]
+    );
+    assert_eq!(errors(&f), ["order: unknown target 'vivaldi/Nope'"]);
+}
+
+// ---- Decisions from the fixture's rules ---------------------------------------
+
+fn decision(f: &Fixture, url: &str) -> String {
+    let out = f.stdout(&["--explain", url]);
+    let reason = out
+        .lines()
+        .find_map(|l| l.strip_prefix("decision:   "))
+        .unwrap_or("");
+    let action = out
+        .lines()
+        .find_map(|l| l.strip_prefix("action:     "))
+        .unwrap_or("");
+    format!("{reason} => {action}")
+}
+
+#[test]
+fn fixture_rule_decisions() {
+    let f = Fixture::new();
+    let cases = [
+        (
+            "https://github.com/examplecorp/widget-server/pull/12",
+            "rule 1: Work GitHub orgs => open in 'vivaldi/Work'",
+        ),
+        (
+            "https://github.com/ExampleCorp",
+            "rule 1: Work GitHub orgs => open in 'vivaldi/Work'",
+        ),
+        ("https://github.com/ExampleCorpElse/x", "no rule matched => ask"),
+        (
+            "https://github.com@evil.example/ExampleCorp/x",
+            "no rule matched => ask",
+        ),
+        (
+            "https://github.com/myname/dotfiles",
+            "rule 2: Consulting GitHub orgs => open in 'vivaldi/Consulting'",
+        ),
+        (
+            "https://WWW.Example-Corp.COM:443/",
+            "rule 3: Work sites and SaaS => open in 'vivaldi/Work'",
+        ),
+        ("https://example-corp.com.evil.example/", "no rule matched => ask"),
+        (
+            "https://old.reddit.com/r/rust",
+            "rule 4: Social media => open in 'vivaldi/Social'",
+        ),
+        (
+            "https://m.youtube.com/watch?v=1",
+            "rule 5: Video, signed in => open in 'vivaldi/Personal'",
+        ),
+        ("https://youtube.com/watch?v=1", "no rule matched => ask"),
+        (
+            "https://docs.google.com/document/d/1",
+            "rule 6: Google Docs: could be either account => ask limited to ['vivaldi/Work', 'vivaldi/Personal'], 'vivaldi/Work' preselected",
+        ),
+        (
+            "https://example.net/ABC",
+            "rule 7: Case-sensitive regex => open in 'vivaldi/Banking'",
+        ),
+        ("https://example.net/abc", "no rule matched => ask"),
+        (
+            "https://intranet.example/admin/users",
+            "rule 8 => ask, 'vivaldi/Consulting' preselected",
+        ),
+        ("https://intranet.example/home", "no rule matched => ask"),
+        ("https://other.example/admin/users", "no rule matched => ask"),
+        (
+            "https://BANK.example/login",
+            "rule 9: Bank => open in 'vivaldi/Banking'",
+        ),
+        (
+            "https://www.bank.example/",
+            "rule 9: Bank => open in 'vivaldi/Banking'",
+        ),
+        ("https://bank.example.evil.example/", "no rule matched => ask"),
+        (
+            "https://shop.example/order/123",
+            "rule 10: Shop orders: either account, no suggestion => ask limited to ['vivaldi/Personal', 'vivaldi/Banking']",
+        ),
+        ("https://shop.example/order/abc", "no rule matched => ask"),
+        (
+            "https://A.example/x",
+            "rule 11: One-letter hosts => open in 'vivaldi/Personal'",
+        ),
+        ("https://ab.example/x", "no rule matched => ask"),
+    ];
+    for (url, want) in cases {
+        assert_eq!(decision(&f, url), want, "{url}");
+    }
+    assert!(errors(&f).is_empty(), "{:?}", errors(&f));
+}
+
+#[test]
+fn ask_list_without_suggestion_uses_picker_order() {
+    // No display, so the first of the limited picker's rows is used.
+    let f = Fixture::new();
+    let out = f.run(&["https://shop.example/order/42"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("used 'vivaldi/Personal'"));
+    assert_eq!(
+        f.launched(1),
+        ["--profile-directory=Default -- https://shop.example/order/42"]
+    );
+}
+
+// ---- Config errors (§10.3) ---------------------------------------------------
+
+#[test]
+fn unknown_fallback_behaves_as_ask() {
+    let f = Fixture::with_rules(&rules_with(&[("fallback", "\"vivaldi/Nope\"")]));
+    assert_eq!(errors(&f), ["fallback: unknown target 'vivaldi/Nope'"]);
+    let out = f.stdout(&["--explain", "https://example.org/"]);
+    assert!(
+        out.contains("decision:   no rule matched\naction:     ask"),
+        "{out}"
+    );
+}
+
+#[test]
+fn wrong_case_target_skips_the_rule() {
+    let rules = common::FIXTURE_RULES.replacen("target = \"vivaldi/Work\"", "target = \"vivaldi/work\"", 1);
+    let f = Fixture::with_rules(&rules);
+    assert_eq!(
+        errors(&f),
+        ["rule 1 (Work GitHub orgs): unknown target(s) 'vivaldi/work'"]
+    );
+    let out = f.stdout(&["--explain", "https://github.com/example-oss/x"]);
+    assert!(out.contains("no rule matched"), "{out}");
+}
+
+#[test]
+fn syntax_and_regex_errors_are_reported() {
+    let f = Fixture::with_rules("fallback = \n");
+    let e = errors(&f);
+    assert_eq!(e.len(), 1);
+    assert!(
+        e[0].contains("rules.toml: ") && e[0].contains("(at line 1, column"),
+        "{e:?}"
+    );
+
+    let f = Fixture::with_rules("[[rules]]\nregex = '(unclosed'\ntarget = \"vivaldi/Work\"\n");
+    let e = errors(&f);
+    assert_eq!(e.len(), 1);
+    assert!(e[0].starts_with("rule 1: bad regex: "), "{e:?}");
+    assert!(!e[0].contains('\n'));
+
+    // Look-around isn't supported by the regex crate: reported, not ignored.
+    let f = Fixture::with_rules("[[rules]]\nregex = '^https://(?!x)'\ntarget = \"vivaldi/Work\"\n");
+    assert!(errors(&f)[0].starts_with("rule 1: bad regex: "));
+}
+
+#[test]
+fn style_values_are_checked() {
+    // Stricter than the Python, which silently ignored these.
+    let f = Fixture::with_rules(
+        "[style.\"vivaldi/Work\"]\nbg = \"#12345\"\nfg = \"not a colour\"\nlabel = 3\nbrowser_icon = \"no\"\n\
+         [style.\"vivaldi/Banking\"]\nbg = \"light blue\"\nfg = \"#fff\"\n",
+    );
+    assert_eq!(
+        errors(&f),
+        [
+            "style.'vivaldi/Work': bg: unknown colour '#12345'",
+            "style.'vivaldi/Work': fg: unknown colour 'not a colour'",
+            "style.'vivaldi/Work': label must be a string",
+            "style.'vivaldi/Work': browser_icon must be true or false",
+        ]
+    );
+}
+
+#[test]
+fn empty_target_is_an_error() {
+    // The Python quietly treated target = "" as "ask everything".
+    let f = Fixture::with_rules("[[rules]]\nhost = \"x.example\"\ntarget = \"\"\n");
+    assert_eq!(errors(&f), ["rule 1: unknown target(s) ''"]);
+}
+
+// ---- Launching (§10.5) -----------------------------------------------------
+
+#[test]
+fn rule_match_opens_directly() {
+    let f = Fixture::new();
+    let out = f.run(&["https://github.com/example-oss/widget-server"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        f.launched(1),
+        ["--profile-directory=Profile 1 -- https://github.com/example-oss/widget-server"]
+    );
+    let log = f.log();
+    assert!(
+        log.trim_end().ends_with(
+            "'vivaldi/Work' (rule 1: Work GitHub orgs) ['https://github.com/example-oss/widget-server']"
+        ),
+        "{log}"
+    );
+    assert!(
+        log.as_bytes()[..19].iter().filter(|b| b.is_ascii_digit()).count() == 14,
+        "{log}"
+    );
+}
+
+#[test]
+fn no_link_opens_new_tab_url() {
+    // No display: the picker can't open, so the first target is used.
+    let f = Fixture::new();
+    let out = f.run(&[]);
+    assert_eq!(out.status.code(), Some(0));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("picker failed") && err.contains("used 'vivaldi/Work'"),
+        "{err}"
+    );
+    assert_eq!(
+        f.launched(1),
+        ["--profile-directory=Profile 1 -- vivaldi://startpage"]
+    );
+}
+
+#[test]
+fn no_link_asks_even_with_a_fallback_target() {
+    let f = Fixture::with_rules(&rules_with(&[("fallback", "\"vivaldi/Banking\"")]));
+    let err = String::from_utf8_lossy(&f.run(&[]).stderr).into_owned();
+    assert!(err.contains("picker failed"), "{err}");
+    // ...but a link with no rule goes straight to the fallback.
+    let out = f.run(&["https://example.org/"]);
+    assert!(out.stderr.is_empty());
+    assert_eq!(
+        f.launched(2),
+        [
+            "--profile-directory=Profile 1 -- vivaldi://startpage",
+            "--profile-directory=Profile 4 -- https://example.org/"
+        ]
+    );
+}
+
+#[test]
+fn ask_rule_falls_back_to_suggestion() {
+    let f = Fixture::new();
+    let out = f.run(&["https://docs.google.com/document/d/1"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        f.launched(1),
+        ["--profile-directory=Profile 1 -- https://docs.google.com/document/d/1"]
+    );
+}
+
+#[test]
+fn config_errors_force_the_picker() {
+    let f = Fixture::with_rules(&format!("bogus = 1\n{}", common::FIXTURE_RULES));
+    let out = f.run(&["https://github.com/example-oss/x"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("picker failed"), "{err}");
+    assert!(f.log().contains("(picker failed"));
+}
+
+#[test]
+fn ask_flag_forces_the_picker() {
+    let f = Fixture::new();
+    let out = f.run(&["--ask", "https://www.reddit.com/"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    // The rule's target is still the suggestion.
+    assert!(err.contains("used 'vivaldi/Social'"), "{err}");
+}
+
+#[test]
+fn unwrap_open_opens_the_destination() {
+    let link = "https://www.google.com/url?q=https%3A%2F%2Fold.reddit.com%2Fr%2Frust&sa=D";
+    let f = Fixture::new();
+    f.run(&[link]);
+    assert_eq!(
+        f.launched(1),
+        [format!("--profile-directory=Profile 10 -- {link}")]
+    );
+
+    let f = Fixture::with_rules(&rules_with(&[("unwrap", "\"open\"")]));
+    f.run(&[link]);
+    assert_eq!(
+        f.launched(1),
+        ["--profile-directory=Profile 10 -- https://old.reddit.com/r/rust"]
+    );
+
+    let f = Fixture::with_rules(&rules_with(&[("unwrap", "\"off\"")]));
+    let out = f.run(&[link]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("picker failed"));
+}
+
+#[test]
+fn several_links() {
+    let f = Fixture::new();
+    f.run(&["https://github.com/example-oss/a", "https://example-corp.com/b"]);
+    assert_eq!(
+        f.launched(1),
+        ["--profile-directory=Profile 1 -- https://github.com/example-oss/a https://example-corp.com/b"]
+    );
+    // Different rules: the picker, suggesting the first link's target.
+    let f = Fixture::new();
+    let out = f.run(&["https://github.com/example-oss/a", "https://x.com/b"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("used 'vivaldi/Work'"));
+}
+
+#[test]
+fn rejected_links() {
+    let f = Fixture::new();
+    let out = f.run(&["ftp://x/", "javascript:alert(1)"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Not a web link"));
+    assert!(f.log().contains("rejected 'ftp://x/'"));
+    assert!(f.launched(0).is_empty());
+
+    // Mixed: carry on, but the error forces the picker.
+    let out = f.run(&["ftp://x/", "https://github.com/example-oss/x"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("picker failed"));
+    assert_eq!(
+        f.launched(1),
+        ["--profile-directory=Profile 1 -- https://github.com/example-oss/x"]
+    );
+}
+
+#[test]
+fn files_become_file_urls() {
+    let f = Fixture::new();
+    let page = f.root().join("a page.html");
+    std::fs::write(&page, "<p>hi</p>").unwrap();
+    let out = f.stdout(&["--explain", "a page.html"]);
+    let expect = format!(
+        "url:        file://{}/a%20page.html",
+        f.root().canonicalize().unwrap().display()
+    );
+    assert!(out.contains(&expect), "{out}");
+}
+
+#[test]
+fn launch_failure_exits_1() {
+    let f = Fixture::new();
+    // vivaldi found during discovery, then gone before launch: simulate with
+    // a fake that isn't runnable.
+    std::fs::write(f.bin().join("vivaldi"), "#!/nonexistent/interpreter\n").unwrap();
+    let out = f.run(&["https://github.com/example-oss/x"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Could not start vivaldi"));
+}
+
+#[test]
+fn logging_can_be_turned_off_and_rotates() {
+    let f = Fixture::with_rules(&rules_with(&[("log", "false")]));
+    f.run(&["https://github.com/example-oss/x"]);
+    f.launched(1);
+    assert!(!f.log_path().exists());
+
+    let f = Fixture::new();
+    std::fs::create_dir_all(f.log_path().parent().unwrap()).unwrap();
+    std::fs::write(f.log_path(), vec![b'x'; 1_000_001]).unwrap();
+    f.run(&["https://github.com/example-oss/x"]);
+    assert_eq!(
+        std::fs::metadata(f.log_path().with_file_name("log.1"))
+            .unwrap()
+            .len(),
+        1_000_001
+    );
+    assert_eq!(f.log().lines().count(), 1);
+}
+
+// ---- Command line ------------------------------------------------------------
+
+#[test]
+fn modes_are_mutually_exclusive() {
+    let f = Fixture::new();
+    let out = f.run(&["--list", "--explain"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not allowed with argument --list"));
+}
+
+#[test]
+fn long_options_abbreviate() {
+    let f = Fixture::new();
+    assert!(
+        f.stdout(&["--expl", "https://example.org/"])
+            .contains("no rule matched")
+    );
+    let out = f.run(&["--ex", "x"]); // only --explain starts with "ex"
+    assert_eq!(out.status.code(), Some(0));
+    let out = f.run(&["--in", "--li"]);
+    assert_eq!(out.status.code(), Some(2));
+    let out = f.run(&["--nope"]);
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn other_config_file() {
+    let f = Fixture::new();
+    let other = f.root().join("other.toml");
+    std::fs::write(&other, "fallback = \"vivaldi/Banking\"\n").unwrap();
+    let path = other.to_str().unwrap();
+    let out = f.stdout(&["--config", path, "--explain", "https://example.org/"]);
+    assert!(out.contains("open in 'vivaldi/Banking'"), "{out}");
+    let out = f.stdout(&[&format!("--config={path}"), "--list"]);
+    assert!(out.starts_with(&format!("config: {path}\n")), "{out}");
+}
+
+#[test]
+fn edit_runs_the_editor() {
+    let f = Fixture::new();
+    let fake = f.bin().join("vim");
+    std::fs::write(&fake, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$TESTDIR/edited\"\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = f.run(&["-e", "--config", "sub/dir/r.toml"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let edited = std::fs::read_to_string(f.root().join("edited")).unwrap();
+    let root = f.root().canonicalize().unwrap();
+    assert_eq!(
+        edited,
+        format!("+/\\[\\[rules\\]\\]\n{}/sub/dir/r.toml\n", root.display())
+    );
+    assert!(root.join("sub/dir").is_dir());
+
+    // $EDITOR is split like a shell would.
+    let out = std::process::Command::new(common::BIN)
+        .env_clear()
+        .env("HOME", f.home())
+        .env("PATH", f.bin())
+        .env("TESTDIR", f.root())
+        .env("EDITOR", "vim -R")
+        .arg("--edit")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let edited = std::fs::read_to_string(f.root().join("edited")).unwrap();
+    assert!(edited.starts_with("-R\n+/"), "{edited}");
+
+    // No editor at all.
+    std::fs::remove_file(&fake).unwrap();
+    assert_eq!(f.run(&["--edit"]).status.code(), Some(69));
+}
+
+#[test]
+fn install_writes_desktop_entry() {
+    let f = Fixture::new();
+    let out = f.run(&["--install"]);
+    assert_eq!(out.status.code(), Some(0));
+    let entry =
+        std::fs::read_to_string(f.home().join(".local/share/applications/browser-picker.desktop")).unwrap();
+    let bin = std::path::Path::new(common::BIN).canonicalize().unwrap();
+    assert!(entry.contains(&format!("Exec={} %U\n", bin.display())), "{entry}");
+    assert!(
+        entry.contains(
+            "MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;application/xhtml+xml;"
+        )
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout
+            .contains("skipped (not installed): xdg-settings set default-web-browser browser-picker.desktop")
+    );
+}

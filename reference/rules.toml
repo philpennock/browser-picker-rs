@@ -1,0 +1,91 @@
+# browser-picker rules: copy to ~/.config/browser-picker/rules.toml
+#
+# Targets are "<browser>/<profile name>", e.g. "vivaldi/Work".
+#   browser-picker --list          shows the targets it found
+#   browser-picker --explain URL   shows which rule matches, and why
+# Any mistake in this file makes every link show the picker, with the
+# error at the top, so a typo can't send links to the wrong place.
+
+# No rule matched: "ask", or a target to use without asking.
+fallback = "ask"
+
+# See through Google/Outlook/Slack redirect links when matching:
+#   "match"  match the real destination, open the link as clicked (default)
+#   "open"   match and open the real destination
+#   "off"    leave links alone
+unwrap = "match"
+
+# Picker order (number keys follow it). "vivaldi/*" places the rest of
+# Vivaldi's profiles there; anything unlisted goes at the end.
+order = [
+  "vivaldi/Work",
+  "vivaldi/Personal",
+  "vivaldi/*",
+  "firefox/default-release",
+]
+
+# Leave out of the picker. A pattern only hides profiles this file doesn't
+# mention anywhere else, so new profiles stay hidden until you use them.
+hide = ["vivaldi/Guest", "chrome/*"]
+
+# Log each decision to ~/.local/state/browser-picker/log
+log = true
+
+# ---- Picker buttons ----------------------------------------------------------
+# By target, or by browser for all its profiles.
+#   bg, fg        colours: "#rrggbb" or a name like "firebrick"
+#   key           a letter that picks this button
+#   label         replaces "Vivaldi — Work"
+#   icon          an extra icon: theme name or image path
+#   browser_icon  false hides the browser's icon
+
+[style."vivaldi/Work"]
+bg = "#10B981"
+key = "w"
+
+[style."vivaldi/Personal"]
+bg = "#00b4de"
+key = "p"
+
+[style."vivaldi/Social"]
+bg = "#c62828"
+label = "Social media"
+key = "s"
+
+# ---- Rules: the first match wins -----------------------------------------------
+# Match on any of these (a string or a list; give several kinds and all must
+# match):
+#   url    "https://github.com/my-org/*"   (* matches anything; ignores case)
+#   host   ".example.com" is the domain and its subdomains
+#   regex  for anything trickier
+# Then exactly one of:
+#   target = "id"          open there
+#   ask = ["id", "id"]     ask, offering only these (ask = true: everything)
+# With ask, suggest = "id" preselects one, so Enter opens it.
+
+[[rules]]
+note = "Work code"
+url = ["https://github.com/my-employer/*", "https://gitlab.com/my-employer/*"]
+target = "vivaldi/Work"
+
+[[rules]]
+note = "Work sites"
+host = [".my-employer.example", "my-employer.slack.com", "linear.app"]
+target = "vivaldi/Work"
+
+[[rules]]
+note = "Social media"
+host = [".x.com", ".bsky.app", ".reddit.com", ".facebook.com"]
+target = "vivaldi/Social"
+
+[[rules]]
+note = "Google Docs: could be either"
+host = "docs.google.com"
+ask = ["vivaldi/Work", "vivaldi/Personal"]
+suggest = "vivaldi/Work"
+
+# [[rules]]
+# note = "Open source: usually work, but ask"
+# url = "https://github.com/some-project/*"
+# ask = true
+# suggest = "vivaldi/Work"

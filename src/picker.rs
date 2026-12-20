@@ -1,0 +1,782 @@
+//! The picker window. The only module that touches FLTK; nothing else loads
+//! the GUI, so rule-matched links, `--list` and `--explain` never open a
+//! display connection.
+//!
+//! The whole window is one custom-drawn widget: text lines, then one
+//! coloured bar per target, then a hint. Keyboard and mouse are handled at
+//! the window level.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::{c_char, c_int, c_long, c_ulong, c_void};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use fltk::enums::{Color, Event, Font, Key, Shortcut};
+use fltk::image::SharedImage;
+use fltk::prelude::*;
+use fltk::window::Window;
+use fltk::{app, draw};
+
+use crate::browsers::{DEFAULT_BG, ICON_SIZE, SELECTED_BORDER};
+use crate::colour::{self, Rgb};
+use crate::config::Config;
+use crate::discover::{Targets, expand_user};
+use crate::launch::copy_external;
+use crate::matching::Decision;
+use crate::order::{picker_order, style_for};
+use crate::trace;
+
+// ---- Look -----------------------------------------------------------------
+
+const WINDOW_BG: Rgb = (0xd9, 0xd9, 0xd9); // Tk's default background
+const GREY_URL: Rgb = (0x66, 0x66, 0x66); // gray40
+const GREY_TEXT: Rgb = (0x73, 0x73, 0x73); // gray45
+const ERROR_RED: Rgb = (0xb0, 0x00, 0x20);
+const BLACK: Rgb = (0, 0, 0);
+
+const FONT: Font = Font::Helvetica;
+const BOLD: Font = Font::HelveticaBold;
+const MONO: Font = Font::Courier;
+const FONT_SIZE: i32 = 14;
+const MONO_SIZE: i32 = 13;
+
+const PAD_X: i32 = 12; // window edge to content
+const PAD_Y: i32 = 10;
+const WRAP: i32 = 480; // text wraps at this width
+const BORDER: i32 = 3; // selection frame round each row
+const ROW_PAD_X: i32 = 6;
+const ROW_PAD_Y: i32 = 4;
+const ROW_GAP: i32 = 2; // above and below each row
+
+const HINT: &str = "1–9 / letter: open  ·  ↑↓ Enter  ·  Ctrl+C: copy link  ·  Esc";
+const COPIED_NOTE: &str = "Copied, but the clipboard only keeps it while this window is open (install wl-copy, xclip or xsel to fix).";
+
+fn col(c: Rgb) -> Color {
+    Color::from_rgb(c.0, c.1, c.2)
+}
+
+// ---- Display set-up and X11 extras ------------------------------------------
+
+#[link(name = "X11")]
+unsafe extern "C" {
+    fn XOpenDisplay(name: *const c_char) -> *mut c_void;
+    fn XDefaultRootWindow(d: *mut c_void) -> c_ulong;
+    fn XInternAtom(d: *mut c_void, name: *const c_char, only_if_exists: c_int) -> c_ulong;
+    fn XSendEvent(
+        d: *mut c_void,
+        w: c_ulong,
+        propagate: c_int,
+        mask: c_long,
+        ev: *mut XClientMessageEvent,
+    ) -> c_int;
+    fn XRaiseWindow(d: *mut c_void, w: c_ulong) -> c_int;
+    fn XSetInputFocus(d: *mut c_void, w: c_ulong, revert_to: c_int, time: c_ulong) -> c_int;
+    fn XFlush(d: *mut c_void) -> c_int;
+}
+
+unsafe extern "C" {
+    /// FLTK's display connection. FLTK uses it instead of opening its own
+    /// if it's already set, so opening it here turns a missing display into
+    /// an error we can handle rather than FLTK's fatal exit.
+    static mut fl_display: *mut c_void;
+}
+
+/// An `XClientMessageEvent`, padded to the size of an `XEvent`.
+#[repr(C)]
+struct XClientMessageEvent {
+    type_: c_int,
+    serial: c_ulong,
+    send_event: c_int,
+    display: *mut c_void,
+    window: c_ulong,
+    message_type: c_ulong,
+    format: c_int,
+    data: [c_long; 5],
+    _pad: [c_long; 12],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Backend {
+    X11,
+    #[cfg_attr(not(feature = "wayland"), allow(dead_code))]
+    Wayland,
+}
+
+fn env_set(var: &str) -> bool {
+    std::env::var_os(var).is_some_and(|v| !v.is_empty())
+}
+
+/// X11 unless built with the `wayland` feature and either asked for with
+/// `FLTK_BACKEND=wayland` or there's no X display at all.
+fn choose_backend() -> Backend {
+    if cfg!(feature = "wayland") {
+        let asked = std::env::var("FLTK_BACKEND").unwrap_or_default();
+        if asked == "wayland" || (asked != "x11" && !env_set("DISPLAY") && env_set("WAYLAND_DISPLAY")) {
+            return Backend::Wayland;
+        }
+    }
+    Backend::X11
+}
+
+thread_local! {
+    static DISPLAY_READY: RefCell<Option<Result<Backend, String>>> = const { RefCell::new(None) };
+}
+
+/// Connects to the display once per process.
+fn init_display() -> Result<Backend, String> {
+    DISPLAY_READY.with(|r| {
+        r.borrow_mut()
+            .get_or_insert_with(|| {
+                let backend = choose_backend();
+                match backend {
+                    Backend::X11 => {
+                        #[cfg(feature = "wayland")]
+                        app::disable_wayland();
+                        // SAFETY: plain Xlib call; the result is handed to FLTK
+                        // before FLTK opens a display of its own.
+                        unsafe {
+                            let d = XOpenDisplay(std::ptr::null());
+                            if d.is_null() {
+                                let name = std::env::var("DISPLAY").unwrap_or_default();
+                                return Err(format!("can't open display {}", crate::pyfmt::repr(&name)));
+                            }
+                            fl_display = d;
+                        }
+                    }
+                    Backend::Wayland => {
+                        if !env_set("WAYLAND_DISPLAY") {
+                            return Err("no Wayland display".into());
+                        }
+                    }
+                }
+                let _ = app::App::default();
+                // SAFETY: the default visual is fine for an FLTK window.
+                unsafe { app::open_display() };
+                trace::mark("display open");
+                Ok(backend)
+            })
+            .clone()
+    })
+}
+
+/// Raw display pointer, X11 only.
+fn x_display() -> *mut c_void {
+    // SAFETY: read of a pointer FLTK owns; set once in init_display.
+    unsafe { fl_display }
+}
+
+/// `_NET_WM_STATE_ABOVE`, as Tk's `-topmost` does.
+fn x11_set_on_top(xid: c_ulong) {
+    let d = x_display();
+    if d.is_null() {
+        return;
+    }
+    // SAFETY: Xlib calls on a live display and our own mapped window.
+    unsafe {
+        let state = XInternAtom(d, c"_NET_WM_STATE".as_ptr(), 1);
+        let above = XInternAtom(d, c"_NET_WM_STATE_ABOVE".as_ptr(), 1);
+        if state == 0 || above == 0 {
+            return; // no EWMH window manager
+        }
+        let mut ev = XClientMessageEvent {
+            type_: 33, // ClientMessage
+            serial: 0,
+            send_event: 1,
+            display: d,
+            window: xid,
+            message_type: state,
+            format: 32,
+            data: [1, above as c_long, 0, 1, 0], // _NET_WM_STATE_ADD, source: application
+            _pad: [0; 12],
+        };
+        let mask = (1 << 19) | (1 << 20); // SubstructureNotify | SubstructureRedirect
+        XSendEvent(d, XDefaultRootWindow(d), 0, mask, &mut ev);
+        XFlush(d);
+    }
+}
+
+/// Tk's `raise` + `focus -force`.
+fn x11_raise_and_focus(xid: c_ulong) {
+    let d = x_display();
+    if d.is_null() {
+        return;
+    }
+    // SAFETY: Xlib calls on a live display and our own mapped window.
+    unsafe {
+        XRaiseWindow(d, xid);
+        XSetInputFocus(d, xid, 2 /* RevertToParent */, 0 /* CurrentTime */);
+        XFlush(d);
+    }
+}
+
+// ---- Icons --------------------------------------------------------------------
+
+const ICON_BASES: &[&str] = &[
+    "~/.local/share/icons",
+    "~/.icons",
+    "/usr/local/share/icons",
+    "/usr/share/icons",
+    "~/.local/share/flatpak/exports/share/icons",
+    "/var/lib/flatpak/exports/share/icons",
+];
+
+/// An icon-theme name looked up in hicolor (PNG sizes nearest first, then
+/// scalable SVG), then /usr/share/pixmaps; or a path to an image file.
+pub fn find_icon(spec: &str) -> Option<PathBuf> {
+    if spec.contains('/') || spec.starts_with('~') {
+        let p = expand_user(spec);
+        return p.is_file().then_some(p);
+    }
+    let mut sizes = vec![ICON_SIZE];
+    for s in [32, 48, 64, 128, 256, 22, 16] {
+        if !sizes.contains(&s) {
+            sizes.push(s);
+        }
+    }
+    for base in ICON_BASES {
+        let root = expand_user(base).join("hicolor");
+        for sz in &sizes {
+            let p = root
+                .join(format!("{sz}x{sz}"))
+                .join("apps")
+                .join(format!("{spec}.png"));
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        let p = root.join("scalable").join("apps").join(format!("{spec}.svg"));
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let p = Path::new("/usr/share/pixmaps").join(format!("{spec}.png"));
+    p.is_file().then_some(p)
+}
+
+fn load_icon(spec: &str) -> Option<SharedImage> {
+    let path = find_icon(spec)?;
+    let mut img = SharedImage::load(&path).ok()?;
+    if img.w() <= 0 || img.h() <= 0 {
+        return None;
+    }
+    img.scale(ICON_SIZE, ICON_SIZE, true, true);
+    Some(img)
+}
+
+// ---- Text ---------------------------------------------------------------------
+
+fn short(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(n - 1).collect();
+        out.push('…');
+        out
+    }
+}
+
+/// Wraps like a Tk label with `-wraplength`: at spaces where possible,
+/// otherwise mid-word. The font must already be set.
+fn wrap(text: &str, max: i32) -> Vec<String> {
+    let max = f64::from(max);
+    let mut lines = Vec::new();
+    let mut buf = [0u8; 4];
+    for para in text.split('\n') {
+        let mut line = String::new();
+        let mut w = 0.0;
+        let mut after_space: Option<usize> = None;
+        for c in para.chars() {
+            let cw = draw::width(c.encode_utf8(&mut buf));
+            if w + cw > max && !line.is_empty() && c != ' ' {
+                // Break at the last space, unless the word after it is
+                // already long (a URL): then splitting the word wastes less.
+                let word_w = after_space.map(|i| draw::width(&line[i..]));
+                match after_space {
+                    Some(i) if i < line.len() && word_w.is_some_and(|ww| ww < max / 2.0) => {
+                        let rest = line.split_off(i);
+                        lines.push(line.trim_end().to_string());
+                        line = rest;
+                        w = draw::width(&line);
+                    }
+                    _ => {
+                        lines.push(std::mem::take(&mut line).trim_end().to_string());
+                        w = 0.0;
+                    }
+                }
+                after_space = None;
+            }
+            line.push(c);
+            w += cw;
+            if c == ' ' {
+                after_space = Some(line.len());
+            }
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+#[derive(Clone)]
+struct TextBlock {
+    lines: Vec<String>,
+    font: Font,
+    size: i32,
+    colour: Rgb,
+    y: i32,
+    line_h: i32,
+}
+
+impl TextBlock {
+    fn new(text: &str, font: Font, size: i32, colour: Rgb, y: i32) -> Self {
+        draw::set_font(font, size);
+        TextBlock {
+            lines: wrap(text, WRAP),
+            font,
+            size,
+            colour,
+            y,
+            line_h: draw::height(),
+        }
+    }
+    fn height(&self) -> i32 {
+        self.line_h * self.lines.len() as i32
+    }
+    fn width(&self) -> i32 {
+        draw::set_font(self.font, self.size);
+        self.lines
+            .iter()
+            .map(|l| draw::width(l).ceil() as i32)
+            .max()
+            .unwrap_or(0)
+    }
+    fn draw(&self, x: i32) {
+        draw::set_font(self.font, self.size);
+        draw::set_draw_color(col(self.colour));
+        let descent = draw::descent();
+        for (i, l) in self.lines.iter().enumerate() {
+            draw::draw_text(l, x, self.y + self.line_h * (i as i32 + 1) - descent);
+        }
+    }
+}
+
+// ---- Rows ---------------------------------------------------------------------
+
+struct Row {
+    id: String,
+    number: String,
+    label: String,
+    key: Option<String>,
+    icons: Vec<SharedImage>,
+    bg: Rgb,
+    fg: Rgb,
+    y: i32,
+}
+
+const ROW_H: i32 = 2 * BORDER + 2 * ROW_PAD_Y + ICON_SIZE + 2;
+
+fn number_width() -> i32 {
+    draw::set_font(BOLD, FONT_SIZE);
+    (2.0 * draw::width("0")).ceil() as i32 + 4
+}
+
+impl Row {
+    fn natural_width(&self) -> i32 {
+        draw::set_font(FONT, FONT_SIZE);
+        let label = draw::width(&self.label).ceil() as i32;
+        let icons = self.icons.len() as i32 * (ICON_SIZE + 4);
+        2 * BORDER + 2 * ROW_PAD_X + 2 * number_width() + icons + label + 12
+    }
+
+    fn draw(&self, x: i32, w: i32, selected: bool) {
+        let y = self.y;
+        let frame = if selected { SELECTED_BORDER } else { WINDOW_BG };
+        draw::draw_rect_fill(x, y, w, ROW_H, col(frame));
+        draw::draw_rect_fill(
+            x + BORDER,
+            y + BORDER,
+            w - 2 * BORDER,
+            ROW_H - 2 * BORDER,
+            col(self.bg),
+        );
+
+        let nw = number_width();
+        let mid = |h: i32| y + (ROW_H - h) / 2;
+        let text_y = |font: Font| {
+            draw::set_font(font, FONT_SIZE);
+            mid(draw::height()) + draw::height() - draw::descent()
+        };
+        let centred = |s: &str, x0: i32| {
+            let ty = text_y(BOLD);
+            draw::set_draw_color(col(self.fg));
+            let tw = draw::width(s).ceil() as i32;
+            draw::draw_text(s, x0 + (nw - tw) / 2, ty);
+        };
+
+        let mut cx = x + BORDER + ROW_PAD_X;
+        centred(&self.number, cx);
+        cx += nw;
+        for img in &self.icons {
+            let mut img = img.clone();
+            cx += 2;
+            let (iw, ih) = (img.w(), img.h());
+            img.draw(cx + (ICON_SIZE - iw) / 2, mid(ih), iw, ih);
+            cx += ICON_SIZE + 2;
+        }
+        let right = x + w - BORDER - ROW_PAD_X;
+        let label_end = if self.key.is_some() { right - nw } else { right };
+        cx += 6;
+        let ty = text_y(FONT);
+        draw::push_clip(cx, y + BORDER, (label_end - cx).max(0), ROW_H - 2 * BORDER);
+        draw::set_draw_color(col(self.fg));
+        draw::draw_text(&self.label, cx, ty);
+        draw::pop_clip();
+        if let Some(k) = &self.key {
+            centred(k, right - nw);
+        }
+    }
+}
+
+// ---- Window -------------------------------------------------------------------
+
+struct State {
+    rows: Vec<Row>,
+    sel: usize,
+    result: Option<String>,
+    keymap: HashMap<String, usize>,
+    above: Vec<TextBlock>,
+    empty_note: Option<TextBlock>,
+    hint: TextBlock,
+    width: i32,
+    last_pointer: Option<(i32, i32)>,
+}
+
+impl State {
+    fn row_at(&self, x: i32, y: i32) -> Option<usize> {
+        if x < PAD_X || x >= self.width - PAD_X {
+            return None;
+        }
+        self.rows.iter().position(|r| y >= r.y && y < r.y + ROW_H)
+    }
+}
+
+pub struct PickerArgs<'a> {
+    pub urls: &'a [String],
+    pub targets: &'a Targets,
+    pub cfg: &'a Config,
+    pub dec: &'a Decision,
+    pub errors: &'a [String],
+}
+
+/// Shows the picker and returns the chosen target id, or `None` if it was
+/// cancelled. `Err` if the window couldn't be shown at all.
+pub fn run_picker(a: &PickerArgs) -> Result<Option<String>, String> {
+    let backend = init_display()?;
+    let (urls, dec) = (a.urls, a.dec);
+    let ids = picker_order(a.cfg, a.targets, dec.choices.as_deref());
+
+    // Text above the rows.
+    let mut y = PAD_Y;
+    let mut above = Vec::new();
+    let mut shown = urls
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "(no link: just open the browser)".into());
+    if urls.len() > 1 {
+        shown += &format!("   (+{} more)", urls.len() - 1);
+    }
+    let mut push = |text: &str, font, size, colour, gap_before: i32, gap_after: i32| {
+        y += gap_before;
+        let b = TextBlock::new(text, font, size, colour, y);
+        y += b.height() + gap_after;
+        above.push(b);
+    };
+    push(&short(&shown, 300), MONO, MONO_SIZE, BLACK, 0, 0);
+    if urls.first().is_some_and(|u| *u != dec.match_url) {
+        push(
+            &format!("→ {}", short(&dec.match_url, 300)),
+            MONO,
+            MONO_SIZE,
+            GREY_URL,
+            0,
+            0,
+        );
+    }
+    push(&dec.reason, FONT, FONT_SIZE, GREY_TEXT, 2, 6);
+    for e in a.errors {
+        push(&format!("⚠ {e}"), FONT, FONT_SIZE, ERROR_RED, 0, 0);
+    }
+    trace::mark("text laid out");
+
+    // Rows.
+    let mut rows = Vec::new();
+    let mut keymap = HashMap::new();
+    let mut icon_cache: HashMap<String, Option<SharedImage>> = HashMap::new();
+    for (i, tid) in ids.iter().enumerate() {
+        let Some(t) = a.targets.get(tid) else { continue };
+        let st = style_for(a.cfg, t);
+        let s = |k: &str| st.get(k).and_then(|v| v.as_str());
+        let bg = s("bg").and_then(colour::parse).unwrap_or(DEFAULT_BG);
+        let fg = s("fg")
+            .and_then(colour::parse)
+            .unwrap_or_else(|| colour::contrast(bg));
+        let key = s("key").map(str::to_lowercase);
+        if let Some(k) = &key {
+            keymap.insert(k.clone(), i);
+        }
+        let browser_icon = st.get("browser_icon").and_then(|v| v.as_bool()).unwrap_or(true);
+        let mut specs = Vec::new();
+        if !t.icon.is_empty() && browser_icon {
+            specs.push(t.icon.clone());
+        }
+        if let Some(extra) = s("icon").filter(|s| !s.is_empty()) {
+            specs.push(extra.to_string());
+        }
+        let icons = specs
+            .iter()
+            .filter_map(|spec| {
+                icon_cache
+                    .entry(spec.clone())
+                    .or_insert_with(|| load_icon(spec))
+                    .clone()
+            })
+            .collect();
+        y += ROW_GAP;
+        rows.push(Row {
+            id: tid.clone(),
+            number: if i < 9 { (i + 1).to_string() } else { String::new() },
+            label: s("label").map(str::to_string).unwrap_or_else(|| t.label.clone()),
+            key,
+            icons,
+            bg,
+            fg,
+            y,
+        });
+        y += ROW_H + ROW_GAP;
+    }
+    trace::mark("rows built (icons loaded)");
+
+    let empty_note = rows.is_empty().then(|| {
+        let b = TextBlock::new(
+            "No browsers found. Check BROWSERS in src/browsers.rs.",
+            FONT,
+            FONT_SIZE,
+            ERROR_RED,
+            y + 6,
+        );
+        y += 6 + b.height() + 6;
+        b
+    });
+    y += 8;
+    let hint = TextBlock::new(HINT, FONT, FONT_SIZE, GREY_TEXT, y);
+    y += hint.height() + PAD_Y;
+
+    let content_w = above
+        .iter()
+        .chain(empty_note.iter())
+        .chain(std::iter::once(&hint))
+        .map(TextBlock::width)
+        .chain(rows.iter().map(Row::natural_width))
+        .max()
+        .unwrap_or(WRAP);
+    let width = content_w + 2 * PAD_X;
+    let height = y;
+
+    let sel = dec
+        .suggest
+        .as_ref()
+        .and_then(|s| rows.iter().position(|r| &r.id == s))
+        .unwrap_or(0);
+    let state = Rc::new(RefCell::new(State {
+        rows,
+        sel,
+        result: None,
+        keymap,
+        above,
+        empty_note,
+        hint,
+        width,
+        last_pointer: None,
+    }));
+
+    // Placement: pointer near the top centre, clamped to its screen.
+    let (px, py) = if backend == Backend::X11 {
+        app::get_mouse()
+    } else {
+        (-1, -1)
+    };
+    let (x, y) = if px < 0 || py < 0 {
+        let (sx, sy, sw, sh) = app::screen_xywh(0);
+        (sx + (sw - width) / 2, sy + (sh - height) / 3)
+    } else {
+        let (sx, sy, sw, sh) = app::screen_xywh(app::screen_num(px, py));
+        (
+            (px - width / 2).max(sx).min((sx + sw - width).max(sx)),
+            (py - 20).max(sy).min((sy + sh - height).max(sy)),
+        )
+    };
+
+    let mut win = Window::new(x, y, width, height, "Open link with…");
+    win.set_xclass("browser-picker");
+    win.set_color(col(WINDOW_BG));
+    win.make_resizable(false);
+    win.end();
+
+    {
+        let state = state.clone();
+        win.draw(move |w| {
+            let st = state.borrow();
+            draw::draw_rect_fill(0, 0, w.w(), w.h(), col(WINDOW_BG));
+            for b in &st.above {
+                b.draw(PAD_X);
+            }
+            for (i, r) in st.rows.iter().enumerate() {
+                r.draw(PAD_X, st.width - 2 * PAD_X, i == st.sel);
+            }
+            if let Some(b) = &st.empty_note {
+                b.draw(PAD_X);
+            }
+            st.hint.draw(PAD_X);
+        });
+    }
+
+    let urls_text = urls.join("\n");
+    {
+        let state = state.clone();
+        win.handle(move |w, ev| {
+            let choose = |w: &mut Window, i: usize| {
+                let mut st = state.borrow_mut();
+                st.result = Some(st.rows[i].id.clone());
+                drop(st);
+                w.hide();
+            };
+            match ev {
+                Event::Focus | Event::Unfocus => true,
+                Event::KeyDown | Event::Shortcut => {
+                    let key = app::event_key();
+                    let mods = app::event_state();
+                    let ctrl = mods.contains(Shortcut::Ctrl);
+                    let other_mod = ctrl || mods.contains(Shortcut::Alt) || mods.contains(Shortcut::Meta);
+                    let n = state.borrow().rows.len();
+                    let mv = |w: &mut Window, d: isize| {
+                        if n > 0 {
+                            let mut st = state.borrow_mut();
+                            st.sel = (st.sel as isize + d).rem_euclid(n as isize) as usize;
+                            drop(st);
+                            w.redraw();
+                        }
+                    };
+                    if ctrl && key == Key::from_char('c') {
+                        if !urls_text.is_empty() {
+                            if copy_external(&urls_text) {
+                                w.hide();
+                            } else {
+                                app::copy(&urls_text);
+                                let mut st = state.borrow_mut();
+                                let hint_y = st.hint.y;
+                                st.hint = TextBlock::new(COPIED_NOTE, FONT, FONT_SIZE, GREY_TEXT, hint_y);
+                                let need = hint_y + st.hint.height() + PAD_Y;
+                                drop(st);
+                                if need > w.h() {
+                                    let width = w.w();
+                                    w.set_size(width, need);
+                                }
+                                w.redraw();
+                            }
+                        }
+                        return true;
+                    }
+                    if key == Key::Escape {
+                        w.hide();
+                    } else if key == Key::Enter || key == Key::KPEnter {
+                        if n > 0 {
+                            let i = state.borrow().sel;
+                            choose(w, i);
+                        }
+                    } else if key == Key::Down || (key == Key::Tab && !mods.contains(Shortcut::Shift)) {
+                        mv(w, 1);
+                    } else if key == Key::Up || key == Key::Tab {
+                        mv(w, -1);
+                    } else if other_mod {
+                        return false;
+                    } else {
+                        let text = app::event_text();
+                        let mut cs = text.chars();
+                        let (Some(c), None) = (cs.next(), cs.next()) else {
+                            return false;
+                        };
+                        let digit = c.to_digit(10).filter(|d| (1..=9).contains(d));
+                        let letter = state.borrow().keymap.get(&c.to_lowercase().to_string()).copied();
+                        match (digit, letter) {
+                            (Some(d), _) if d as usize <= n => choose(w, d as usize - 1),
+                            (None, Some(i)) => choose(w, i),
+                            _ => return false,
+                        }
+                    }
+                    true
+                }
+                Event::Enter | Event::Move | Event::Drag => {
+                    // Select on pointer *motion* only: the first position
+                    // seen is where the pointer already was when the window
+                    // opened, and must not replace the suggested target.
+                    let pos = app::event_coords();
+                    let root = (app::event_x_root(), app::event_y_root());
+                    let mut st = state.borrow_mut();
+                    let first = st.last_pointer.is_none();
+                    let moved = st.last_pointer != Some(root);
+                    st.last_pointer = Some(root);
+                    if !first
+                        && moved
+                        && let Some(i) = st.row_at(pos.0, pos.1)
+                        && i != st.sel
+                    {
+                        st.sel = i;
+                        drop(st);
+                        w.redraw();
+                    }
+                    true
+                }
+                Event::Push => {
+                    if app::event_mouse_button() == app::MouseButton::Left {
+                        let (x, y) = app::event_coords();
+                        let hit = state.borrow().row_at(x, y);
+                        if let Some(i) = hit {
+                            choose(w, i);
+                        }
+                    }
+                    true
+                }
+                _ => false,
+            }
+        });
+    }
+    win.set_callback(|w| w.hide()); // window close button
+
+    win.show();
+    trace::mark("window shown");
+    if backend == Backend::X11 {
+        let xid = win.raw_handle() as c_ulong;
+        x11_set_on_top(xid);
+        app::add_timeout3(0.03, move |_| x11_raise_and_focus(xid));
+    }
+    win.wait_for_expose();
+    app::flush();
+    trace::mark("first frame");
+    if trace::exit_after_first_frame() {
+        return Ok(None);
+    }
+
+    while win.shown() && app::wait() {}
+    let result = state.borrow_mut().result.take();
+    Ok(result)
+}
+
+/// Prints the message, and shows it in a dialog if there's a display.
+pub fn gui_error(text: &str) {
+    eprintln!("browser-picker: {text}");
+    if init_display().is_err() {
+        return;
+    }
+    fltk::dialog::message_title_default("browser-picker");
+    fltk::dialog::alert_default(&text.replace('@', "@@"));
+}

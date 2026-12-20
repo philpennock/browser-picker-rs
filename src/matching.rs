@@ -1,0 +1,276 @@
+//! Matching: unwrapping redirectors, normalising, rules, and the decision.
+
+use url::{Host, Url};
+
+use crate::browsers::REDIRECTORS;
+use crate::config::{Config, Rule, Unwrap};
+use crate::fnmatch::fnmatchcase;
+
+/// (URL as rules see it, bare lowercase host).
+///
+/// Lowercases scheme and host, converts the host to its ASCII (IDNA) form,
+/// drops any user:password@ part and default ports. The host comes from a
+/// real parse, so `https://github.com@evil.example/` has host `evil.example`.
+///
+/// Unlike the Python (`urlsplit`), the `url` crate follows the WHATWG URL
+/// standard, as browsers do: it also resolves `.`/`..` path segments,
+/// percent-encodes spaces and non-ASCII in the path and query, and treats
+/// `\` as `/` in http(s) URLs. A string it can't parse is not a link
+/// (see `main::split_urls`), so this only sees parseable URLs; anything else
+/// is returned as is, with no host.
+pub fn normalise(url: &str) -> (String, String) {
+    let Ok(mut u) = Url::parse(url) else {
+        return (url.to_string(), String::new());
+    };
+    let _ = u.set_password(None);
+    let _ = u.set_username("");
+    let host = match u.host() {
+        Some(Host::Domain(d)) => d.to_string(),
+        Some(Host::Ipv4(a)) => a.to_string(),
+        Some(Host::Ipv6(a)) => a.to_string(),
+        None => String::new(),
+    };
+    (u.into(), host)
+}
+
+/// The real destination of a link wrapped by a known redirector, up to
+/// `depth` levels deep. A wrapper only counts if its parameter holds an
+/// http(s) URL.
+pub fn unwrap(url: &str, depth: usize) -> String {
+    let mut url = url.to_string();
+    'outer: for _ in 0..depth {
+        let Ok(p) = Url::parse(&url) else {
+            return url;
+        };
+        let host = p.host_str().unwrap_or("").to_lowercase();
+        for r in REDIRECTORS {
+            if !(fnmatchcase(&host, r.host) && fnmatchcase(p.path(), r.path)) {
+                continue;
+            }
+            let pairs: Vec<(String, String)> = p.query_pairs().into_owned().collect();
+            let inner = r.params.iter().find_map(|k| {
+                pairs
+                    .iter()
+                    .find(|(pk, pv)| pk == k && !pv.is_empty())
+                    .map(|(_, v)| v.clone())
+            });
+            if let Some(inner) = inner {
+                let ok = Url::parse(&inner).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
+                if ok {
+                    url = inner;
+                    continue 'outer;
+                }
+            }
+        }
+        return url;
+    }
+    url
+}
+
+fn glob(s: &str, pat: &str, case_sensitive: bool) -> bool {
+    let (s, pat) = if case_sensitive {
+        (s.to_string(), pat.to_string())
+    } else {
+        (s.to_lowercase(), pat.to_lowercase())
+    };
+    if fnmatchcase(&s, &pat) {
+        return true;
+    }
+    // ".../org/*" also matches ".../org" itself.
+    pat.strip_suffix("/*").is_some_and(|p| fnmatchcase(&s, p))
+}
+
+fn host_matches(host: &str, pat: &str) -> bool {
+    let pat = pat.to_lowercase();
+    if let Some(domain) = pat.strip_prefix('.') {
+        // ".example.com": the domain and any subdomain
+        return host == domain || host.ends_with(&pat);
+    }
+    fnmatchcase(host, &pat)
+}
+
+pub fn rule_matches(r: &Rule, norm: &str, host: &str) -> bool {
+    if !r.url.is_empty() && !r.url.iter().any(|p| glob(norm, p, r.case_sensitive)) {
+        return false;
+    }
+    if !r.host.is_empty() && !r.host.iter().any(|p| host_matches(host, p)) {
+        return false;
+    }
+    if !r.regex.is_empty() && !r.regex.iter().any(|rx| rx.is_match(norm)) {
+        return false;
+    }
+    true
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decision {
+    /// Open here without asking.
+    pub target: Option<String>,
+    /// Picker limited to these (`None`: everything not hidden).
+    pub choices: Option<Vec<String>>,
+    /// Preselected in the picker.
+    pub suggest: Option<String>,
+    pub reason: String,
+    /// The URL rules were checked against.
+    pub match_url: String,
+}
+
+pub fn decide(url: &str, cfg: &Config) -> Decision {
+    if url.is_empty() {
+        return Decision {
+            target: None,
+            choices: None,
+            suggest: None,
+            reason: "no URL given".into(),
+            match_url: String::new(),
+        };
+    }
+    let match_url = if cfg.unwrap == Unwrap::Off {
+        url.to_string()
+    } else {
+        unwrap(url, 3)
+    };
+    let (norm, host) = normalise(&match_url);
+    for r in &cfg.rules {
+        if rule_matches(r, &norm, &host) {
+            let reason = if r.note.is_empty() {
+                format!("rule {}", r.n)
+            } else {
+                format!("rule {}: {}", r.n, r.note)
+            };
+            return match &r.target {
+                Some(t) => Decision {
+                    target: Some(t.clone()),
+                    choices: None,
+                    suggest: Some(t.clone()),
+                    reason,
+                    match_url,
+                },
+                None => Decision {
+                    target: None,
+                    choices: r.ask.clone(),
+                    suggest: r.suggest.clone(),
+                    reason,
+                    match_url,
+                },
+            };
+        }
+    }
+    match &cfg.fallback {
+        Some(fb) => Decision {
+            target: Some(fb.clone()),
+            choices: None,
+            suggest: Some(fb.clone()),
+            reason: "no rule matched (fallback)".into(),
+            match_url,
+        },
+        None => Decision {
+            target: None,
+            choices: None,
+            suggest: None,
+            reason: "no rule matched".into(),
+            match_url,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalising() {
+        let n = |u: &str| normalise(u);
+        assert_eq!(
+            n("https://WWW.Example-Corp.COM:443/"),
+            (
+                "https://www.example-corp.com/".into(),
+                "www.example-corp.com".into()
+            )
+        );
+        assert_eq!(
+            n("HTTP://x.example:8080"),
+            ("http://x.example:8080/".into(), "x.example".into())
+        );
+        assert_eq!(
+            n("https://user:pw@x.example/a?b#c"),
+            ("https://x.example/a?b#c".into(), "x.example".into())
+        );
+        assert_eq!(
+            n("https://github.com@evil.example/ExampleCorp/x").1,
+            "evil.example"
+        );
+        assert_eq!(n("https://bücher.example/").1, "xn--bcher-kva.example");
+        assert_eq!(n("http://[::1]:80/").0, "http://[::1]/");
+        assert_eq!(n("http://[::1]/").1, "::1");
+        assert_eq!(
+            n("file:///etc/hosts"),
+            ("file:///etc/hosts".into(), String::new())
+        );
+    }
+
+    #[test]
+    fn unwrapping() {
+        assert_eq!(
+            unwrap(
+                "https://www.google.com/url?q=https%3A%2F%2Fold.reddit.com%2Fr%2Frust&sa=D",
+                3
+            ),
+            "https://old.reddit.com/r/rust"
+        );
+        // Not an http(s) destination: left alone.
+        assert_eq!(
+            unwrap("https://www.google.com/url?q=javascript:alert(1)", 3),
+            "https://www.google.com/url?q=javascript:alert(1)"
+        );
+        // Blank first parameter: the next one is used.
+        assert_eq!(
+            unwrap("https://google.com/url?q=&url=https://x.example/", 3),
+            "https://x.example/"
+        );
+        // Nested.
+        let inner = "https://slack-redir.net/link?url=https%3A%2F%2Fy.example%2F";
+        let outer = format!("https://www.google.com/url?q={}", urlencode(inner));
+        assert_eq!(unwrap(&outer, 3), "https://y.example/");
+        assert_eq!(unwrap(&outer, 1), inner);
+        assert_eq!(
+            unwrap(
+                "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fz.example%2F&data=1",
+                3
+            ),
+            "https://z.example/"
+        );
+    }
+
+    fn urlencode(s: &str) -> String {
+        url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+    }
+
+    #[test]
+    fn globs_and_hosts() {
+        assert!(glob(
+            "https://github.com/ExampleCorp",
+            "https://github.com/examplecorp/*",
+            false
+        ));
+        assert!(!glob(
+            "https://github.com/ExampleCorpElse/x",
+            "https://github.com/ExampleCorp/*",
+            false
+        ));
+        assert!(!glob(
+            "https://github.com/examplecorp/x",
+            "https://github.com/ExampleCorp/*",
+            true
+        ));
+        assert!(host_matches("example-corp.com", ".example-corp.com"));
+        assert!(host_matches("www.example-corp.com", ".Example-corp.com"));
+        assert!(!host_matches(
+            "example-corp.com.evil.example",
+            ".example-corp.com"
+        ));
+        assert!(!host_matches("evilexample-corp.com", ".example-corp.com"));
+        assert!(host_matches("m.youtube.com", "*.youtube.com"));
+        assert!(!host_matches("youtube.com", "*.youtube.com"));
+    }
+}

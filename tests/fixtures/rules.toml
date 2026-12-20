@@ -1,0 +1,103 @@
+# Test fixture: exercises most of rules.toml against the six fake Vivaldi
+# profiles in tests/fixtures/Local State (discovery order: Personal, Work,
+# Consulting, Old Test, Banking, Social).
+#
+# Top-level keys stay on one line each: tests swap them out line by line.
+# Old Test is deliberately mentioned nowhere, so `hide = ["vivaldi/*"]`
+# hides it; Banking is mentioned only by rules.
+
+fallback = "ask"
+unwrap = "match"
+order = ["vivaldi/Work", "vivaldi/Consulting", "vivaldi/Personal", "vivaldi/*"]
+hide = []
+log = true
+
+# ---- Styles ----------------------------------------------------------------
+
+# Browser-wide: applies to every Vivaldi profile, overridden key by key.
+[style.vivaldi]
+fg = "black"
+
+[style."vivaldi/Work"]
+bg = "#10B981"
+key = "w"
+
+[style."vivaldi/Consulting"]
+bg = "#0bd"            # short hex form
+key = "c"
+
+[style."vivaldi/Social"]
+bg = "firebrick"       # X11 colour name
+fg = "white"           # overrides the browser-wide fg
+label = "Social media"
+key = "X"              # letters are case-insensitive
+browser_icon = false
+
+[style."vivaldi/Personal"]
+icon = "~/.local/share/icons/no-such-icon.png"   # missing: drawn without it
+
+# ---- Rules: first match wins -----------------------------------------------
+
+[[rules]]
+note = "Work GitHub orgs"
+url = [
+  "https://github.com/ExampleCorp/*",
+  "https://github.com/example-oss/*",
+  "https://github.com/example-labs/*",
+]
+target = "vivaldi/Work"
+
+[[rules]]
+note = "Consulting GitHub orgs"
+url = ["https://github.com/ConsultCo/*", "https://github.com/myname/*"]
+target = "vivaldi/Consulting"
+
+[[rules]]
+note = "Work sites and SaaS"
+host = [".example-corp.com", ".example-corp.io", "example-corp.slack.com", "linear.app"]
+target = "vivaldi/Work"
+
+[[rules]]
+note = "Social media"
+host = [".x.com", ".twitter.com", ".bsky.app", ".reddit.com", ".facebook.com"]
+target = "vivaldi/Social"
+
+[[rules]]
+note = "Video, signed in"
+host = ["*.youtube.com"]          # subdomains only, not youtube.com itself
+target = "vivaldi/Personal"
+
+[[rules]]
+note = "Google Docs: could be either account"
+host = "docs.google.com"          # a single string works as well as a list
+ask = ["vivaldi/Work", "vivaldi/Personal"]
+suggest = "vivaldi/Work"
+
+[[rules]]
+note = "Case-sensitive regex"
+regex = '^https://example\.net/[A-Z]+$'
+case_sensitive = true
+target = "vivaldi/Banking"
+
+# No note: the reason shown is just "rule 8". Every matcher kind must match.
+[[rules]]
+host = "intranet.example"
+url = "*/admin/*"
+ask = true
+suggest = "vivaldi/Consulting"
+
+[[rules]]
+note = "Bank"
+regex = ['^https://bank\.example/', '^https://[^/]+\.bank\.example/']
+target = "vivaldi/Banking"
+
+[[rules]]
+note = "Shop orders: either account, no suggestion"
+url = "https://shop.example/order/[0-9]*"
+ask = ["vivaldi/Personal", "vivaldi/Banking"]
+
+[[rules]]
+note = "One-letter hosts"
+url = "https://?.example/*"
+case_sensitive = true             # makes no difference to hosts
+target = "vivaldi/Personal"
