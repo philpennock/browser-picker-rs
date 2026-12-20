@@ -7,7 +7,8 @@
 //! BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --test gui -- --test-threads=1
 //! ```
 //!
-//! Needs `xdotool`; the clipboard test also needs `xclip`.
+//! Needs `xdotool`; the clipboard test also needs `xclip`, and the slow
+//! window manager test runs an `Xvfb` of its own.
 
 mod common;
 use common::Fixture;
@@ -106,11 +107,17 @@ impl Picker {
         )
     }
 
-    /// Exit code, waiting up to 5 s.
+    /// Exit code, waiting up to 5 s. Fails on any X error the picker printed.
     fn wait(mut self) -> i32 {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             if let Some(s) = self.child.try_wait().unwrap() {
+                let mut err = String::new();
+                std::io::Read::read_to_string(&mut self.child.stderr.take().unwrap(), &mut err).unwrap();
+                assert!(
+                    !err.lines().any(|l| l.starts_with("X_") || l.contains("BadMatch")),
+                    "X error on stderr:\n{err}"
+                );
                 return s.code().unwrap_or(-1);
             }
             if Instant::now() > deadline {
@@ -335,4 +342,190 @@ fn browser_gets_no_stray_descriptors() {
         .parse()
         .unwrap();
     assert_ne!(sid, picker_pid, "should be in a session of its own");
+}
+
+// ---- A window manager that's slow to map windows ------------------------------
+
+mod slow_wm {
+    use std::os::raw::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    #[link(name = "X11")]
+    unsafe extern "C" {
+        fn XOpenDisplay(name: *const c_char) -> *mut c_void;
+        fn XCloseDisplay(d: *mut c_void) -> c_int;
+        fn XDefaultRootWindow(d: *mut c_void) -> c_ulong;
+        fn XSelectInput(d: *mut c_void, w: c_ulong, mask: c_long) -> c_int;
+        fn XSync(d: *mut c_void, discard: c_int) -> c_int;
+        fn XPending(d: *mut c_void) -> c_int;
+        fn XNextEvent(d: *mut c_void, ev: *mut XEvent) -> c_int;
+        fn XMapWindow(d: *mut c_void, w: c_ulong) -> c_int;
+        fn XConfigureWindow(d: *mut c_void, w: c_ulong, mask: c_uint, changes: *mut XWindowChanges) -> c_int;
+        fn XFlush(d: *mut c_void) -> c_int;
+    }
+
+    /// The parts of `XMapRequestEvent` and `XConfigureRequestEvent` used here,
+    /// padded to the size of an `XEvent`.
+    #[repr(C)]
+    struct XEvent {
+        type_: c_int,
+        serial: c_ulong,
+        send_event: c_int,
+        display: *mut c_void,
+        parent: c_ulong,
+        window: c_ulong,
+        x: c_int,
+        y: c_int,
+        width: c_int,
+        height: c_int,
+        border_width: c_int,
+        above: c_ulong,
+        detail: c_int,
+        value_mask: c_ulong,
+        _pad: [c_long; 12],
+    }
+
+    #[repr(C)]
+    struct XWindowChanges {
+        x: c_int,
+        y: c_int,
+        width: c_int,
+        height: c_int,
+        border_width: c_int,
+        sibling: c_ulong,
+        stack_mode: c_int,
+    }
+
+    /// Runs until dropped: maps each window `delay` after it asks.
+    pub struct SlowWm {
+        stop: Arc<AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl SlowWm {
+        pub fn start(display: &str, delay: Duration) -> SlowWm {
+            let name = std::ffi::CString::new(display).unwrap();
+            let stop = Arc::new(AtomicBool::new(false));
+            let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+            let stop2 = stop.clone();
+            let thread = std::thread::spawn(move || unsafe {
+                let d = XOpenDisplay(name.as_ptr());
+                assert!(!d.is_null(), "slow WM can't open the display");
+                // SubstructureRedirect | SubstructureNotify
+                XSelectInput(d, XDefaultRootWindow(d), (1 << 20) | (1 << 19));
+                XSync(d, 0);
+                ready_tx.send(()).unwrap();
+                while !stop2.load(Ordering::Relaxed) {
+                    while XPending(d) > 0 {
+                        let mut ev: XEvent = std::mem::zeroed();
+                        XNextEvent(d, &mut ev);
+                        match ev.type_ {
+                            20 /* MapRequest */ => {
+                                std::thread::sleep(delay);
+                                XMapWindow(d, ev.window);
+                            }
+                            23 /* ConfigureRequest */ => {
+                                let mut c = XWindowChanges {
+                                    x: ev.x,
+                                    y: ev.y,
+                                    width: ev.width,
+                                    height: ev.height,
+                                    border_width: ev.border_width,
+                                    sibling: ev.above,
+                                    stack_mode: ev.detail,
+                                };
+                                XConfigureWindow(d, ev.window, ev.value_mask as c_uint, &mut c);
+                            }
+                            _ => {}
+                        }
+                        XFlush(d);
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                XCloseDisplay(d);
+            });
+            ready_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("slow WM didn't start");
+            SlowWm {
+                stop,
+                thread: Some(thread),
+            }
+        }
+    }
+
+    impl Drop for SlowWm {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Some(t) = self.thread.take() {
+                let _ = t.join();
+            }
+        }
+    }
+}
+
+/// An Xvfb of the test's own, killed when dropped.
+struct Xvfb {
+    child: Child,
+    display: String,
+}
+
+impl Xvfb {
+    fn start() -> Xvfb {
+        let mut child = Command::new("Xvfb")
+            .args([
+                "-displayfd",
+                "1",
+                "-screen",
+                "0",
+                "1024x768x24",
+                "-nolisten",
+                "tcp",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("Xvfb");
+        let mut line = String::new();
+        std::io::BufRead::read_line(
+            &mut std::io::BufReader::new(child.stdout.take().unwrap()),
+            &mut line,
+        )
+        .unwrap();
+        let n: u32 = line.trim().parse().expect("Xvfb display number");
+        Xvfb {
+            child,
+            display: format!(":{n}"),
+        }
+    }
+}
+
+impl Drop for Xvfb {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn focus_waits_for_a_slow_window_manager() {
+    // A window manager that maps windows well after the picker's first
+    // attempt at focus. Focusing an unmapped window is a BadMatch error,
+    // printed on stderr (which `wait` rejects), and the focus is lost.
+    if display().is_none() {
+        return;
+    }
+    let x = Xvfb::start();
+    let _wm = slow_wm::SlowWm::start(&x.display, Duration::from_millis(200));
+    let f = Fixture::new();
+    let p = Picker::open(&f, &x.display, &[UNMATCHED]);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while xdotool(&x.display, &["getwindowfocus"]) != p.window {
+        assert!(Instant::now() < deadline, "picker never got the focus");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    p.key("Escape");
+    assert_eq!(p.wait(), 1);
 }

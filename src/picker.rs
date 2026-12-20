@@ -73,6 +73,7 @@ unsafe extern "C" {
     fn XRaiseWindow(d: *mut c_void, w: c_ulong) -> c_int;
     fn XSetInputFocus(d: *mut c_void, w: c_ulong, revert_to: c_int, time: c_ulong) -> c_int;
     fn XFlush(d: *mut c_void) -> c_int;
+    fn XGetWindowAttributes(d: *mut c_void, w: c_ulong, attrs: *mut XWindowAttributes) -> c_int;
 }
 
 unsafe extern "C" {
@@ -94,6 +95,34 @@ struct XClientMessageEvent {
     format: c_int,
     data: [c_long; 5],
     _pad: [c_long; 12],
+}
+
+/// `XWindowAttributes`; only `map_state` is read.
+#[repr(C)]
+struct XWindowAttributes {
+    x: c_int,
+    y: c_int,
+    width: c_int,
+    height: c_int,
+    border_width: c_int,
+    depth: c_int,
+    visual: *mut c_void,
+    root: c_ulong,
+    class: c_int,
+    bit_gravity: c_int,
+    win_gravity: c_int,
+    backing_store: c_int,
+    backing_planes: c_ulong,
+    backing_pixel: c_ulong,
+    save_under: c_int,
+    colormap: c_ulong,
+    map_installed: c_int,
+    map_state: c_int,
+    all_event_masks: c_long,
+    your_event_mask: c_long,
+    do_not_propagate_mask: c_long,
+    override_redirect: c_int,
+    screen: *mut c_void,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -196,13 +225,37 @@ fn x11_set_on_top(xid: c_ulong) {
     }
 }
 
-/// Tk's `raise` + `focus -force`.
-fn x11_raise_and_focus(xid: c_ulong) {
+/// Whether the window and all its ancestors are mapped.
+fn x11_viewable(d: *mut c_void, xid: c_ulong) -> bool {
+    // SAFETY: Xlib call on a live display; the struct is Xlib's layout.
+    unsafe {
+        let mut attrs: XWindowAttributes = std::mem::zeroed();
+        XGetWindowAttributes(d, xid, &mut attrs) != 0 && attrs.map_state == 2 /* IsViewable */
+    }
+}
+
+/// How often, and for how long, to wait for the window to become viewable.
+const FOCUS_POLL: f64 = 0.01;
+const FOCUS_TRIES: u32 = 100;
+
+/// Tk's `raise` + `focus -force`, once the window is viewable.
+///
+/// `XSetInputFocus` on a window that isn't viewable yet fails with
+/// `BadMatch`, which FLTK's error handler prints. A window manager or
+/// compositor (XWayland especially) may take a while to map the frame after
+/// `show()`, so poll until it's viewable rather than guessing a delay.
+fn x11_raise_and_focus(xid: c_ulong, tries_left: u32) {
     let d = x_display();
     if d.is_null() {
         return;
     }
-    // SAFETY: Xlib calls on a live display and our own mapped window.
+    if !x11_viewable(d, xid) {
+        if tries_left > 0 {
+            app::add_timeout3(FOCUS_POLL, move |_| x11_raise_and_focus(xid, tries_left - 1));
+        }
+        return;
+    }
+    // SAFETY: Xlib calls on a live display and our own viewable window.
     unsafe {
         XRaiseWindow(d, xid);
         XSetInputFocus(d, xid, 2 /* RevertToParent */, 0 /* CurrentTime */);
@@ -757,7 +810,7 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<String>, String> {
     if backend == Backend::X11 {
         let xid = win.raw_handle() as c_ulong;
         x11_set_on_top(xid);
-        app::add_timeout3(0.03, move |_| x11_raise_and_focus(xid));
+        app::add_timeout3(0.03, move |_| x11_raise_and_focus(xid, FOCUS_TRIES));
     }
     win.wait_for_expose();
     app::flush();
