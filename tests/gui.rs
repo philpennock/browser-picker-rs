@@ -47,11 +47,17 @@ impl Picker {
     }
 
     fn open_with_pointer(f: &Fixture, display: &str, args: &[&str], pointer: (i32, i32)) -> Picker {
+        Self::open_via(f, display, args, pointer, Command::new(common::BIN))
+    }
+
+    /// The picker started by `cmd` (the binary, or a wrapper that runs it
+    /// with `args`).
+    fn open_via(f: &Fixture, display: &str, args: &[&str], pointer: (i32, i32), mut cmd: Command) -> Picker {
         xdotool(
             display,
             &["mousemove", &pointer.0.to_string(), &pointer.1.to_string()],
         );
-        let child = Command::new(common::BIN)
+        let child = cmd
             .env_clear()
             .env("HOME", f.home())
             .env("PATH", format!("{}:/usr/bin:/bin", f.bin().display()))
@@ -319,6 +325,46 @@ fn ctrl_c_copies_and_closes() {
         String::from_utf8_lossy(&out.stdout),
         format!("{UNMATCHED}\nhttps://example.org/two")
     );
+}
+
+#[test]
+fn nothing_is_acquired_after_start_up() {
+    let Some(d) = display() else { return };
+    // Pick a row (browser launched, log written), then copy (a clipboard
+    // tool run), each under strace.
+    for (what, keys) in [("pick", &["2"][..]), ("copy", &["ctrl+c"][..])] {
+        let f = Fixture::new();
+        common::fake_clipboard_tool(&f, "xclip");
+        let log = f.root().join("strace");
+        let Some(mut cmd) = common::strace(&log) else {
+            return;
+        };
+        cmd.arg(common::BIN);
+        let p = Picker::open_via(&f, &d, &["--ask", UNMATCHED], (640, 200), cmd);
+        // Hover over the window, so redraws happen too.
+        let (x, y, w, h) = p.geometry();
+        xdotool(
+            &d,
+            &["mousemove", &(x + w / 2).to_string(), &(y + h / 2).to_string()],
+        );
+        // Slower under strace: give it time to take the focus.
+        std::thread::sleep(Duration::from_millis(600));
+        for k in keys {
+            p.key(k);
+        }
+        let code = p.wait();
+        assert!(code == 0 || code == 1, "{what}: exit {code}");
+        if what == "copy" {
+            common::check_copied(&f, UNMATCHED);
+        }
+        let trace = std::fs::read_to_string(&log).unwrap();
+        let late = common::acquired_after_ready(&trace);
+        assert!(
+            late.is_empty(),
+            "{what}: acquired after start-up:\n{}",
+            late.join("\n")
+        );
+    }
 }
 
 /// The colour of one pixel of the picker's client area, as `#rrggbb`.

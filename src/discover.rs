@@ -18,6 +18,9 @@ pub struct Target {
     pub label: String,
     /// Command, up to but not including the URLs.
     pub argv: Vec<String>,
+    /// `argv[0]` as found on `$PATH` at start-up: what's run, so launching
+    /// doesn't search `$PATH` again.
+    pub exe: PathBuf,
     /// Goes between argv and the URLs, if there are any.
     pub url_prefix: Vec<String>,
     /// The browser's icon spec; empty for none.
@@ -279,6 +282,7 @@ pub fn discover_targets() -> (Targets, Vec<String>) {
             browser: key.to_string(),
             label,
             argv,
+            exe: exe.clone(),
             url_prefix: prefix.iter().map(|s| s.to_string()).collect(),
             icon: b.icon.to_string(),
             new_tab_url: b.new_tab_url.map(str::to_string),
@@ -347,6 +351,7 @@ mod tests {
             browser: "v".into(),
             label: "V — P".into(),
             argv: vec!["v".into(), "--profile-directory=Default".into()],
+            exe: "/usr/bin/v".into(),
             url_prefix: vec!["--".into()],
             icon: String::new(),
             new_tab_url: Some("v://start".into()),

@@ -1,0 +1,14 @@
+$ browser-picker --explain
+
+url:        (none)
+decision:   no URL given
+action:     ask
+
+$ browser-picker --explain https://example.org/
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched (fallback)
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- https://example.org/
+

@@ -1,0 +1,459 @@
+### bad config 1
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: fallback: unknown target 'vivaldi/Nope'
+targets:
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   fg=black bg=#10B981 key=w
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+                                   fg=black bg=#0bd key=c
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+                                   fg=black icon=~/.local/share/icons/no-such-icon.png
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+                                   fg=black
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+                                   fg=black
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+                                   fg=white bg=firebrick label=Social media key=X browser_icon=False
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: fallback: unknown target 'vivaldi/Nope'
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://j.example/
+note:       config has errors, so the picker would be shown instead
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://k.example/
+note:       config has errors, so the picker would be shown instead
+
+### bad config 2
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: fallback: unknown target 5
+targets:
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   fg=black bg=#10B981 key=w
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+                                   fg=black bg=#0bd key=c
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+                                   fg=black icon=~/.local/share/icons/no-such-icon.png
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+                                   fg=black
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+                                   fg=black
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+                                   fg=white bg=firebrick label=Social media key=X browser_icon=False
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: fallback: unknown target 5
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://j.example/
+note:       config has errors, so the picker would be shown instead
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://k.example/
+note:       config has errors, so the picker would be shown instead
+
+### bad config 3
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: unwrap: must be "off", "match" or "open", not 'sometimes'
+targets:
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   fg=black bg=#10B981 key=w
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+                                   fg=black bg=#0bd key=c
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+                                   fg=black icon=~/.local/share/icons/no-such-icon.png
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+                                   fg=black
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+                                   fg=black
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+                                   fg=white bg=firebrick label=Social media key=X browser_icon=False
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: unwrap: must be "off", "match" or "open", not 'sometimes'
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://j.example/
+note:       config has errors, so the picker would be shown instead
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://k.example/
+note:       config has errors, so the picker would be shown instead
+
+### bad config 4
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: order: expected a string or a list of strings
+targets:
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+                                   fg=black icon=~/.local/share/icons/no-such-icon.png
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   fg=black bg=#10B981 key=w
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+                                   fg=black bg=#0bd key=c
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+                                   fg=black
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+                                   fg=black
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+                                   fg=white bg=firebrick label=Social media key=X browser_icon=False
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: order: expected a string or a list of strings
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://j.example/
+note:       config has errors, so the picker would be shown instead
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://k.example/
+note:       config has errors, so the picker would be shown instead
+
+### bad config 5
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: order: unknown target 'vivaldi/Nope'
+targets:
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+                                   fg=black icon=~/.local/share/icons/no-such-icon.png
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   fg=black bg=#10B981 key=w
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+                                   fg=black bg=#0bd key=c
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+                                   fg=black
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+                                   fg=black
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+                                   fg=white bg=firebrick label=Social media key=X browser_icon=False
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: order: unknown target 'vivaldi/Nope'
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://j.example/
+note:       config has errors, so the picker would be shown instead
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://k.example/
+note:       config has errors, so the picker would be shown instead
+
+### bad config 6
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+targets:
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   fg=black bg=#10B981 key=w
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+                                   fg=black bg=#0bd key=c
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+                                   fg=black icon=~/.local/share/icons/no-such-icon.png
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+                                   fg=black
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+                                   fg=black
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+                                   fg=white bg=firebrick label=Social media key=X browser_icon=False
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://j.example/
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://k.example/
+
+### bad config 7
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: unknown top-level key 'bogus'
+  config error: unknown top-level key 'zzz'
+targets:
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   fg=black bg=#10B981 key=w
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+                                   fg=black bg=#0bd key=c
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+                                   fg=black icon=~/.local/share/icons/no-such-icon.png
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+                                   fg=black
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+                                   fg=black
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+                                   fg=white bg=firebrick label=Social media key=X browser_icon=False
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: unknown top-level key 'bogus'
+config error: unknown top-level key 'zzz'
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://j.example/
+note:       config has errors, so the picker would be shown instead
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://k.example/
+note:       config has errors, so the picker would be shown instead
+
+### bad config 8
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: style: expected a table
+targets:
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: style: expected a table
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   no rule matched
+action:     ask
+
+### bad config 9
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: rules: expected [[rules]] tables
+targets:
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: rules: expected [[rules]] tables
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   no rule matched
+action:     ask
+
+### bad config 10
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: rule 1: expected a table
+  config error: rule 2: expected a table
+targets:
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: rule 1: expected a table
+config error: rule 2: expected a table
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   no rule matched
+action:     ask
+
+### bad config 11
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: style: unknown target 'nosuch'
+  config error: style.'vivaldi/Work': unknown key 'colour'
+  config error: style.'vivaldi/Work': key must be a single letter
+  config error: style.'vivaldi/Banking': key must be a single letter
+  config error: rule 1: unknown target(s) 'vivaldi/work'
+  config error: rule 2 (no outcome): needs exactly one of target or ask
+  config error: rule 3: ask must be true or a non-empty list of targets
+  config error: rule 4: ask must be true or a non-empty list of targets
+  config error: rule 5 ask: expected a string or a list of strings
+  config error: rule 6: needs at least one of url, host, regex
+  config error: rule 7 url: expected a string or a list of strings
+  config error: rule 7 host: expected a string or a list of strings
+  config error: rule 7 regex: expected a string or a list of strings
+  config error: rule 8: needs exactly one of target or ask
+  config error: rule 9: target must be a string
+  config error: rule 10: suggest must be a string
+  config error: rule 11: unknown key 'oops'
+  config error: rule 11: unknown target(s) 'vivaldi/Nope', 'vivaldi/Gone'
+targets:
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   colour=x
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: style: unknown target 'nosuch'
+config error: style.'vivaldi/Work': unknown key 'colour'
+config error: style.'vivaldi/Work': key must be a single letter
+config error: style.'vivaldi/Banking': key must be a single letter
+config error: rule 1: unknown target(s) 'vivaldi/work'
+config error: rule 2 (no outcome): needs exactly one of target or ask
+config error: rule 3: ask must be true or a non-empty list of targets
+config error: rule 4: ask must be true or a non-empty list of targets
+config error: rule 5 ask: expected a string or a list of strings
+config error: rule 6: needs at least one of url, host, regex
+config error: rule 7 url: expected a string or a list of strings
+config error: rule 7 host: expected a string or a list of strings
+config error: rule 7 regex: expected a string or a list of strings
+config error: rule 8: needs exactly one of target or ask
+config error: rule 9: target must be a string
+config error: rule 10: suggest must be a string
+config error: rule 11: unknown key 'oops'
+config error: rule 11: unknown target(s) 'vivaldi/Nope', 'vivaldi/Gone'
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   rule 12: 7
+action:     ask limited to ['vivaldi/Personal']
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   rule 13
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://k.example/
+note:       config has errors, so the picker would be shown instead
+

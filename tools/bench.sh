@@ -1,17 +1,16 @@
 #!/bin/sh
-# Time from starting the picker to its window being visible, measured the
-# same way for the Rust binary and the Python reference: start the process,
-# poll with xdotool until the window shows, then stop the process.
+# Time from starting the picker to its window being visible, from outside:
+# start the process, poll with xdotool until the window shows, then stop
+# the process.
 #
 #   tools/bench.sh [runs] [command...]
 #   tools/bench.sh 20 target/release/browser-picker
-#   tools/bench.sh 20 python3 reference/browser-picker
+#   tools/bench.sh 20 ./other-build/browser-picker
 #
 # Uses the current DISPLAY and the real config, with --ask so the picker
-# always shows. Nothing is opened. The polling adds a
-# couple of milliseconds to every run, so compare the two, not the absolute
-# numbers. For the Rust binary's own breakdown, run it with
-# BROWSER_PICKER_TRACE=1.
+# always shows. Nothing is opened. The polling adds a couple of
+# milliseconds to every run, so compare builds, not absolute numbers. For
+# the program's own breakdown, run it with BROWSER_PICKER_TRACE=1.
 set -eu
 
 runs=${1:-20}

@@ -76,7 +76,7 @@ impl Config {
             order: vec![],
             style: vec![],
             rules: vec![],
-            log: true,
+            log: false,
             hide: vec![],
             hidden: vec![],
             errors: vec![],
@@ -248,7 +248,7 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
         }
     }
     cfg.hide = strlist(data.get("hide"), "hide", errs).unwrap_or_default();
-    cfg.log = data.get("log").is_none_or(truthy);
+    cfg.log = data.get("log").is_some_and(truthy);
 
     let style = match data.get("style") {
         None => Table::new(),
@@ -394,8 +394,7 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
             }
         };
 
-        // Unlike the Python, an empty string counts as an unknown target
-        // here rather than being ignored.
+        // An empty string is an unknown target, not "ask everything".
         let names = target
             .iter()
             .chain(ask_list.iter().flatten())

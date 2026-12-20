@@ -12,7 +12,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What the desktop says about how apps should look.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -30,30 +30,30 @@ const SETTINGS: [(&str, &str); 3] = [
     ("org.gnome.desktop.a11y.interface", "high-contrast"),
 ];
 
-pub fn desktop_looks(timeout: Duration) -> Looks {
-    match session_bus_address() {
-        Some(addr) => looks(&read_settings(&addr, &SETTINGS, timeout)),
-        None => Looks::default(),
+/// Connects to the session bus: just the socket, so it's quick enough for
+/// the main thread. Everything else happens in `desktop_looks`, which can
+/// then run on another thread without opening anything new.
+pub fn connect_session() -> Option<UnixStream> {
+    match std::env::var("DBUS_SESSION_BUS_ADDRESS") {
+        Ok(a) if !a.is_empty() => connect(&a),
+        // The usual place. A path, not an address, so not unescaped.
+        _ => {
+            let dir = std::env::var_os("XDG_RUNTIME_DIR")?;
+            let bus = std::path::Path::new(&dir).join("bus");
+            connect_unix(bus.as_os_str().as_bytes(), false)
+        }
     }
+}
+
+/// Asks the portal over `bus` (from `connect_session`).
+pub fn desktop_looks(bus: UnixStream, timeout: Duration) -> Looks {
+    looks(&read_settings(bus, &SETTINGS, timeout))
 }
 
 fn looks(v: &[Option<u32>]) -> Looks {
     Looks {
         colour_scheme: v[0],
         high_contrast: v[1] == Some(1) || v[2] == Some(1),
-    }
-}
-
-/// Where the session bus is: `DBUS_SESSION_BUS_ADDRESS`, or the usual
-/// `$XDG_RUNTIME_DIR/bus`.
-fn session_bus_address() -> Option<String> {
-    match std::env::var("DBUS_SESSION_BUS_ADDRESS") {
-        Ok(a) if !a.is_empty() => Some(a),
-        _ => {
-            let dir = std::env::var_os("XDG_RUNTIME_DIR")?;
-            let bus = std::path::Path::new(&dir).join("bus");
-            bus.exists().then(|| format!("unix:path={}", bus.display()))
-        }
     }
 }
 
@@ -70,22 +70,75 @@ fn connect(addresses: &str) -> Option<UnixStream> {
             };
             let Some(v) = unescape(v) else { continue };
             let stream = match k {
-                "path" => UnixStream::connect(std::ffi::OsStr::from_bytes(&v)),
-                "abstract" => {
-                    use std::os::linux::net::SocketAddrExt;
-                    let Ok(a) = std::os::unix::net::SocketAddr::from_abstract_name(&v) else {
-                        continue;
-                    };
-                    UnixStream::connect_addr(&a)
-                }
+                "path" => connect_unix(&v, false),
+                "abstract" => connect_unix(&v, true),
                 _ => continue,
             };
-            if let Ok(s) = stream {
-                return Some(s);
+            if stream.is_some() {
+                return stream;
             }
         }
     }
     None
+}
+
+/// A connected Unix socket, or `None` at once if the other end isn't
+/// accepting: the connect is non-blocking, since a listener that never
+/// accepts (a hung bus, or one made to look hung) would otherwise block the
+/// caller, which is the main thread, forever.
+fn connect_unix(name: &[u8], is_abstract: bool) -> Option<UnixStream> {
+    use std::os::fd::FromRawFd;
+    // SAFETY: plain socket calls on a sockaddr_un we fill in, with lengths
+    // checked against sun_path; the fd is owned by the UnixStream at once.
+    unsafe {
+        let mut sa: libc::sockaddr_un = std::mem::zeroed();
+        // Room for the leading nul (abstract) or the trailing one (path).
+        if name.contains(&0) || name.len() + 1 > sa.sun_path.len() {
+            return None;
+        }
+        let fd = libc::socket(
+            libc::AF_UNIX,
+            libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
+            0,
+        );
+        if fd < 0 {
+            return None;
+        }
+        let stream = UnixStream::from_raw_fd(fd);
+        sa.sun_family = libc::AF_UNIX as libc::sa_family_t;
+        let start = usize::from(is_abstract);
+        for (i, b) in name.iter().enumerate() {
+            sa.sun_path[start + i] = *b as libc::c_char;
+        }
+        let len = std::mem::offset_of!(libc::sockaddr_un, sun_path)
+            + start
+            + name.len()
+            + usize::from(!is_abstract);
+        let sa_ptr = (&raw const sa).cast::<libc::sockaddr>();
+        if libc::connect(fd, sa_ptr, len as libc::socklen_t) != 0 {
+            return None; // including EAGAIN: not accepting now
+        }
+        stream.set_nonblocking(false).ok()?;
+        Some(stream)
+    }
+}
+
+/// Reads that give up at a fixed time, however the bytes trickle in (a
+/// per-read timeout alone restarts with every byte).
+struct Deadline {
+    stream: UnixStream,
+    end: Instant,
+}
+
+impl Read for Deadline {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buf)
+    }
 }
 
 /// Percent-decoding, as D-Bus addresses use.
@@ -95,8 +148,11 @@ fn unescape(v: &str) -> Option<Vec<u8>> {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' {
-            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
+            // Two hex digits (from_str_radix alone would take "+f").
+            let hex = b
+                .get(i + 1..i + 3)
+                .filter(|h| h.iter().all(u8::is_ascii_hexdigit))?;
+            out.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
             i += 3;
         } else {
             out.push(b[i]);
@@ -108,12 +164,13 @@ fn unescape(v: &str) -> Option<Vec<u8>> {
 
 /// Connects, authenticates and says Hello (the reply isn't waited for).
 /// Returns the reader and writer halves.
-fn open(address: &str, timeout: Duration) -> Option<(BufReader<UnixStream>, UnixStream)> {
-    let stream = connect(address)?;
-    stream.set_read_timeout(Some(timeout)).ok()?;
+fn open(stream: UnixStream, timeout: Duration) -> Option<(BufReader<Deadline>, UnixStream)> {
     stream.set_write_timeout(Some(timeout)).ok()?;
     let mut w = stream.try_clone().ok()?;
-    let mut r = BufReader::new(stream);
+    let mut r = BufReader::new(Deadline {
+        stream,
+        end: Instant::now() + timeout,
+    });
     // SASL: a nul byte, then EXTERNAL with our uid (hex of its decimal).
     // SAFETY: getuid can't fail.
     let uid = unsafe { libc::getuid() }.to_string();
@@ -121,7 +178,7 @@ fn open(address: &str, timeout: Duration) -> Option<(BufReader<UnixStream>, Unix
     w.write_all(format!("\0AUTH EXTERNAL {hex}\r\n").as_bytes())
         .ok()?;
     let mut line = String::new();
-    r.read_line(&mut line).ok()?;
+    (&mut r).take(256).read_line(&mut line).ok()?;
     if !line.starts_with("OK ") {
         return None;
     }
@@ -134,19 +191,26 @@ fn open(address: &str, timeout: Duration) -> Option<(BufReader<UnixStream>, Unix
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
 
+const PORTAL: &str = "org.freedesktop.portal.Desktop";
+
 /// Reads each `(namespace, key)`, all on one connection; `None` for any
-/// that isn't answered with a number or a boolean.
-fn read_settings(address: &str, keys: &[(&str, &str)], timeout: Duration) -> Vec<Option<u32>> {
-    let mut out = vec![None; keys.len()];
-    let Some((mut r, mut w)) = open(address, timeout) else {
-        return out;
+/// that isn't answered with a number or a boolean, by the portal, within
+/// `timeout` overall.
+fn read_settings(bus: UnixStream, keys: &[(&str, &str)], timeout: Duration) -> Vec<Option<u32>> {
+    let mut replies = Replies::new(keys.len());
+    let Some((mut r, mut w)) = open(bus, timeout) else {
+        return replies.answers;
     };
-    // Serial 1 was Hello; the reads are 2, 3, ...
-    let mut calls = Vec::new();
+    // Serial 1 was Hello. 2 asks the bus who owns the portal's name, so
+    // only that connection's replies are believed: any other client can
+    // send us a "reply". The reads are 3, 4, ...
+    let mut owner = Msg::call(2, BUS, BUS_PATH, BUS, "GetNameOwner");
+    owner.args = vec![Arg::Str(PORTAL.into())];
+    let mut calls = owner.encode();
     for (i, (namespace, key)) in keys.iter().enumerate() {
         let mut call = Msg::call(
-            2 + i as u32,
-            "org.freedesktop.portal.Desktop",
+            FIRST_READ + i as u32,
+            PORTAL,
             "/org/freedesktop/portal/desktop",
             "org.freedesktop.portal.Settings",
             "Read",
@@ -155,34 +219,95 @@ fn read_settings(address: &str, keys: &[(&str, &str)], timeout: Duration) -> Vec
         calls.extend(call.encode());
     }
     if w.write_all(&calls).is_err() {
-        return out;
+        return replies.answers;
     }
-    // Skip the Hello reply and any signals. An error reply (no portal, no
-    // such setting) leaves its answer at None.
-    let mut pending = keys.len();
-    while pending > 0 {
+    while !replies.done() {
         let Some(msg) = read_message(&mut r) else { break };
-        let Some(i) = msg
-            .reply_serial
-            .and_then(|s| s.checked_sub(2))
-            .map(|i| i as usize)
-        else {
-            continue;
-        };
-        if i >= keys.len() {
-            continue;
-        }
-        pending -= 1;
-        if msg.kind == MSG_RETURN && msg.signature == "v" {
-            out[i] = variant_u32(&msg.body, 0, msg.little);
+        replies.take(msg);
+    }
+    replies.answers
+}
+
+const FIRST_READ: u32 = 3;
+
+/// Matches replies to the calls `read_settings` made.
+struct Replies {
+    answers: Vec<Option<u32>>,
+    /// The portal's unique name, once the bus has said.
+    owner: Option<String>,
+    /// The bus answered GetNameOwner (with a name, or "no owner").
+    owner_known: bool,
+    /// Read replies seen before the owner was known: (sender, call, answer).
+    early: Vec<(Option<String>, usize, Option<u32>)>,
+    answered: Vec<bool>,
+}
+
+impl Replies {
+    fn new(n: usize) -> Replies {
+        Replies {
+            answers: vec![None; n],
+            owner: None,
+            owner_known: false,
+            early: Vec::new(),
+            answered: vec![false; n],
         }
     }
-    out
+
+    fn done(&self) -> bool {
+        self.owner_known && (self.owner.is_none() || self.answered.iter().all(|a| *a))
+    }
+
+    fn take(&mut self, msg: Received) {
+        // Only returns and errors answer anything (a signal can carry a
+        // reply serial too).
+        if msg.kind != MSG_RETURN && msg.kind != MSG_ERROR {
+            return;
+        }
+        match msg.reply_serial {
+            Some(2) if !self.owner_known && msg.sender.as_deref() == Some(BUS) => {
+                self.owner_known = true;
+                if msg.kind == MSG_RETURN && msg.signature == "s" {
+                    self.owner = string_at(&msg.body, 0, msg.little);
+                }
+                for (sender, i, v) in std::mem::take(&mut self.early) {
+                    self.answer(sender.as_deref(), i, v);
+                }
+            }
+            Some(n) if n >= FIRST_READ && ((n - FIRST_READ) as usize) < self.answers.len() => {
+                let i = (n - FIRST_READ) as usize;
+                let v = if msg.kind == MSG_RETURN && msg.signature == "v" {
+                    variant_u32(&msg.body, 0, msg.little)
+                } else {
+                    None
+                };
+                if self.owner_known {
+                    self.answer(msg.sender.as_deref(), i, v);
+                } else {
+                    self.early.push((msg.sender, i, v));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn answer(&mut self, sender: Option<&str>, i: usize, v: Option<u32>) {
+        if self.owner.is_some() && sender == self.owner.as_deref() && !self.answered[i] {
+            self.answered[i] = true;
+            self.answers[i] = v;
+        }
+    }
+}
+
+/// A string at `at` (4-aligned length, bytes, nul).
+fn string_at(b: &[u8], at: usize, little: bool) -> Option<String> {
+    let at = align(at, 4);
+    let n = u32_at(b, at, little)? as usize;
+    let s = b.get(at + 4..at.checked_add(4)?.checked_add(n)?)?;
+    String::from_utf8(s.to_vec()).ok()
 }
 
 const MSG_CALL: u8 = 1;
 const MSG_RETURN: u8 = 2;
-#[cfg(test)]
 const MSG_ERROR: u8 = 3;
 
 /// An argument to encode. `Nested(n, t, v)`: `v`, of type `t` (`'u'` or
@@ -354,6 +479,10 @@ fn read_message(r: &mut impl Read) -> Option<Received> {
     };
     let body_len = u32_at(&fixed, 4, little)? as usize;
     let fields_len = u32_at(&fixed, 12, little)? as usize;
+    // Each first, so the sums below can't overflow (on 32 bits).
+    if body_len > MAX_MESSAGE || fields_len > MAX_MESSAGE {
+        return None;
+    }
     let header_len = align(16 + fields_len, 8);
     if header_len + body_len > MAX_MESSAGE {
         return None;
@@ -468,15 +597,94 @@ mod tests {
         assert_eq!(unescape("/run/user/1000/bus").unwrap(), b"/run/user/1000/bus");
         assert_eq!(unescape("/tmp/a%2cb").unwrap(), b"/tmp/a,b");
         assert!(unescape("/tmp/%zz").is_none());
-        let t = Duration::from_millis(100);
-        assert_eq!(
-            read_settings("unix:path=/nonexistent/bus", &[("a", "b")], t),
-            [None]
-        );
-        assert_eq!(
-            read_settings("tcp:host=localhost,port=1", &[("a", "b")], t),
-            [None]
-        );
+        assert!(unescape("/tmp/%+f").is_none());
+        assert!(unescape("/tmp/%f").is_none());
+        assert!(connect("unix:path=/nonexistent/bus").is_none());
+        assert!(connect("tcp:host=localhost,port=1").is_none());
+    }
+
+    fn reply(kind: u8, reply_serial: u32, sender: &str, args: Vec<Arg>) -> Received {
+        let m = Msg {
+            kind,
+            serial: 9,
+            reply_serial: Some(reply_serial),
+            args,
+            ..Msg::default()
+        };
+        let mut r = read_message(&mut Cursor::new(m.encode())).unwrap();
+        r.sender = Some(sender.into());
+        r
+    }
+
+    #[test]
+    fn only_the_portals_owner_is_believed() {
+        let mut r = Replies::new(2);
+        // Before the owner is known: held back.
+        r.take(reply(MSG_RETURN, 3, ":1.7", vec![Arg::Nested(1, 'u', 1)]));
+        // A spoofed reply, and a signal carrying a reply serial.
+        r.take(reply(MSG_RETURN, 4, ":1.66", vec![Arg::Nested(1, 'u', 2)]));
+        r.take(reply(4, 4, ":1.7", vec![Arg::Nested(1, 'u', 2)]));
+        // "GetNameOwner" answered by someone other than the bus: ignored.
+        r.take(reply(MSG_RETURN, 2, ":1.66", vec![Arg::Str(":1.66".into())]));
+        assert!(!r.done());
+        r.take(reply(MSG_RETURN, 2, BUS, vec![Arg::Str(":1.7".into())]));
+        assert_eq!(r.answers, [Some(1), None]);
+        assert!(!r.done());
+        r.take(reply(MSG_ERROR, 4, ":1.7", vec![]));
+        assert!(r.done());
+        assert_eq!(r.answers, [Some(1), None]);
+
+        // Nobody owns the name: done at once, nothing believed.
+        let mut r = Replies::new(1);
+        r.take(reply(MSG_ERROR, 2, BUS, vec![]));
+        r.take(reply(MSG_RETURN, 3, ":1.66", vec![Arg::Nested(1, 'u', 1)]));
+        assert!(r.done());
+        assert_eq!(r.answers, [None]);
+    }
+
+    #[test]
+    fn a_listener_that_never_accepts_fails_fast() {
+        use std::os::fd::AsRawFd;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sock");
+        let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        // SAFETY: shrinking the backlog of our own listening socket.
+        unsafe { libc::listen(l.as_raw_fd(), 0) };
+        let addr = format!("unix:path={}", path.display());
+        let t = Instant::now();
+        let held: Vec<_> = (0..4).map(|_| connect(&addr)).collect();
+        assert!(held.iter().any(Option::is_none), "the backlog never filled");
+        assert!(t.elapsed() < Duration::from_millis(500));
+    }
+
+    #[test]
+    fn a_trickling_or_endless_peer_is_cut_off() {
+        // One byte every 20 ms: a per-read timeout would never fire.
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        std::thread::spawn(move || {
+            let mut theirs = theirs;
+            while theirs.write_all(b"l").is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let mut r = BufReader::new(Deadline {
+            stream: ours,
+            end: Instant::now() + Duration::from_millis(200),
+        });
+        let t = Instant::now();
+        assert!(read_message(&mut r).is_none());
+        assert!(t.elapsed() < Duration::from_millis(400));
+
+        // An authentication line that never ends.
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        std::thread::spawn(move || {
+            let mut theirs = theirs;
+            let junk = [b'A'; 4096];
+            while theirs.write_all(&junk).is_ok() {}
+        });
+        let t = Instant::now();
+        assert!(open(ours, Duration::from_secs(2)).is_none());
+        assert!(t.elapsed() < Duration::from_secs(1));
     }
 
     /// A private dbus-daemon, killed when dropped.
@@ -552,7 +760,7 @@ mod tests {
         calls: usize,
         answer: fn(&str, &str) -> Option<Arg>,
     ) -> std::thread::JoinHandle<()> {
-        let (mut r, mut w) = open(&bus.address, Duration::from_secs(5)).unwrap();
+        let (mut r, mut w) = open(connect(&bus.address).unwrap(), Duration::from_secs(5)).unwrap();
         let mut req = Msg::call(2, BUS, BUS_PATH, BUS, "RequestName");
         req.args = vec![Arg::Str("org.freedesktop.portal.Desktop".into()), Arg::U32(0)];
         w.write_all(&req.encode()).unwrap();
@@ -590,7 +798,7 @@ mod tests {
     }
 
     fn ask(bus: &Bus) -> Looks {
-        looks(&read_settings(&bus.address, &SETTINGS, Duration::from_secs(5)))
+        desktop_looks(connect(&bus.address).unwrap(), Duration::from_secs(5))
     }
 
     #[test]

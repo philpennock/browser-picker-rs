@@ -1,9 +1,33 @@
-//! Text formatting that matches the Python reference's output: `repr()` of
-//! strings and TOML values, `str()` of TOML values, and `shlex.join`.
-//! Keeping these identical is what lets the parity test diff `--explain`
-//! and `--list` output directly.
+//! How `--explain` and `--list` quote things: strings and TOML values the
+//! way Python's `repr()` and `str()` show them, commands the way
+//! `shlex.join` does. (The program began as a Python script; its output
+//! format stayed, and `tests/golden/` pins it.)
 
 use toml::Value;
+
+fn is_control(c: char) -> bool {
+    (c as u32) < 0x20 || (0x7f..0xa0).contains(&(c as u32))
+}
+
+/// `s` safe to print on a terminal: control characters (which could move
+/// the cursor, retitle the window or forge lines) escaped as `repr` does,
+/// the rest as is.
+pub fn printable(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.chars().any(is_control) {
+        return s.into();
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if is_control(c) => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.into()
+}
 
 /// Python's `repr()` of a `str`.
 pub fn repr(s: &str) -> String {
@@ -24,9 +48,7 @@ pub fn repr(s: &str) -> String {
                 out.push('\\');
                 out.push(c);
             }
-            c if (c as u32) < 0x20 || (0x7f..0xa0).contains(&(c as u32)) => {
-                out.push_str(&format!("\\x{:02x}", c as u32));
-            }
+            c if is_control(c) => out.push_str(&format!("\\x{:02x}", c as u32)),
             c => out.push(c),
         }
     }
@@ -104,6 +126,21 @@ pub fn shell_quote(s: &str) -> String {
     let safe = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
     if s.chars().all(safe) {
         s.to_string()
+    } else if s.chars().any(is_control) {
+        // Bash's $'...', so control characters show as escapes.
+        let mut out = String::from("$'");
+        for c in s.chars() {
+            match c {
+                '\\' | '\'' => {
+                    out.push('\\');
+                    out.push(c);
+                }
+                c if is_control(c) => out.push_str(&printable(&c.to_string())),
+                c => out.push(c),
+            }
+        }
+        out.push('\'');
+        out
     } else {
         format!("'{}'", s.replace('\'', "'\"'\"'"))
     }
@@ -120,6 +157,15 @@ pub fn shell_join<S: AsRef<str>>(argv: &[S]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn control_characters_are_escaped_for_terminals() {
+        assert_eq!(printable("https://x.example/"), "https://x.example/");
+        assert_eq!(printable("a\x1b]0;t\x07\nb"), "a\\x1b]0;t\\x07\\nb");
+        assert_eq!(printable("\u{9b}2J"), "\\x9b2J");
+        assert_eq!(shell_quote("a b"), "'a b'");
+        assert_eq!(shell_quote("x\x1b[2J'\\"), "$'x\\x1b[2J\\'\\\\'");
+    }
 
     #[test]
     fn repr_quotes_like_python() {

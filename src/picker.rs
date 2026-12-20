@@ -25,7 +25,7 @@ use crate::colour::{self, Rgb};
 use crate::config::{Appearance, Config};
 use crate::dbus::Looks;
 use crate::discover::{Targets, expand_user};
-use crate::launch::{TokenEnv, copy_external};
+use crate::launch::{ClipboardTool, TokenEnv, clipboard_tools, copy_external};
 use crate::matching::Decision;
 use crate::order::{picker_order, style_for};
 use crate::trace;
@@ -120,11 +120,18 @@ const DESKTOP_WAIT: Duration = Duration::from_millis(20);
 /// Asks the desktop how apps should look, on a thread, so the answer
 /// arrives while the display connection is being set up. High contrast
 /// follows the desktop whatever `appearance` says, so this always asks.
+///
+/// The socket is connected here, on the calling thread (a few
+/// microseconds), so the thread only talks over a descriptor it was given:
+/// nothing it does needs more than the program keeps after start-up.
 fn ask_desktop() -> mpsc::Receiver<Looks> {
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(crate::dbus::desktop_looks(Duration::from_millis(250)));
-    });
+    if let Some(bus) = crate::dbus::connect_session() {
+        // If no thread can be had, tx is dropped and the answer is "none".
+        let _ = std::thread::Builder::new().spawn(move || {
+            let _ = tx.send(crate::dbus::desktop_looks(bus, Duration::from_millis(250)));
+        });
+    }
     rx
 }
 
@@ -890,9 +897,11 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
 
     let urls_text = urls.join("\n");
     let wl = Rc::new(RefCell::new(Wl::default()));
+    let clipboard: Rc<RefCell<Vec<ClipboardTool>>> = Rc::default();
     {
         let state = state.clone();
         let wl = wl.clone();
+        let clipboard = clipboard.clone();
         win.handle(move |w, ev| {
             #[cfg(feature = "wayland")]
             if let Some(a) = wl.borrow().activation {
@@ -929,7 +938,7 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
                     };
                     if ctrl && key == Key::from_char('c') {
                         if !urls_text.is_empty() {
-                            if copy_external(&urls_text) {
+                            if copy_external(&clipboard.borrow(), &urls_text) {
                                 w.hide();
                             } else {
                                 app::copy(&urls_text);
@@ -1031,15 +1040,28 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
         *wl.borrow_mut() = wayland_activation(&win);
         trace::mark("activation ready");
     }
+    *clipboard.borrow_mut() = clipboard_tools();
+    // From here on the picker only uses what it already has: open
+    // descriptors (display, D-Bus socket, log file) and fork/exec of paths
+    // found at start-up. A sandbox (pledge and unveil, Landlock and seccomp)
+    // could take everything else away at this point; tests/gui.rs checks
+    // with strace that nothing after this mark opens files or sockets.
+    trace::mark("ready");
 
     while win.shown() && app::wait() {}
     let result = state.borrow_mut().result.take();
     Ok(result)
 }
 
-/// Prints the message, and shows it in a dialog if there's a display.
-pub fn gui_error(text: &str) {
-    eprintln!("browser-picker: {text}");
+/// Prints `summary`, and shows it with `detail` in a dialog if there's a
+/// display. Links go in `detail`: stderr often ends up in the journal.
+pub fn gui_error(summary: &str, detail: &str) {
+    eprintln!("browser-picker: {}", crate::pyfmt::printable(summary));
+    let text = if detail.is_empty() {
+        summary.to_string()
+    } else {
+        format!("{summary}\n\n{detail}")
+    };
     if init_display().is_err() {
         return;
     }

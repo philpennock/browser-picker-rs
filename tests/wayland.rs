@@ -139,16 +139,26 @@ impl Sway {
     /// Presses a key. wtype brings its own virtual keyboard, so it waits a
     /// moment for clients to set theirs up before pressing.
     fn key(&self, k: &str) {
+        self.wtype(&["-k", k]);
+    }
+
+    fn wtype(&self, args: &[&str]) {
         let ok = self
             .command("wtype")
-            .args(["-s", "300", "-k", k])
+            .args(["-s", "300"])
+            .args(args)
             .status()
             .expect("wtype");
         assert!(ok.success());
     }
 
     fn picker(&self, f: &Fixture, env: &[(&str, &str)]) -> Child {
-        let mut c = self.command(common::BIN);
+        self.picker_via(f, env, self.command(common::BIN))
+    }
+
+    /// The picker, run by `c` (the program itself, or a wrapper such as
+    /// strace with the program as its last argument).
+    fn picker_via(&self, f: &Fixture, env: &[(&str, &str)], mut c: Command) -> Child {
         c.env("HOME", f.home())
             .env("PATH", format!("{}:/usr/bin:/bin", f.bin().display()))
             .env("TESTDIR", f.root())
@@ -268,6 +278,44 @@ fn escape_cancels_on_wayland() {
     sway.key("Escape");
     assert_eq!(wait_exit(picker), 1);
     assert!(f.launched(0).is_empty());
+}
+
+#[test]
+fn nothing_is_acquired_after_start_up_on_wayland() {
+    // As tests/gui.rs checks on X11. Wayland differs after start-up: the
+    // activation token is asked for, and keymaps arrive as descriptors.
+    for (what, keys) in [
+        ("pick", &["-k", "2"][..]),
+        ("copy", &["-M", "ctrl", "-k", "c", "-m", "ctrl"][..]),
+    ] {
+        let Some(sway) = Sway::start() else { return };
+        let f = Fixture::new();
+        common::fake_clipboard_tool(&f, "wl-copy");
+        let log = f.root().join("strace");
+        let Some(mut cmd) = common::strace(&log) else {
+            return;
+        };
+        cmd.arg(common::BIN);
+        let cmd = {
+            let mut c = sway.command("strace");
+            c.args(cmd.get_args());
+            c
+        };
+        let picker = sway.picker_via(&f, &[], cmd);
+        sway.wtype(keys);
+        let code = wait_exit(picker);
+        assert!(code == 0 || code == 1, "{what}: exit {code}");
+        if what == "copy" {
+            common::check_copied(&f, "https://example.org/page");
+        }
+        let trace = std::fs::read_to_string(&log).unwrap();
+        let late = common::acquired_after_ready(&trace);
+        assert!(
+            late.is_empty(),
+            "{what}: acquired after start-up:\n{}",
+            late.join("\n")
+        );
+    }
 }
 
 const PROBE_VAR: &str = "BROWSER_PICKER_TEST_PROBE";
