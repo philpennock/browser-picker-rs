@@ -31,12 +31,15 @@ hide = ["vivaldi/Guest", "chrome/*"]
 # Log each decision to ~/.local/state/browser-picker/log
 log = true
 
-# Picker colours: "auto" follows the desktop's dark-mode setting.
+# Picker colours: "auto" follows the desktop's dark-mode setting. High
+# contrast always follows the desktop.
 appearance = "auto"
 
 # ---- Picker buttons ----------------------------------------------------------
 # By target, or by browser for all its profiles.
-#   bg, fg        colours: "#rrggbb" or a name like "firebrick"
+#   bg, fg        colours: "#rrggbb" or a name like "firebrick". fg is
+#                 optional: an fg that wouldn't read on bg (in dark or
+#                 high-contrast mode too) gives way to black or white.
 #   key           a letter that picks this button
 #   label         replaces "Vivaldi — Work"
 #   icon          an extra icon: theme name or image path

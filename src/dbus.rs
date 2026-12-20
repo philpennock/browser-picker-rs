@@ -1,24 +1,47 @@
-//! Just enough D-Bus to read one desktop setting from the portal.
+//! Just enough D-Bus to read a few desktop settings from the portal.
 //!
-//! The desktop's light/dark preference lives in the XDG desktop portal
-//! (`org.freedesktop.portal.Settings`, key `org.freedesktop.appearance
-//! color-scheme`), on the session bus. That's one method call, so rather
-//! than load libdbus (and the eight libraries it brings) this speaks the
-//! wire protocol directly: connect, authenticate as our uid, say Hello, send
-//! the call, read until its reply.
+//! The desktop's light/dark and contrast preferences live in the XDG
+//! desktop portal (`org.freedesktop.portal.Settings`), on the session bus.
+//! That's a few method calls, so rather than load libdbus (and the eight
+//! libraries it brings) this speaks the wire protocol directly: connect,
+//! authenticate as our uid, say Hello, send the calls, read their replies.
 //!
 //! Every failure (no bus, no portal, an unexpected reply, a slow answer)
-//! comes back as `None`; the caller falls back to light.
+//! leaves that setting unanswered; the caller falls back to defaults.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-/// The portal's `color-scheme`: 0 no preference, 1 dark, 2 light.
-pub fn colour_scheme(timeout: Duration) -> Option<u32> {
-    let addr = session_bus_address()?;
-    read_setting(&addr, "org.freedesktop.appearance", "color-scheme", timeout)
+/// What the desktop says about how apps should look.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Looks {
+    /// The portal's `color-scheme`: 0 no preference, 1 dark, 2 light.
+    pub colour_scheme: Option<u32>,
+    pub high_contrast: bool,
+}
+
+const SETTINGS: [(&str, &str); 3] = [
+    ("org.freedesktop.appearance", "color-scheme"),
+    // 1 is "higher contrast" (portal 1.20 and later).
+    ("org.freedesktop.appearance", "contrast"),
+    // GNOME's own switch, which older portals pass through.
+    ("org.gnome.desktop.a11y.interface", "high-contrast"),
+];
+
+pub fn desktop_looks(timeout: Duration) -> Looks {
+    match session_bus_address() {
+        Some(addr) => looks(&read_settings(&addr, &SETTINGS, timeout)),
+        None => Looks::default(),
+    }
+}
+
+fn looks(v: &[Option<u32>]) -> Looks {
+    Looks {
+        colour_scheme: v[0],
+        high_contrast: v[1] == Some(1) || v[2] == Some(1),
+    }
 }
 
 /// Where the session bus is: `DBUS_SESSION_BUS_ADDRESS`, or the usual
@@ -111,27 +134,50 @@ fn open(address: &str, timeout: Duration) -> Option<(BufReader<UnixStream>, Unix
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
 
-fn read_setting(address: &str, namespace: &str, key: &str, timeout: Duration) -> Option<u32> {
-    let (mut r, mut w) = open(address, timeout)?;
-    let mut call = Msg::call(
-        2,
-        "org.freedesktop.portal.Desktop",
-        "/org/freedesktop/portal/desktop",
-        "org.freedesktop.portal.Settings",
-        "Read",
-    );
-    call.args = vec![Arg::Str(namespace.into()), Arg::Str(key.into())];
-    w.write_all(&call.encode()).ok()?;
-    // Skip the Hello reply and any signals; stop at our call's answer.
-    loop {
-        let msg = read_message(&mut r)?;
-        if msg.reply_serial == Some(2) {
-            return match msg.kind {
-                MSG_RETURN if msg.signature == "v" => variant_u32(&msg.body, 0, msg.little),
-                _ => None, // an error: no portal, or no such setting
-            };
+/// Reads each `(namespace, key)`, all on one connection; `None` for any
+/// that isn't answered with a number or a boolean.
+fn read_settings(address: &str, keys: &[(&str, &str)], timeout: Duration) -> Vec<Option<u32>> {
+    let mut out = vec![None; keys.len()];
+    let Some((mut r, mut w)) = open(address, timeout) else {
+        return out;
+    };
+    // Serial 1 was Hello; the reads are 2, 3, ...
+    let mut calls = Vec::new();
+    for (i, (namespace, key)) in keys.iter().enumerate() {
+        let mut call = Msg::call(
+            2 + i as u32,
+            "org.freedesktop.portal.Desktop",
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings",
+            "Read",
+        );
+        call.args = vec![Arg::Str((*namespace).into()), Arg::Str((*key).into())];
+        calls.extend(call.encode());
+    }
+    if w.write_all(&calls).is_err() {
+        return out;
+    }
+    // Skip the Hello reply and any signals. An error reply (no portal, no
+    // such setting) leaves its answer at None.
+    let mut pending = keys.len();
+    while pending > 0 {
+        let Some(msg) = read_message(&mut r) else { break };
+        let Some(i) = msg
+            .reply_serial
+            .and_then(|s| s.checked_sub(2))
+            .map(|i| i as usize)
+        else {
+            continue;
+        };
+        if i >= keys.len() {
+            continue;
+        }
+        pending -= 1;
+        if msg.kind == MSG_RETURN && msg.signature == "v" {
+            out[i] = variant_u32(&msg.body, 0, msg.little);
         }
     }
+    out
 }
 
 const MSG_CALL: u8 = 1;
@@ -139,14 +185,15 @@ const MSG_RETURN: u8 = 2;
 #[cfg(test)]
 const MSG_ERROR: u8 = 3;
 
-/// An argument to encode. `NestedU32(n, v)`: `v` in `n` levels of variant.
+/// An argument to encode. `Nested(n, t, v)`: `v`, of type `t` (`'u'` or
+/// `'b'`), in `n` levels of variant.
 #[derive(Debug, Clone)]
 enum Arg {
     Str(String),
     #[cfg(test)]
     U32(u32),
-    #[cfg_attr(not(test), allow(dead_code))]
-    NestedU32(usize, u32),
+    #[cfg(test)]
+    Nested(usize, char, u32),
 }
 
 /// An outgoing message. Little-endian.
@@ -190,12 +237,13 @@ impl Msg {
                     sig.push('u');
                     body.u32(*v);
                 }
-                Arg::NestedU32(n, v) => {
+                #[cfg(test)]
+                Arg::Nested(n, t, v) => {
                     sig.push('v');
                     for _ in 1..*n {
                         body.signature("v");
                     }
-                    body.signature("u");
+                    body.signature(&t.to_string());
                     body.u32(*v);
                 }
             }
@@ -364,8 +412,9 @@ fn read_message(r: &mut impl Read) -> Option<Received> {
     Some(msg)
 }
 
-/// A `u32` inside a variant, unwrapping nested variants (the portal's older
-/// `Read` returns `v` holding a `v` holding the value).
+/// A `u32` or boolean (0 or 1) inside a variant, unwrapping nested
+/// variants (the portal's older `Read` returns `v` holding a `v` holding the
+/// value).
 fn variant_u32(b: &[u8], mut at: usize, little: bool) -> Option<u32> {
     for _ in 0..4 {
         let n = *b.get(at)? as usize;
@@ -373,7 +422,7 @@ fn variant_u32(b: &[u8], mut at: usize, little: bool) -> Option<u32> {
         at += 1 + n + 1;
         match sig {
             b"v" => continue,
-            b"u" => return u32_at(b, align(at, 4), little),
+            b"u" | b"b" => return u32_at(b, align(at, 4), little),
             _ => return None,
         }
     }
@@ -392,7 +441,7 @@ mod tests {
             kind: MSG_RETURN,
             serial: 7,
             reply_serial: Some(2),
-            args: vec![Arg::NestedU32(2, 1)],
+            args: vec![Arg::Nested(2, 'u', 1)],
             ..Msg::default()
         };
         let msg = read_message(&mut Cursor::new(reply.encode())).unwrap();
@@ -420,8 +469,14 @@ mod tests {
         assert_eq!(unescape("/tmp/a%2cb").unwrap(), b"/tmp/a,b");
         assert!(unescape("/tmp/%zz").is_none());
         let t = Duration::from_millis(100);
-        assert_eq!(read_setting("unix:path=/nonexistent/bus", "a", "b", t), None);
-        assert_eq!(read_setting("tcp:host=localhost,port=1", "a", "b", t), None);
+        assert_eq!(
+            read_settings("unix:path=/nonexistent/bus", &[("a", "b")], t),
+            [None]
+        );
+        assert_eq!(
+            read_settings("tcp:host=localhost,port=1", &[("a", "b")], t),
+            [None]
+        );
     }
 
     /// A private dbus-daemon, killed when dropped.
@@ -476,9 +531,27 @@ mod tests {
         }
     }
 
-    /// Owns the portal's name on `bus` and answers the first call with
-    /// `answer` (an error for `None`), on a thread.
-    fn fake_portal(bus: &Bus, answer: Option<Arg>) -> std::thread::JoinHandle<()> {
+    /// The two strings of a `Read` call's body.
+    fn read_args(m: &Received) -> (String, String) {
+        let mut at = 0;
+        let mut next = || {
+            at = align(at, 4);
+            let n = u32_at(&m.body, at, m.little).unwrap() as usize;
+            let s = String::from_utf8(m.body[at + 4..at + 4 + n].to_vec()).unwrap();
+            at += 4 + n + 1;
+            s
+        };
+        (next(), next())
+    }
+
+    /// Owns the portal's name on `bus` and, on a thread, takes `calls`
+    /// calls, then answers them in reverse order with `answer(namespace,
+    /// key)` (an error for `None`).
+    fn fake_portal(
+        bus: &Bus,
+        calls: usize,
+        answer: fn(&str, &str) -> Option<Arg>,
+    ) -> std::thread::JoinHandle<()> {
         let (mut r, mut w) = open(&bus.address, Duration::from_secs(5)).unwrap();
         let mut req = Msg::call(2, BUS, BUS_PATH, BUS, "RequestName");
         req.args = vec![Arg::Str("org.freedesktop.portal.Desktop".into()), Arg::U32(0)];
@@ -486,66 +559,89 @@ mod tests {
         // Own the name before anyone asks.
         while read_message(&mut r).unwrap().reply_serial != Some(2) {}
         std::thread::spawn(move || {
-            let call = loop {
+            let mut got = Vec::new();
+            while got.len() < calls {
                 let m = read_message(&mut r).unwrap();
                 if m.kind == MSG_CALL {
-                    break m;
-                }
-            };
-            let mut reply = Msg {
-                serial: 3,
-                reply_serial: Some(call.serial),
-                destination: call.sender.clone(),
-                ..Msg::default()
-            };
-            match answer {
-                Some(a) => {
-                    reply.kind = MSG_RETURN;
-                    reply.args = vec![a];
-                }
-                None => {
-                    reply.kind = MSG_ERROR;
-                    reply.error_name = Some("org.freedesktop.portal.Error.NotFound".into());
+                    got.push(m);
                 }
             }
-            w.write_all(&reply.encode()).unwrap();
+            for (n, call) in got.iter().rev().enumerate() {
+                let (namespace, key) = read_args(call);
+                let mut reply = Msg {
+                    serial: 3 + n as u32,
+                    reply_serial: Some(call.serial),
+                    destination: call.sender.clone(),
+                    ..Msg::default()
+                };
+                match answer(&namespace, &key) {
+                    Some(a) => {
+                        reply.kind = MSG_RETURN;
+                        reply.args = vec![a];
+                    }
+                    None => {
+                        reply.kind = MSG_ERROR;
+                        reply.error_name = Some("org.freedesktop.portal.Error.NotFound".into());
+                    }
+                }
+                w.write_all(&reply.encode()).unwrap();
+            }
         })
     }
 
-    fn ask(bus: &Bus) -> Option<u32> {
-        read_setting(
-            &bus.address,
-            "org.freedesktop.appearance",
-            "color-scheme",
-            Duration::from_secs(5),
-        )
+    fn ask(bus: &Bus) -> Looks {
+        looks(&read_settings(&bus.address, &SETTINGS, Duration::from_secs(5)))
     }
 
     #[test]
     fn reads_the_portal_through_a_real_bus() {
-        // Read (v holding v), and ReadOne-style (v holding the value).
-        for (answer, want) in [(Arg::NestedU32(2, 1), Some(1)), (Arg::NestedU32(1, 2), Some(2))] {
-            let Some(bus) = Bus::start() else { return };
-            let portal = fake_portal(&bus, Some(answer));
-            assert_eq!(ask(&bus), want);
-            portal.join().unwrap();
-        }
+        // A current portal: Read's v holding v, both standard keys.
+        let Some(bus) = Bus::start() else { return };
+        let portal = fake_portal(&bus, 3, |_, key| match key {
+            "color-scheme" => Some(Arg::Nested(2, 'u', 1)),
+            "contrast" => Some(Arg::Nested(2, 'u', 1)),
+            _ => None,
+        });
+        let want = Looks {
+            colour_scheme: Some(1),
+            high_contrast: true,
+        };
+        assert_eq!(ask(&bus), want);
+        portal.join().unwrap();
+
+        // An older one: no `contrast`, but GNOME's boolean (ReadOne-style
+        // v holding the value, as some backends answer).
+        let bus = Bus::start().unwrap();
+        let portal = fake_portal(&bus, 3, |_, key| match key {
+            "color-scheme" => Some(Arg::Nested(1, 'u', 2)),
+            "high-contrast" => Some(Arg::Nested(1, 'b', 1)),
+            _ => None,
+        });
+        let want = Looks {
+            colour_scheme: Some(2),
+            high_contrast: true,
+        };
+        assert_eq!(ask(&bus), want);
+        portal.join().unwrap();
     }
 
     #[test]
-    fn portal_errors_and_absence_are_none() {
+    fn portal_errors_and_absence_are_unanswered() {
         // A bus each: a name's next owner is queued behind the last one
         // until the bus notices it has gone.
         let Some(bus) = Bus::start() else { return };
-        // Nobody owns the name: the bus answers with an error.
-        assert_eq!(ask(&bus), None);
-        let portal = fake_portal(&bus, None);
-        assert_eq!(ask(&bus), None);
+        // Nobody owns the name: the bus answers with errors.
+        assert_eq!(ask(&bus), Looks::default());
+        let portal = fake_portal(&bus, 3, |_, _| None);
+        assert_eq!(ask(&bus), Looks::default());
         portal.join().unwrap();
-        // A value of the wrong type.
+        // Values of the wrong type, and "no preference" for contrast.
         let bus = Bus::start().unwrap();
-        let portal = fake_portal(&bus, Some(Arg::Str("dark".into())));
-        assert_eq!(ask(&bus), None);
+        let portal = fake_portal(&bus, 3, |_, key| match key {
+            "contrast" => Some(Arg::Nested(2, 'u', 0)),
+            _ => Some(Arg::Str("dark".into())),
+        });
+        assert_eq!(ask(&bus), Looks::default());
         portal.join().unwrap();
     }
 }

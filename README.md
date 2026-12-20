@@ -97,24 +97,28 @@ Whether the compositor switches workspace is its decision: sway, for one,
 only marks the window urgent unless `focus_on_window_activation focus` is
 set. Getting the token takes well under a millisecond, after you pick.
 
-### Dark mode
+### Dark mode and high contrast
 
 `appearance = "dark"` or `"light"` in rules.toml fixes the picker's look;
 the default, `"auto"`, follows the desktop's light/dark preference (GNOME,
 KDE and others publish it through the `xdg-desktop-portal` Settings
-interface). The question goes over the session bus on a thread of its own,
-started before the display connection, so a running portal's answer (a
+interface). High contrast always follows the desktop: the portal's
+`contrast` setting, or GNOME's own high-contrast switch on older portals.
+It makes every text colour at least 7:1 against its background and
+outlines the rows, in light or dark.
+
+The questions go over the session bus on a thread of their own, started
+before the display connection, so a running portal's answer (a
 millisecond or two) costs nothing. With no answer within 20 ms of start,
-or no session bus at all, the picker is light. The D-Bus client is a
-hundred-odd lines in [`src/dbus.rs`](src/dbus.rs): one method call, no
-library.
+or no session bus at all, the picker is light, normal contrast. The D-Bus
+client is a couple of hundred lines in [`src/dbus.rs`](src/dbus.rs): a few
+method calls, no library. The picker reads the desktop once, as it opens.
 
-Rows keep the colours their styles give them. A styled `fg` without a `bg`
-is kept only if it still reads on the dark row colour (4.5:1 contrast);
-otherwise the row gets white text.
-
-The picker reads the preference once, as it opens: it doesn't change
-colour while open.
+A style's `bg` is that target's colour in every appearance. Its `fg` is
+used where it reads on that `bg` (4.5:1, or 7:1 in high contrast);
+otherwise the row gets black or white text, whichever reads better. So one
+`fg` serves every appearance: `fg = "black"` without a `bg`, say, reads
+on the light row and gives way to white on the dark one.
 
 ## Start-up time
 
@@ -171,6 +175,8 @@ Deliberate, and covered by tests (`KNOWN_DIFFERENCES` in
   (so the picker shows it), where the Python fell back to defaults
   silently. Colours are `#rgb`, `#rrggbb` (and the 12- and 16-bit forms) or
   an X11 colour name, as Tk accepts on X11.
+- **A row's `fg` must read on its `bg`** (4.5:1, 7:1 in high contrast), or
+  black or white is used instead; the Python used it regardless.
 - **`target = ""`** (and an empty `suggest` or `ask` entry) is an unknown
   target. The Python quietly treated it as "ask everything".
 - **Messages from libraries** (TOML syntax errors, regex errors, file
@@ -182,7 +188,7 @@ Deliberate, and covered by tests (`KNOWN_DIFFERENCES` in
 - Empty entries in `$PATH` aren't searched (`shutil.which` treats them as
   the current directory).
 - `--list` and `--explain` exit quietly when their output pipe closes.
-- **New in rules.toml:** `appearance` (see [Dark mode](#dark-mode)). The
+- **New in rules.toml:** `appearance` (see [Dark mode](#dark-mode-and-high-contrast)). The
   Python rejects it as an unknown key.
 
 Everything else, including `--list` and `--explain` output and every
