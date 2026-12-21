@@ -32,9 +32,9 @@ logging or anything that handles a link.
   Never add real people, organisations, email addresses, or hints about
   what a particular browser or profile is used for. Run skill
   `hygiene-scan` before every push.
-- **Releases are the maintainer's.** Don't create or push tags, and don't
-  run `cargo publish` (the dry run is fine, see below). Work on a branch;
-  the maintainer merges.
+- **Releases are the maintainer's.** Don't create or push tags (so don't
+  run `task release:commits-and-tag`), and don't run `cargo publish` (the
+  dry run is fine, see below). Work on a branch; the maintainer merges.
 - **The Rust program is the reference.** Output is pinned by
   `tests/golden/`. Don't mention or compare against the retired Python
   original.
@@ -92,6 +92,11 @@ cargo test --locked
 cargo clippy --locked --no-default-features --features wayland --all-targets -- -D warnings
 ```
 
+`task check` runs these (on both builds, in `target-x11/` and
+`target-wayland/`), and `task test:all` adds both window suites, starting
+its own Xvfb, openbox and sway. Every `task` build is stamped and checked;
+`task -l` lists the rest (Taskfile.yaml).
+
 Before saying a change is done, also run the window suites (skill
 `gui-tests`). After an intended output change, re-record golden files with
 `BROWSER_PICKER_BLESS=1 cargo test --test golden` and read the diff.
@@ -112,6 +117,7 @@ Tests here have passed for the wrong reason before.
 | Need | Look at |
 |---|---|
 | Module map, building and testing by hand | docs/developing.md |
+| Shortcuts for building, testing, timing, releasing | `Taskfile.yaml` (`task -l`) |
 | Why the rules above exist, design limits, open questions | docs/MAINTAINING.md |
 | Running X11/Wayland window tests | `.claude/skills/gui-tests` |
 | Timing start-up | `.claude/skills/benchmark-startup`, `tools/bench.sh` |

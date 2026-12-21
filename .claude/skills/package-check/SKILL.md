@@ -15,7 +15,8 @@ and `cargo test` report `Finished` and **don't re-link it**. Every test
 using `env!("CARGO_BIN_EXE_browser-picker")` then runs old packaged code.
 Touching sources doesn't help.
 
-So always give packaging its own target directory:
+So always give packaging its own target directory (`task package:check`
+does, for the file list and the dry run):
 
 ```sh
 T=${SCRATCH:-$(mktemp -d)}/pkg-target

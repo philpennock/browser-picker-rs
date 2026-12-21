@@ -45,23 +45,49 @@ you can give, and nothing long-lived exists to leak.
 
 ## Each release
 
-1. Update `version` in `Cargo.toml`, run `cargo build` so `Cargo.lock`
-   follows, and commit.
-2. Tag the commit and push the tag:
+Between releases, `Cargo.toml` carries the next version with a `-dev`
+suffix (such as `0.2.1-dev`), so a development build says so in
+`--version`.
+
+1. On an up-to-date `main` with a clean tree, see which version a release
+   would get, then make it:
 
    ```bash
-   git tag -s v0.2.0 -m v0.2.0
+   task version:show
    ```
 
    ```bash
-   git push origin v0.2.0
+   task release:commits-and-tag
+   ```
+
+   That runs `task release:preflight` (hygiene scan over all history,
+   formatting, lints, tests, `cargo publish --dry-run`), then sets the
+   version in `Cargo.toml` and `Cargo.lock` and commits, makes a signed
+   tag `vX.Y.Z` (your editor opens on the tag message), and commits the
+   next `-dev` version. **It pushes nothing.** By default a `-dev`
+   version releases without its suffix; add `BUMP=minor`, `BUMP=major` or
+   `BUMP=1.2.3` to choose. `SIGN=false` makes an unsigned annotated tag.
+
+   Without Task: set `version` in `Cargo.toml`, run
+   `cargo update --workspace --offline` so `Cargo.lock` follows, commit,
+   and `git tag -s v0.2.0 -m "github.com/philpennock/browser-picker-rs Version 0.2.0"`.
+
+2. Look it over, then push `main` and the tag (the task prints these
+   with the real version):
+
+   ```bash
+   git show --stat v0.2.0
+   ```
+
+   ```bash
+   git push origin main v0.2.0
    ```
 
 3. Approve the `release` deployment in the Actions tab. The workflow checks
    the tag matches `Cargo.toml`, runs the tests, and publishes.
 
 A version on crates.io can be yanked, but never replaced or deleted, so
-look before tagging:
+look before tagging (`task release:preflight` runs these and more):
 
 ```bash
 tools/hygiene-scan.sh

@@ -32,6 +32,14 @@ Check the stamp in the output is the one you just set. If it isn't, the
 binary is stale: see skill `package-check`. For the Wayland build, add
 `--no-default-features --features wayland` to the build.
 
+## Shortcuts
+
+`task test:gui:x11` does the X11 steps below on a free display from :99
+up and stops what it started; `task test:gui:wayland` runs the Wayland
+suite; `task test:gui` runs both, and `task report:tools` checks the tools
+first. They build in `target-x11/` and `target-wayland/`, with a stamp
+checked by `--version`. The manual steps below are for debugging.
+
 ## X11 suite
 
 Use a display number nobody else is using, and keep pid files in a

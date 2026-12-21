@@ -1,0 +1,306 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+#
+# <https://taskfile.dev/>  Run `task -l` for the list, `task --summary NAME`
+# for what one task does.
+#
+# Two builds, kept in their own target directories so neither overwrites
+# the other or a plain `cargo build` in target/:
+#   x11      Xft text, X11 only                          target-x11/
+#   wayland  native Wayland, falling back to X11          target-wayland/
+# The Cargo feature flags for each are worked out from Cargo.toml, so the
+# tasks work whether X11 or Wayland is the crate's default build.
+#
+# Every build is stamped (see CLAUDE.md): set BROWSER_PICKER_BUILD_STAMP to
+# choose the stamp, otherwise each `task` run makes a new one.
+---
+version: '3'
+
+vars:
+  # Today: default = xft, opt-in `wayland`. After the Wayland-default
+  # change: default = Wayland, opt-in `x11-only`.
+  HAS_X11_ONLY:
+    sh: grep -qE '^x11-only[[:space:]]*=' Cargo.toml && echo yes || echo no
+  X11_FLAGS: '{{if eq .HAS_X11_ONLY "yes"}}--no-default-features --features x11-only{{end}}'
+  WAYLAND_FLAGS: '{{if eq .HAS_X11_ONLY "no"}}--no-default-features --features wayland{{end}}'
+  X11_DIR: target-x11
+  WAYLAND_DIR: target-wayland
+  REPO_URL: github.com/philpennock/browser-picker-rs
+
+env:
+  BROWSER_PICKER_BUILD_STAMP:
+    sh: echo "${BROWSER_PICKER_BUILD_STAMP:-task-$(date +%s)}"
+
+tasks:
+  default:
+    deps: [help]
+
+  help:
+    silent: true
+    cmd: |-2
+      echo 'Run `task -l` to list the tasks, `task --summary NAME` for details.'
+      echo 'Start with `task check` (quick) or `task test:all` (everything).'
+
+  report:tools:
+    desc: say which build and test tools are installed, and which are missing
+    silent: true
+    cmd: |-2
+      missing=0
+      for t in cargo rustc cmake Xvfb openbox xdotool xprop xwininfo xclip import strace sway wtype gpg; do
+        if p=$(command -v "$t"); then printf '  %-9s %s\n' "$t" "$p"; else printf '  %-9s MISSING\n' "$t"; missing=1; fi
+      done
+      cargo --version; rustc --version
+      if [ "$(id -u)" != 0 ] && ! getcap "$(command -v strace)" 2>/dev/null | grep -q cap_sys_ptrace; then
+        echo "note: strace lacks CAP_SYS_PTRACE; the strace window tests need it (skill gui-tests)"
+      fi
+      if [ "$missing" = 1 ]; then echo "some tools are missing: the apt list is in .github/workflows/ci.yml"; fi
+
+  # ---------------------------------------------------------------- building
+
+  build:x11:
+    desc: debug build, X11 only (target-x11/debug/browser-picker)
+    cmds:
+      - task: _build
+        vars: {FLAVOUR: x11, PROFILE: dev}
+
+  build:wayland:
+    desc: debug build, Wayland with X11 fallback (target-wayland/debug/browser-picker)
+    cmds:
+      - task: _build
+        vars: {FLAVOUR: wayland, PROFILE: dev}
+
+  build:release:x11:
+    desc: optimised build, X11 only (target-x11/release/browser-picker)
+    cmds:
+      - task: _build
+        vars: {FLAVOUR: x11, PROFILE: release}
+
+  build:release:wayland:
+    desc: optimised build, Wayland with X11 fallback (target-wayland/release/browser-picker)
+    cmds:
+      - task: _build
+        vars: {FLAVOUR: wayland, PROFILE: release}
+
+  build:
+    desc: debug builds of both (x11 and wayland)
+    cmds:
+      - task: build:x11
+      - task: build:wayland
+
+  install:x11:
+    desc: install the optimised X11-only build to ~/.cargo/bin/browser-picker
+    cmds:
+      - task: _install
+        vars: {FLAVOUR: x11}
+
+  install:wayland:
+    desc: install the optimised Wayland build to ~/.cargo/bin/browser-picker
+    cmds:
+      - task: _install
+        vars: {FLAVOUR: wayland}
+
+  _build:
+    internal: true
+    vars:
+      FLAGS: '{{if eq .FLAVOUR "x11"}}{{.X11_FLAGS}}{{else}}{{.WAYLAND_FLAGS}}{{end}}'
+      DIR: '{{if eq .FLAVOUR "x11"}}{{.X11_DIR}}{{else}}{{.WAYLAND_DIR}}{{end}}'
+      SUB: '{{if eq .PROFILE "release"}}release{{else}}debug{{end}}'
+    cmds:
+      - cargo build --locked --profile {{.PROFILE}} {{.FLAGS}} --target-dir {{.DIR}}
+      - task: _check_stamp
+        vars: {BIN: '{{.DIR}}/{{.SUB}}/browser-picker'}
+
+  _install:
+    internal: true
+    vars:
+      FLAGS: '{{if eq .FLAVOUR "x11"}}{{.X11_FLAGS}}{{else}}{{.WAYLAND_FLAGS}}{{end}}'
+      DIR: '{{if eq .FLAVOUR "x11"}}{{.X11_DIR}}{{else}}{{.WAYLAND_DIR}}{{end}}'
+      # An installed copy names the commit it came from.
+      STAMP:
+        sh: git describe --tags --always --dirty
+    env:
+      BROWSER_PICKER_BUILD_STAMP: '{{.STAMP}}'
+    cmds:
+      - cargo install --locked --path . {{.FLAGS}} --target-dir {{.DIR}}
+      - task: _check_stamp
+        vars: {BIN: '{{.DIR}}/release/browser-picker', STAMP: '{{.STAMP}}'}
+
+  _check_stamp:
+    # CLAUDE.md: check --version first; a different stamp is a stale binary.
+    internal: true
+    silent: true
+    cmd: |-2
+      v=$('{{.BIN}}' --version)
+      want='{{.STAMP}}'
+      [ -n "$want" ] || want=$BROWSER_PICKER_BUILD_STAMP
+      # Task's shell mishandles a quoted variable in a case pattern: compare words.
+      if [ "${v##* }" = "($want)" ]; then
+        echo "built {{.BIN}}: $v"
+      else
+        echo "stale binary {{.BIN}}: '$v', wanted stamp $want (skill package-check)" >&2
+        exit 1
+      fi
+
+  # ---------------------------------------------------------------- checks
+
+  fmt:
+    desc: reformat the Rust source (cargo fmt)
+    cmd: cargo fmt
+
+  check:
+    desc: 'quick checks, no display needed: formatting, lints on both builds, the X11 build''s tests'
+    cmds:
+      - task: check:fmt
+      - task: check:clippy:x11
+      - task: check:clippy:wayland
+      - task: test
+
+  check:fmt:
+    desc: fail if the source isn't formatted (cargo fmt --check)
+    cmd: cargo fmt --check
+
+  check:clippy:x11:
+    desc: lints, warnings as errors, X11 build
+    cmd: cargo clippy --locked {{.X11_FLAGS}} --target-dir {{.X11_DIR}} --all-targets -- -D warnings
+
+  check:clippy:wayland:
+    desc: lints, warnings as errors, Wayland build
+    cmd: cargo clippy --locked {{.WAYLAND_FLAGS}} --target-dir {{.WAYLAND_DIR}} --all-targets -- -D warnings
+
+  # ---------------------------------------------------------------- tests
+
+  test:
+    desc: 'tests that need no display (command line, config, golden output, unit), X11 build; window tests skip'
+    cmd: cargo test --locked {{.X11_FLAGS}} --target-dir {{.X11_DIR}}
+
+  test:gui:x11:
+    desc: X11 window tests (keys, clicks, strace "nothing opened after ready") on a private Xvfb with openbox
+    summary: |
+      Starts Xvfb and openbox on a free display (from :99 up), runs
+      tests/gui.rs one test at a time, then stops them. To use a display of
+      your own instead, set BROWSER_PICKER_GUI_DISPLAY. Needs Xvfb, openbox,
+      xdotool, xprop, xclip, ImageMagick and strace (`task report:tools`).
+    cmd: tools/with-xvfb.sh cargo test --locked {{.X11_FLAGS}} --target-dir {{.X11_DIR}} --test gui -- --test-threads=1
+
+  test:gui:wayland:
+    desc: all tests on the Wayland build, window tests included (each in its own headless sway)
+    summary: |
+      Runs every test on the Wayland build with BROWSER_PICKER_SWAY_TESTS=1,
+      as CI does, so tests/wayland.rs drives a headless sway per test with
+      wtype and strace. Needs sway, wtype and strace (`task report:tools`).
+    env:
+      BROWSER_PICKER_SWAY_TESTS: '1'
+    cmd: cargo test --locked {{.WAYLAND_FLAGS}} --target-dir {{.WAYLAND_DIR}}
+
+  test:gui:
+    desc: window tests on both builds (test:gui:x11, then test:gui:wayland)
+    cmds:
+      - task: test:gui:x11
+      - task: test:gui:wayland
+
+  test:all:
+    desc: everything to run before calling a change done (check, then both window suites)
+    cmds:
+      - task: check
+      - task: test:gui
+
+  test:golden:bless:
+    desc: re-record tests/golden/ after an intended output change; read the git diff afterwards
+    env:
+      BROWSER_PICKER_BLESS: '1'
+    cmds:
+      - cargo test --locked {{.X11_FLAGS}} --target-dir {{.X11_DIR}} --test golden
+      - git status --short tests/golden
+
+  # ---------------------------------------------------------------- timing
+
+  bench:
+    desc: 'time start-up to a visible window, optimised X11 build, private Xvfb (RUNS=20)'
+    deps: [build:release:x11]
+    cmd: tools/with-xvfb.sh tools/bench.sh {{.RUNS | default 20}} {{.X11_DIR}}/release/browser-picker
+
+  bench:compare:
+    desc: 'start-up time of BASE (default origin/main) against the working tree, alternating rounds, X11'
+    summary: |
+      Builds BASE and the working tree as optimised X11 builds, outside
+      target/, then times them in alternating rounds on a private Xvfb
+      (skill benchmark-startup). Options: BASE=rev ROUNDS=6 RUNS=10.
+      Run it on a quiet machine. It can't measure detaching, or Wayland.
+    env:
+      BENCH_CARGO_FLAGS: '{{.X11_FLAGS}}'
+    cmd: tools/with-xvfb.sh tools/bench-compare.sh {{.BASE | default "origin/main"}} {{.ROUNDS | default 6}} {{.RUNS | default 10}}
+
+  # ---------------------------------------------------------------- release
+
+  package:check:
+    desc: what would go to crates.io (file list, cargo publish --dry-run), built outside target/
+    vars:
+      PKG_DIR:
+        sh: echo "${TMPDIR:-/tmp}/browser-picker-pkg-target"
+    cmds:
+      - cargo package --locked --list --target-dir {{.PKG_DIR}}
+      - cargo publish --locked --dry-run --target-dir {{.PKG_DIR}}
+
+  hygiene:
+    desc: scan the tree and history for terms that mustn't be published (needs .git/info/hygiene-terms)
+    cmd: tools/hygiene-scan.sh {{.RANGE | default "HEAD"}}
+
+  version:show:
+    desc: show the version in Cargo.toml and the one a release would use (BUMP=patch|minor|major|X.Y.Z)
+    silent: true
+    cmd: |-2
+      echo "current: $(tools/version.sh current)"
+      echo "next release: $(tools/version.sh next {{.BUMP}})"
+
+  release:preflight:
+    desc: 'checks before tagging: clean tree on main, hygiene over all history, quick checks, package dry run'
+    cmds:
+      - cmd: |-2
+          if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+            echo "release: uncommitted changes; commit or stash them first" >&2; exit 1
+          fi
+          b=$(git symbolic-ref --short -q HEAD || echo '(detached)')
+          if [ "$b" != main ] && [ "{{.ALLOW_BRANCH}}" != true ]; then
+            echo "release: on $b, not main (ALLOW_BRANCH=true to go ahead anyway)" >&2; exit 1
+          fi
+      - task: hygiene
+      - task: check
+      - task: package:check
+
+  release:commits-and-tag:
+    # Deliberately DOES NOT PUSH: a human must review for sanity.
+    # The maintainer's alone: agents never create tags (CLAUDE.md).
+    desc: 'bump the version, commit, tag vX.Y.Z locally, then commit the next -dev version; never pushes'
+    summary: |
+      Runs release:preflight, then:
+        1. sets the release version in Cargo.toml and Cargo.lock and commits
+           ("Release vX.Y.Z"), unless they already have it;
+        2. makes a signed tag vX.Y.Z (git tag -s, opening your editor for
+           the message; SIGN=false for an unsigned annotated tag);
+        3. sets the next development version (X.Y.Z+1-dev) and commits.
+      Nothing is pushed. The version: BUMP=patch|minor|major|X.Y.Z, or by
+      default a -dev version without its suffix (the first release is
+      Cargo.toml's version as it stands). `task version:show` previews it.
+    vars:
+      RELEASE:
+        sh: tools/version.sh next {{.BUMP}}
+      DEV:
+        sh: tools/version.sh dev "$(tools/version.sh next {{.BUMP}})"
+      TAG_FLAGS: '{{if eq .SIGN "false"}}-a{{else}}-s{{end}}'
+    preconditions:
+      - sh: '! git rev-parse -q --verify refs/tags/v{{.RELEASE}} >/dev/null'
+        msg: tag v{{.RELEASE}} already exists
+    cmds:
+      - task: release:preflight
+      - tools/version.sh write {{.RELEASE}}
+      # Nothing to commit when Cargo.toml already has it (the first release).
+      - git diff --quiet HEAD -- Cargo.toml Cargo.lock || git commit -q -o Cargo.toml Cargo.lock -m "Release v{{.RELEASE}}"
+      - git tag {{.TAG_FLAGS}} -e -m "{{.REPO_URL}} Version {{.RELEASE}}" v{{.RELEASE}}
+      - tools/version.sh write {{.DEV}}
+      - git commit -q -o Cargo.toml Cargo.lock -m "Start v{{.DEV}}"
+      - cmd: |-2
+          git log --oneline -3
+          echo
+          echo "Tagged v{{.RELEASE}}; nothing pushed. Check it, then push main and the tag yourself:"
+          echo "  git show --stat v{{.RELEASE}}"
+          echo "  git push origin main v{{.RELEASE}}"
+        silent: true

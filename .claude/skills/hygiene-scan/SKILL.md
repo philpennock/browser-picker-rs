@@ -27,7 +27,8 @@ file, a commit message, a PR, or an issue.
 
 ## Run it
 
-Before every push:
+Before every push (`task hygiene RANGE=origin/main..HEAD`, or plain
+`task hygiene` for all history, run the same script):
 
 ```sh
 tools/hygiene-scan.sh origin/main..HEAD   # what this branch adds

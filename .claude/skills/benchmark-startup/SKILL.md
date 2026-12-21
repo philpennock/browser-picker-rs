@@ -9,6 +9,10 @@ Any change on the start-up path needs before/after numbers in the report
 or PR. Single runs are noisy at the ±1 ms level, so compare builds in
 alternating rounds, never one batch after another.
 
+`task bench:compare BASE=origin/main ROUNDS=6 RUNS=10` does steps 1 and 2
+for the X11 build on an Xvfb of its own (`tools/bench-compare.sh`), and
+prints where the results are. Do the Wayland build and detaching by hand.
+
 ## 1. Build both binaries (release)
 
 Stamp each build (`BROWSER_PICKER_BUILD_STAMP`, as in CLAUDE.md) with

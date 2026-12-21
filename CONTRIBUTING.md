@@ -22,6 +22,10 @@ cargo test --locked
 cargo clippy --locked --no-default-features --features wayland --all-targets -- -D warnings
 ```
 
+With [Task](https://taskfile.dev/) installed, `task check` runs those, and
+`task test:all` adds the window tests on both builds. `task -l` lists the
+rest.
+
 If you touched the window, input, launching or start-up, also run the
 window tests (see [docs/developing.md](docs/developing.md#window-tests));
 they skip themselves unless asked for. If you touched start-up, include

@@ -1,0 +1,59 @@
+#!/bin/bash
+# Run a command on a private X display: Xvfb plus openbox, on the first
+# free display number from :99 up, stopped again when the command exits.
+#
+#   tools/with-xvfb.sh COMMAND...
+#
+# The command gets DISPLAY and BROWSER_PICKER_GUI_DISPLAY. If
+# BROWSER_PICKER_GUI_DISPLAY is already set, that display is used as it is
+# and nothing is started. Only the processes started here are stopped.
+set -euo pipefail
+
+[ $# -gt 0 ] || { echo "usage: $0 COMMAND..." >&2; exit 2; }
+
+if [ -n "${BROWSER_PICKER_GUI_DISPLAY:-}" ]; then
+	export DISPLAY=$BROWSER_PICKER_GUI_DISPLAY
+	exec "$@"
+fi
+
+missing=""
+for t in Xvfb openbox xdotool; do
+	command -v "$t" >/dev/null || missing="$missing $t"
+done
+if [ -n "$missing" ]; then
+	echo "with-xvfb: missing:$missing (see skill gui-tests for the package list)" >&2
+	exit 69
+fi
+
+n=99
+while [ -e "/tmp/.X$n-lock" ] || [ -e "/tmp/.X11-unix/X$n" ]; do
+	n=$((n + 1))
+done
+d=":$n"
+
+pids=()
+# shellcheck disable=SC2329 # run by the trap
+cleanup() {
+	[ ${#pids[@]} -eq 0 ] || kill "${pids[@]}" 2>/dev/null || true
+	wait 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+Xvfb "$d" -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
+pids+=($!)
+for _ in $(seq 50); do
+	[ -e "/tmp/.X11-unix/X$n" ] && break
+	sleep 0.1
+done
+[ -e "/tmp/.X11-unix/X$n" ] || { echo "with-xvfb: Xvfb $d didn't start" >&2; exit 1; }
+DISPLAY=$d openbox >/dev/null 2>&1 &
+pids+=($!)
+sleep 1
+
+echo "with-xvfb: running on $d" >&2
+export DISPLAY=$d BROWSER_PICKER_GUI_DISPLAY=$d
+set +e
+"$@"
+status=$?
+set -e
+exit "$status"
