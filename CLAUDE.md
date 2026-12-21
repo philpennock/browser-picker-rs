@@ -32,7 +32,8 @@ logging or anything that handles a link.
   use only the neutral names in [docs/MAINTAINING.md](docs/MAINTAINING.md#hygiene).
   Never add real people, organisations, email addresses, or hints about
   what a particular browser or profile is used for. Run skill
-  `hygiene-scan` before every push.
+  `hygiene-scan` before every push, always with `HYGIENE_STRICT=1`:
+  without it, a missing terms list only warns and the scan passes.
 - **Releases are the maintainer's.** Don't create or push tags (so don't
   run `task release:commits-and-tag`), and don't run `cargo publish` (the
   dry run is fine, see below). Work on a branch; the maintainer merges.

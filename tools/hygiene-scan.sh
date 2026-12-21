@@ -2,6 +2,7 @@
 # Scan the working tree and history for terms that must not be published.
 #
 #   tools/hygiene-scan.sh [revision-range]
+#   tools/hygiene-scan.sh --have-terms   (silent; exit 0 if there is a usable list)
 #
 # The terms are not in the repository (listing them would publish them).
 # Put them, one extended regex per line, in an untracked file:
@@ -13,8 +14,12 @@
 # Checked: tracked and untracked (not ignored) files in the working tree,
 # then every commit message and patch reachable from HEAD, or in the
 # revision range given (such as origin/main..HEAD). Author and committer
-# fields are not checked. Exits 1 if anything matched, 2 if there are no
-# terms to check.
+# fields are not checked. Exits 1 if anything matched.
+#
+# With no usable terms list it checks nothing, prints a loud warning and
+# exits 0, so a contributor without the list isn't blocked (someone else
+# may be scanning). HYGIENE_STRICT=1 makes that exit 2 instead; agents
+# always set it, because their sessions write the list first.
 set -eu
 
 top=$(git rev-parse --show-toplevel)
@@ -22,16 +27,30 @@ cd "$top"
 terms=${HYGIENE_TERMS:-$(git rev-parse --git-path info/hygiene-terms)}
 range=${1:-HEAD}
 
-if [ ! -s "$terms" ]; then
-	echo "hygiene-scan: no terms in $terms; nothing checked" >&2
-	exit 2
-fi
-
 patterns=$(mktemp)
 trap 'rm -f "$patterns"' EXIT
-grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$terms" >"$patterns" || true
+if [ -f "$terms" ]; then
+	grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$terms" >"$patterns" || true
+fi
+
+if [ "$range" = --have-terms ]; then
+	[ -s "$patterns" ]
+	exit
+fi
+
 if [ ! -s "$patterns" ]; then
-	echo "hygiene-scan: $terms has only comments; nothing checked" >&2
+	if [ -f "$terms" ]; then why="$terms has no terms (only blanks or comments)"; else why="$terms does not exist"; fi
+	{
+		echo "########################################################################"
+		echo "## hygiene-scan: WARNING: NOTHING WAS CHECKED"
+		echo "## $why."
+		echo "## Ask the maintainer for the list, or rely on someone who has it."
+		echo "########################################################################"
+	} >&2
+	case ${HYGIENE_STRICT:-} in
+	'' | 0 | false | no) exit 0 ;;
+	esac
+	echo "hygiene-scan: HYGIENE_STRICT is set, so this is an error" >&2
 	exit 2
 fi
 

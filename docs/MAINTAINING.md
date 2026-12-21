@@ -182,8 +182,12 @@ hint about what a particular browser or profile is used for.
 
 `tools/hygiene-scan.sh` checks the tree and the history against a list of
 terms kept outside the repository, in `.git/info/hygiene-terms` or the
-file named by `HYGIENE_TERMS`. Run it before every push. Agents:
-`.claude/skills/hygiene-scan/`.
+file named by `HYGIENE_TERMS`. Run it before every push. Without a list
+it checks nothing and says so loudly, but exits 0 (so `task hygiene` and
+`task release:preflight` carry on), and contributors who don't have the
+list aren't blocked. `HYGIENE_STRICT=1` makes that an
+error; agents always set it, since their sessions write the list first.
+Agents: `.claude/skills/hygiene-scan/`.
 
 ## Testing
 

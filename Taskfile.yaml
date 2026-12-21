@@ -240,7 +240,7 @@ tasks:
       - cargo publish --locked --dry-run --target-dir {{.PKG_DIR}}
 
   hygiene:
-    desc: scan the tree and history for terms that mustn't be published (needs .git/info/hygiene-terms)
+    desc: scan the tree and history for terms that mustn't be published (.git/info/hygiene-terms; HYGIENE_STRICT=1 fails without it)
     cmd: tools/hygiene-scan.sh {{.RANGE | default "HEAD"}}
 
   version:show:
@@ -264,6 +264,10 @@ tasks:
       - task: hygiene
       - task: check
       - task: package:check
+      # Repeat the hygiene warning, which the checks above scroll away.
+      - cmd: |-2
+          tools/hygiene-scan.sh --have-terms ||
+            echo "release: REMINDER: the hygiene scan checked nothing (no terms list); HYGIENE_STRICT=1 makes that fatal" >&2
 
   release:commits-and-tag:
     # Deliberately DOES NOT PUSH: a human must review for sanity.

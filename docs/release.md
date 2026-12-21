@@ -68,6 +68,9 @@ suffix (such as `0.2.1-dev`), so a development build says so in
    next `-dev` version. **It pushes nothing.** By default a `-dev`
    version releases without its suffix; add `BUMP=minor`, `BUMP=major` or
    `BUMP=1.2.3` to choose. `SIGN=false` makes an unsigned annotated tag.
+   If this clone has no hygiene terms list, the scan checks nothing: it
+   warns, and preflight warns again at the end, but goes on. Add
+   `HYGIENE_STRICT=1` to stop there instead.
 
    Without Task: set `version` in `Cargo.toml`, run
    `cargo update --workspace --offline` so `Cargo.lock` follows, commit,

@@ -20,10 +20,15 @@ without regard to case:
 - `.git/info/hygiene-terms` (default; inside `.git`, so never committed), or
 - the file named by `HYGIENE_TERMS`.
 
-If neither exists, the scan exits 2 and checks nothing. Get the list from
-the maintainer, or from wherever your own instructions or memory keep it,
-and write it to `.git/info/hygiene-terms`. Never copy it into a tracked
-file, a commit message, a PR, or an issue.
+Get the list from wherever your own instructions or memory keep it (or
+from the maintainer), and write it to `.git/info/hygiene-terms`. Never
+copy it into a tracked file, a commit message, a PR, or an issue.
+
+Without a list the scan checks nothing. For people that is only a loud
+warning and exit 0, so a contributor without the list isn't blocked.
+**Agents always run it with `HYGIENE_STRICT=1`**, which makes a missing
+or empty list exit 2: a scan that passes because it checked nothing must
+not look like a clean one.
 
 ## Run it
 
@@ -31,13 +36,15 @@ Before every push (`task hygiene RANGE=origin/main..HEAD`, or plain
 `task hygiene` for all history, run the same script):
 
 ```sh
+export HYGIENE_STRICT=1                   # agents: always
 tools/hygiene-scan.sh origin/main..HEAD   # what this branch adds
 tools/hygiene-scan.sh                     # everything reachable from HEAD
 ```
 
 It checks tracked and untracked (not ignored) files, then every commit
 message and patch in the range. Exit status: 0 clean, 1 matches (printed
-with the file or commit), 2 no terms to check.
+with the file or commit), 2 no terms to check under `HYGIENE_STRICT=1`
+(without it, no terms is 0 with a warning).
 
 Run the full-history form at least once per branch: a term added and
 then removed in a later commit is still in the history, and pushing it
