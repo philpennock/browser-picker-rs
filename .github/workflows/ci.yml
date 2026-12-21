@@ -50,12 +50,14 @@ jobs:
       - uses: actions/checkout@v6 # v6.0.3 fixed SHA-256 repositories
         with:
           persist-credentials: false
+      # libdbus-1-dev only for linking: fltk-sys always passes -ldbus-1
+      # with use-wayland, and --as-needed drops it from the binary.
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends $X11_DEPS \
             libpango1.0-dev libwayland-dev wayland-protocols libxkbcommon-dev \
-            libgl1-mesa-dev sway wtype strace
+            libgl1-mesa-dev libdbus-1-dev sway wtype strace
       - name: Rust toolchain
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - run: cargo clippy --locked --no-default-features --features wayland --all-targets -- -D warnings

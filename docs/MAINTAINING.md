@@ -173,6 +173,10 @@ Practices:
 - Features `xft` (default) and `wayland` are mutually exclusive. The
   Wayland build is `--no-default-features --features wayland`. Clippy runs
   with `-D warnings` on both.
+- `fltk-sys` always passes `-ldbus-1` to the linker in a Wayland build,
+  so `libdbus-1-dev` must be installed to link it; with D-Bus off in the
+  FLTK options, `--as-needed` drops it and `ldd` shows no libdbus. Check
+  `ldd` rather than the link line.
 - After changing `cmake/fltk-options.cmake`, run `cargo clean -p fltk-sys`:
   CMake reads it only on first configure.
 - `cargo package` and `cargo publish --dry-run` overwrite
