@@ -724,3 +724,20 @@ fn the_example_rules_are_valid() {
     }
     assert!(stdout.contains("vivaldi/Work"), "{stdout}");
 }
+
+/// `--version` carries the build stamp this test was compiled with, so a
+/// stale binary (one built with another stamp, or packaged over the real
+/// one) fails here instead of quietly running old code everywhere else.
+#[test]
+fn version_carries_the_build_stamp() {
+    let f = Fixture::new();
+    let want = match option_env!("BROWSER_PICKER_BUILD_STAMP") {
+        Some(s) if !s.is_empty() => format!("browser-picker {} ({s})\n", env!("CARGO_PKG_VERSION")),
+        _ => format!("browser-picker {}\n", env!("CARGO_PKG_VERSION")),
+    };
+    for flag in ["--version", "-V", "--vers"] {
+        let out = f.run(&[flag]);
+        assert_eq!(out.status.code(), Some(0), "{flag}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), want, "{flag}");
+    }
+}

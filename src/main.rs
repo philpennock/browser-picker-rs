@@ -66,8 +66,18 @@ struct Args {
 }
 
 fn usage() -> String {
-    "usage: browser-picker [-h] [-e | --ask | --explain | --list | --install] [--config CONFIG] [urls ...]"
+    "usage: browser-picker [-h] [-V] [-e | --ask | --explain | --list | --install] [--config CONFIG] [urls ...]"
         .into()
+}
+
+/// `browser-picker X.Y.Z`, then any build stamp: `BROWSER_PICKER_BUILD_STAMP`
+/// as it was at compile time, so a stale binary can be told from a fresh one.
+fn version() -> String {
+    let v = format!("browser-picker {}", env!("CARGO_PKG_VERSION"));
+    match option_env!("BROWSER_PICKER_BUILD_STAMP") {
+        Some(stamp) if !stamp.is_empty() => format!("{v} ({stamp})"),
+        _ => v,
+    }
 }
 
 fn help() -> String {
@@ -81,6 +91,7 @@ positional arguments:
 
 options:
   -h, --help       show this help message and exit
+  -V, --version    show the version and exit
   -e, --edit       open $EDITOR on the config file (on rules)
   --ask            always show the picker
   --explain        show the decision; open nothing
@@ -105,7 +116,9 @@ fn arg_error(msg: &str) -> i32 {
 /// prefix, `--config=PATH` and `--config PATH` both work, `--` ends options.
 fn parse_args() -> Result<Args, i32> {
     use lexopt::prelude::*;
-    const LONG: &[&str] = &["help", "edit", "ask", "explain", "list", "install", "config"];
+    const LONG: &[&str] = &[
+        "help", "version", "edit", "ask", "explain", "list", "install", "config",
+    ];
     let mut p = lexopt::Parser::from_iter(argv::args());
     let mut mode: Option<(Mode, &str)> = None;
     let mut config = None;
@@ -118,6 +131,7 @@ fn parse_args() -> Result<Args, i32> {
         };
         let name: &str = match arg {
             Short('h') => "help",
+            Short('V') => "version",
             Short('e') => "edit",
             Long(l) => {
                 let hits: Vec<&&str> = LONG.iter().filter(|o| o.starts_with(l)).collect();
@@ -142,6 +156,10 @@ fn parse_args() -> Result<Args, i32> {
         let m = match name {
             "help" => {
                 println!("{}", help());
+                return Err(0);
+            }
+            "version" => {
+                println!("{}", version());
                 return Err(0);
             }
             "config" => {
