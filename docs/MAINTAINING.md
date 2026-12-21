@@ -149,7 +149,9 @@ file named by `HYGIENE_TERMS`. Run it before every push. Agents:
 | Wayland window tests | `BROWSER_PICKER_SWAY_TESTS=1 cargo test --no-default-features --features wayland` | sway, wtype, strace |
 
 The window suites skip, and report success, when their variable isn't
-set. CI (`.github/workflows/ci.yml`) runs all three. Agents have setup and
+set. Their strace checks need strace to read the picker's memory, which
+it makes non-dumpable: run them as root, or give strace the capability
+once with `sudo setcap cap_sys_ptrace+ep "$(command -v strace)"`. CI (`.github/workflows/ci.yml`) runs all three. Agents have setup and
 recovery steps in `.claude/skills/gui-tests/`.
 
 Practices:

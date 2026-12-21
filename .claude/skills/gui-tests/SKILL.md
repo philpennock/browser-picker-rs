@@ -51,6 +51,19 @@ BROWSER_PICKER_SWAY_TESTS=1 cargo test --locked --no-default-features --features
 It's fast (about a second a test). `activation_probe` is an ignored
 helper that the other tests run; it isn't a failure.
 
+## strace needs CAP_SYS_PTRACE unless you're root
+
+The picker makes itself non-dumpable before `main`, so an unprivileged
+strace can't read its memory: writes show as `write(2, 0x55..., 5)`,
+and the "nothing acquired after ready" tests can't find the `ready` mark.
+As root this is invisible. As a normal user (and in CI):
+
+```sh
+sudo setcap cap_sys_ptrace+ep "$(command -v strace)"
+```
+
+The tests say so when this is the cause.
+
 ## When things go wrong
 
 **Every picker cancels itself at once (exit 1, no input), even a

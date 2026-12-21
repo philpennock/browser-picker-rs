@@ -276,6 +276,10 @@ DISPLAY=:99 openbox &
 BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --test gui -- --test-threads=1
 ```
 
+Some of them watch the picker with `strace`, which can't read a
+non-dumpable process's memory unless you're root or strace has
+`CAP_SYS_PTRACE` (`sudo setcap cap_sys_ptrace+ep "$(command -v strace)"`).
+
 Under Wayland, each test in a headless sway of its own, typing with
 `wtype`:
 

@@ -34,7 +34,10 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - name: Window tests
+        # The picker makes itself non-dumpable, so a non-root strace can't
+        # read its memory (the strace tests look for its "ready" write).
         run: |
+          sudo setcap cap_sys_ptrace+ep "$(command -v strace)"
           Xvfb :99 -screen 0 1280x800x24 &
           sleep 1
           DISPLAY=:99 openbox &
@@ -61,4 +64,8 @@ jobs:
       - name: Rust toolchain
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - run: cargo clippy --locked --no-default-features --features wayland --all-targets -- -D warnings
-      - run: BROWSER_PICKER_SWAY_TESTS=1 cargo test --locked --no-default-features --features wayland
+      - name: Tests, with window tests in headless sway
+        # strace needs CAP_SYS_PTRACE: see the X11 job's window tests.
+        run: |
+          sudo setcap cap_sys_ptrace+ep "$(command -v strace)"
+          BROWSER_PICKER_SWAY_TESTS=1 cargo test --locked --no-default-features --features wayland
