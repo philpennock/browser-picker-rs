@@ -15,7 +15,8 @@ and answers to one key press.
   link that matches a rule is handed to the browser in about 5 ms, with no
   window at all.
 - **Keyboard first:** number keys, a letter per profile, arrows and Enter,
-  Escape to cancel, Ctrl+C to copy the link instead.
+  Escape to cancel, Ctrl+C to copy the link instead, Ctrl+L to show the
+  part of it that's hidden.
 - **Sees through redirect wrappers** (Google, Outlook Safe Links, Slack,
   Facebook, YouTube), so rules match where the link really goes.
 - **Fits the desktop:** native Wayland or X11, follows dark mode and high
@@ -188,6 +189,10 @@ treats them carefully:
   waits for the handler with the link on its own command line, so this
   matters. Nor can it dump core or be attached to by your other programs,
   so a crash report won't hold your links.
+- **Tokens stay off the screen.** The window shows a link without its
+  query string, fragment or password (`https://example.org/sign-in?…`),
+  so a screen share or screenshot doesn't catch a token; Ctrl+L shows it
+  whole. Copying and opening always use the whole link.
 - **Links stay off the terminal.** Nothing it writes to stderr includes
   a link, and `--explain` escapes control characters, so a crafted link can't
   rewrite your terminal.
@@ -229,8 +234,12 @@ questions without a log.
 - Whatever launched `browser-picker` (`xdg-open`, `gio`, a chat program)
   has the link on a command line for a moment too, as does
   `browser-picker` itself until it blanks it.
-- On a machine you share, mounting `/proc` with `hidepid=invisible` keeps
-  other users from seeing your processes at all; that's the real fix.
+- Your own programs can always read these command lines; other users can
+  too, unless `/proc` is mounted with `hidepid=invisible`. That option
+  works on a multi-user server, but on a desktop it starves polkit and
+  logind, which need a `gid=` exemption, and GNOME is reported not to
+  work with it. Apps in a Flatpak sandbox see only their own
+  processes either way.
 - Ctrl+C copies with `wl-copy`, `xclip` or `xsel` if one is installed, so
   the copy outlives the picker; without one the link stays on the
   clipboard only while the window is open, and the picker says so.

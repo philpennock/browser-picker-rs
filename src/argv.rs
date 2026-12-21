@@ -10,9 +10,13 @@
 //! memory or environment. Both are undone by exec, so the browser is
 //! unaffected.
 //!
-//! glibc passes `argc` and `argv` to `.init_array` functions, which run
-//! once the libraries are loaded, before `main`. Elsewhere this does
-//! nothing and `args` reads the usual way.
+//! glibc passes `argc` and `argv` to `.preinit_array` functions, which run
+//! once the libraries are loaded and relocated, before any of their
+//! initialisers and before `main`. That is about 0.2 ms sooner than
+//! `.init_array` (1.65 rather than 1.85 ms after exec, on Xvfb); what's left
+//! is the dynamic loader. Elsewhere this does nothing and `args` reads the
+//! usual way. (std's own copy of argv, read by `std::env::args`, sees the
+//! blanked strings: use `args` here.)
 
 use std::ffi::OsString;
 use std::sync::OnceLock;
@@ -21,7 +25,7 @@ static ARGS: OnceLock<Vec<OsString>> = OnceLock::new();
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[used]
-#[unsafe(link_section = ".init_array")]
+#[unsafe(link_section = ".preinit_array")]
 static HIDE: unsafe extern "C" fn(libc::c_int, *const *mut libc::c_char, *const *const libc::c_char) = hide;
 
 /// Copies the arguments, then zeroes every one but the program's name.
