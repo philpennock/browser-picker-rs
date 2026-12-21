@@ -162,6 +162,7 @@ impl Sway {
         c.env("HOME", f.home())
             .env("PATH", format!("{}:/usr/bin:/bin", f.bin().display()))
             .env("TESTDIR", f.root())
+            .env("BROWSER_PICKER_FOREGROUND", "1")
             .args(["--ask", "https://example.org/page"])
             .stdout(Stdio::null());
         for (k, v) in env {

@@ -29,8 +29,8 @@ order = [
 # mention anywhere else, so new profiles stay hidden until you use them.
 hide = ["vivaldi/Guest", "chrome/*"]
 
-# true: log each decision (target and links) to
-# ~/.local/state/browser-picker/log, readable only by you. Off by default.
+# Debugging only: true logs each decision, with every link in full (tokens
+# and all), to ~/.local/state/browser-picker/log. Don't leave it on.
 log = false
 
 # Picker colours: "auto" follows the desktop's dark-mode setting. High

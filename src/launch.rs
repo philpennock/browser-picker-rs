@@ -73,6 +73,37 @@ fn null() -> Stdio {
         .map_or_else(Stdio::null, Stdio::from)
 }
 
+/// Lets whatever started us finish now, not once someone has picked. A
+/// launcher that waits for its handler (xdg-open does, outside GNOME and
+/// KDE) holds the link on its own command line while it waits, where any
+/// user can read it. Forks: the parent exits 0 at once, and the child
+/// carries on, with stdin and stdout on `/dev/null` so a caller reading
+/// them isn't held either; stderr too if it's a pipe (but not the journal,
+/// a file or a terminal, where messages are wanted). Call before starting
+/// any thread.
+pub fn detach() {
+    // SAFETY: no other thread exists yet, so the child is a whole copy;
+    // the parent leaves with _exit, skipping nothing it needs.
+    match unsafe { libc::fork() } {
+        0 => {
+            if let Some(null) = DEV_NULL.get() {
+                use std::os::fd::AsRawFd;
+                // SAFETY: dup2 onto the standard descriptors.
+                unsafe {
+                    libc::dup2(null.as_raw_fd(), 0);
+                    libc::dup2(null.as_raw_fd(), 1);
+                    let mut st: libc::stat = std::mem::zeroed();
+                    if libc::fstat(2, &mut st) == 0 && st.st_mode & libc::S_IFMT == libc::S_IFIFO {
+                        libc::dup2(null.as_raw_fd(), 2);
+                    }
+                }
+            }
+        }
+        -1 => {} // can't: carry on in the foreground
+        _ => unsafe { libc::_exit(0) },
+    }
+}
+
 pub fn launch(t: &Target, urls: &[String], token: &TokenEnv) -> std::io::Result<()> {
     // Links are parsed URLs by now, so none can start with `-`; checked
     // anyway, as the browser would read one as an option.
@@ -148,10 +179,16 @@ fn timestamp() -> String {
     }
 }
 
+/// Printed on every run that logs: links can carry login and one-time
+/// tokens, so the log is for debugging, not for leaving on.
+pub const LOG_WARNING: &str = "browser-picker: warning: the decision log is on (log = true in rules.toml). \
+It records every link in full, with any tokens in them: turn it off once you're done debugging.";
+
 /// The decision log, opened once at start-up (so nothing later has to
 /// create or open files), or nothing if logging is off or it can't be
-/// opened. Links are private: the directory is made 0700 and the file
-/// 0600, and an existing file anyone else could read is made 0600.
+/// opened. Links are private: the directory is made 0700 and the files
+/// 0600 (an existing one anyone else could read is fixed before anything
+/// is added or rotated), and a symlink in the log's place isn't followed.
 pub struct Log(Option<std::fs::File>);
 
 impl Log {
@@ -168,6 +205,13 @@ impl Log {
                     .mode(0o700)
                     .create(dir)?;
             }
+            let private = std::fs::Permissions::from_mode(0o600);
+            if let Ok(m) = path.symlink_metadata()
+                && m.is_file()
+                && m.permissions().mode() & 0o077 != 0
+            {
+                std::fs::set_permissions(&path, private.clone())?;
+            }
             if path.metadata().is_ok_and(|m| m.len() > LOG_MAX_BYTES) {
                 let mut rotated = path.clone().into_os_string();
                 rotated.push(".1");
@@ -180,9 +224,10 @@ impl Log {
                 .create(true)
                 .append(true)
                 .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
                 .open(&path)?;
             if f.metadata()?.permissions().mode() & 0o077 != 0 {
-                f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+                f.set_permissions(private)?;
             }
             Ok(f)
         })()

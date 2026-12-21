@@ -21,9 +21,9 @@ and answers to one key press.
 - **Fits the desktop:** native Wayland or X11, follows dark mode and high
   contrast, and hands the browser an activation token so its window comes
   forward, even from another workspace.
-- **Careful with your links:** nothing is logged unless you ask, a link
-  can never become a browser option, and anything that isn't an http(s)
-  link is refused. See [Privacy and security](#privacy-and-security).
+- **Careful with your links:** kept off the process list while you
+  choose, never logged unless you ask, never turned into a browser
+  option, and anything that isn't a web or file link is refused. See [Privacy and security](#privacy-and-security).
 
 Supported browsers: Vivaldi, Chrome and Firefox, each with all its
 profiles. Others are a few lines in [`src/browsers.rs`](src/browsers.rs);
@@ -142,6 +142,12 @@ browser-picker --config PATH ...   use another rules file (any mode)
 
 With no link, the chosen browser opens a new tab or window.
 
+When it's going to ask, `browser-picker` returns at once (status 0) and
+the picker carries on by itself, so whatever started it isn't left
+waiting with the link on its command line. `--ask` stays in the
+foreground and exits 1 if you cancel, as does normal use with
+`BROWSER_PICKER_FOREGROUND=1`.
+
 ### Look
 
 `appearance = "auto"` (the default) follows the desktop's dark-mode
@@ -165,22 +171,29 @@ window urgent), and some desktops show a "ready" notification instead.
 
 ## Privacy and security
 
-Links can carry private things, and they arrive from anywhere, so
-`browser-picker` treats them carefully:
+Links can carry secrets (sign-in links, password resets, one-time tokens
+in the query string) and they arrive from anywhere, so `browser-picker`
+treats them carefully:
 
 - **No network, no telemetry.** It talks to the display server, reads
   three appearance settings over the session bus, and starts the browser.
   Nothing else.
-- **No log unless you ask.** `log = true` records each decision (the
-  target, why, and the links) in `~/.local/state/browser-picker/log`,
-  readable only by you, rotated at 1 MB.
-- **Links stay off the terminal.** Refused links aren't echoed in error
-  messages, and `--explain` escapes control characters, so a crafted link
-  can't rewrite your terminal.
+- **Off the process list.** Any user on the machine can read a running
+  program's command line, and that's where desktops put the link.
+  `browser-picker` blanks its own before any of its code runs (about 2 ms
+  after it's started; only the loading of its libraries comes first). And
+  when it's going to ask, it lets whatever started it return at once
+  instead of waiting while you choose. Outside GNOME and KDE, `xdg-open`
+  waits for the handler with the link on its own command line, so this
+  matters. Nor can it dump core or be attached to by your other programs,
+  so a crash report won't hold your links.
+- **Links stay off the terminal.** Nothing it writes to stderr includes
+  a link, and `--explain` escapes control characters, so a crafted link can't
+  rewrite your terminal.
 - **A link is only ever a link.** Each is parsed the way browsers parse
-  them; anything but http and https is refused, and none can start with
-  `-`, so a link can't turn into a browser option. The desktop entry
-  passes links after `--` for the same reason.
+  them; anything but http, https and file links is refused, and none can
+  start with `-`, so a link can't turn into a browser option. The desktop
+  entry passes links after `--` for the same reason.
 - **The session bus isn't trusted.** The D-Bus client is a few hundred
   lines of its own, with no library. It accepts answers only from the
   portal's current owner, bounds every read in size and time, and can't
@@ -194,12 +207,32 @@ Links can carry private things, and they arrive from anywhere, so
   everything else away. None is applied today; the tests check with
   `strace` that nothing new is opened after that point.
 
-Like any program a desktop starts with a link, the browser receives the
-link on its command line, where other processes of yours can read it.
+### The debug log
 
-Ctrl+C copies with `wl-copy`, `xclip` or `xsel` if one is installed, so
-the copy outlives the picker; without one the link stays on the clipboard
-only while the window is open, and the picker says so.
+`log = true` records every decision in
+`~/.local/state/browser-picker/log`: the target, the rule, and each link
+**in full, tokens and all**. It's for debugging rules, and shouldn't be
+left on. It's off by default, and while it's on every run says so on
+stderr (which ends up in the journal or `~/.xsession-errors`). The file
+and its directory are readable only by you, it's never written through a
+symlink, and at 1 MB it moves to `log.1`: delete both when you're done.
+`browser-picker --explain URL` answers most "why did it go there?"
+questions without a log.
+
+### What it can't hide
+
+- The browser gets the link on its command line, as it would from any
+  launcher. A browser that's already running passes it to its open
+  window and exits within a moment; one started fresh keeps it on its
+  command line until you quit it.
+- Whatever launched `browser-picker` (`xdg-open`, `gio`, a chat program)
+  has the link on a command line for a moment too, as does
+  `browser-picker` itself until it blanks it.
+- On a machine you share, mounting `/proc` with `hidepid=invisible` keeps
+  other users from seeing your processes at all; that's the real fix.
+- Ctrl+C copies with `wl-copy`, `xclip` or `xsel` if one is installed, so
+  the copy outlives the picker; without one the link stays on the
+  clipboard only while the window is open, and the picker says so.
 
 ## Troubleshooting
 
@@ -250,7 +283,8 @@ BROWSER_PICKER_SWAY_TESTS=1 cargo test --no-default-features --features wayland 
 
 They cover keys, clicks, pointer motion, both palettes, activation tokens
 across workspaces, descriptors not leaking into the browser or clipboard
-tool, and nothing being opened after start-up.
+tool, nothing being opened after start-up, and the link staying off the
+process list while the picker waits.
 
 `tools/bench.sh` times whole runs from outside; `BROWSER_PICKER_TRACE=exit`
 closes the picker as soon as it has drawn, for timing.

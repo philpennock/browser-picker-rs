@@ -57,8 +57,16 @@ impl Picker {
             display,
             &["mousemove", &pointer.0.to_string(), &pointer.1.to_string()],
         );
+        // Exit codes are checked, so the picker stays in the foreground
+        // unless the caller set BROWSER_PICKER_FOREGROUND itself.
+        let foreground = cmd
+            .get_envs()
+            .find(|(k, _)| *k == "BROWSER_PICKER_FOREGROUND")
+            .and_then(|(_, v)| v.map(|v| v.to_os_string()))
+            .unwrap_or_else(|| "1".into());
         let child = cmd
             .env_clear()
+            .env("BROWSER_PICKER_FOREGROUND", foreground)
             .env("HOME", f.home())
             .env("PATH", format!("{}:/usr/bin:/bin", f.bin().display()))
             .env("TESTDIR", f.root())
@@ -365,6 +373,80 @@ fn nothing_is_acquired_after_start_up() {
             late.join("\n")
         );
     }
+}
+
+/// The arguments a process shows in /proc, empty ones dropped.
+fn cmdline(pid: u32) -> Vec<String> {
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap();
+    raw.split(|&b| b == 0)
+        .filter(|a| !a.is_empty())
+        .map(|a| String::from_utf8_lossy(a).into_owned())
+        .collect()
+}
+
+#[test]
+fn the_link_is_off_the_process_list_while_the_picker_waits() {
+    let Some(d) = display() else { return };
+    let secret = "https://example.org/reset?token=s3cret";
+
+    // --ask stays in the foreground, its arguments hidden.
+    let f = Fixture::new();
+    let p = Picker::open(&f, &d, &["--ask", secret]);
+    assert_eq!(cmdline(p.child.id()), [common::BIN]);
+    p.key("Escape");
+    assert_eq!(p.wait(), 1);
+
+    // Normal use: whatever started us (xdg-open, waiting with the link on
+    // its own command line) gets its answer at once; the picker carries on.
+    let f = Fixture::new();
+    let mut p = Picker::open_via(&f, &d, &[secret], (640, 200), {
+        let mut c = Command::new(common::BIN);
+        c.env("BROWSER_PICKER_FOREGROUND", "");
+        c
+    });
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let status = loop {
+        if let Some(s) = p.child.try_wait().unwrap() {
+            break s;
+        }
+        assert!(Instant::now() < deadline, "the launcher was kept waiting");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(status.code(), Some(0));
+    let pid: u32 = xdotool(&d, &["getwindowpid", &p.window]).trim().parse().unwrap();
+    assert_ne!(pid, p.child.id(), "the picker should be a detached child");
+    let shown = cmdline(pid);
+    // Kill the picker if the checks fail, so its window doesn't linger.
+    let kill = scopeguard(pid);
+    assert_eq!(shown, [common::BIN]);
+    p.key("2");
+    assert_eq!(
+        f.launched(1),
+        [format!("--profile-directory=Profile 2 -- {secret}")]
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while std::path::Path::new(&format!("/proc/{pid}")).exists() {
+        assert!(Instant::now() < deadline, "detached picker didn't exit");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(kill);
+}
+
+/// Kills `pid` when dropped.
+fn scopeguard(pid: u32) -> impl Drop {
+    struct Kill(u32);
+    impl Drop for Kill {
+        fn drop(&mut self) {
+            // SAFETY: a signal to a process this test started.
+            unsafe { libc_kill(self.0 as i32, 9) };
+        }
+    }
+    Kill(pid)
+}
+
+unsafe extern "C" {
+    #[link_name = "kill"]
+    fn libc_kill(pid: i32, sig: i32) -> i32;
 }
 
 /// The colour of one pixel of the picker's client area, as `#rrggbb`.

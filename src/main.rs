@@ -20,6 +20,7 @@ compile_error!(
 
 #[cfg(feature = "wayland")]
 mod activation;
+mod argv;
 mod browsers;
 mod colour;
 mod config;
@@ -87,7 +88,9 @@ options:
   --install        register as the default browser
   --config CONFIG  default: {}
 
-Set BROWSER_PICKER_TRACE=1 to print start-up timings on stderr.",
+`log = true` in the config records every link opened, with any tokens in
+them: for debugging only. Set BROWSER_PICKER_TRACE=1 to print start-up
+timings on stderr.",
         usage(),
         config_path().display()
     )
@@ -103,7 +106,7 @@ fn arg_error(msg: &str) -> i32 {
 fn parse_args() -> Result<Args, i32> {
     use lexopt::prelude::*;
     const LONG: &[&str] = &["help", "edit", "ask", "explain", "list", "install", "config"];
-    let mut p = lexopt::Parser::from_env();
+    let mut p = lexopt::Parser::from_iter(argv::args());
     let mut mode: Option<(Mode, &str)> = None;
     let mut config = None;
     let mut urls = Vec::new();
@@ -365,6 +368,9 @@ fn run() -> i32 {
     }
 
     let log = Log::open(&cfg);
+    if cfg.log {
+        eprintln!("{}", launch::LOG_WARNING);
+    }
     launch::prepare();
     for (b, _) in &bad {
         log.write(&format!("rejected {}", repr(b)));
@@ -410,6 +416,9 @@ fn run() -> i32 {
             (Some(t.clone()), first.reason.clone())
         }
         _ => {
+            if a.mode == Mode::Normal && has_display() && !env_set("BROWSER_PICKER_FOREGROUND") {
+                launch::detach();
+            }
             let args = picker::PickerArgs {
                 urls: &urls,
                 targets: &targets,
@@ -452,6 +461,15 @@ fn run() -> i32 {
     trace::mark("browser started");
     log.write(&format!("{} ({how}) {}", repr(&chosen), repr_list(&open_urls)));
     0
+}
+
+fn env_set(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|v| !v.is_empty())
+}
+
+/// Whether a picker could open: without a display, nobody waits on one.
+fn has_display() -> bool {
+    env_set("DISPLAY") || env_set("WAYLAND_DISPLAY")
 }
 
 fn main() {

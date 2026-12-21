@@ -4,7 +4,12 @@
 //! and says so on stderr.
 
 mod common;
+
 use common::{Fixture, rules_with};
+
+/// What every run that logs says on stderr (src/launch.rs).
+const LOG_WARNING: &str = "browser-picker: warning: the decision log is on (log = true in rules.toml). \
+It records every link in full, with any tokens in them: turn it off once you're done debugging.\n";
 
 /// Target ids in the order `--list` shows them, hidden ones marked.
 fn listed(f: &Fixture) -> Vec<String> {
@@ -320,7 +325,8 @@ fn rule_match_opens_directly() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+    // The fixture logs, so the warning about that, and nothing else: no link.
+    assert_eq!(String::from_utf8_lossy(&out.stderr), LOG_WARNING);
     assert_eq!(
         f.launched(1),
         ["--profile-directory=Profile 1 -- https://github.com/example-oss/widget-server"]
@@ -362,7 +368,7 @@ fn no_link_asks_even_with_a_fallback_target() {
     assert!(err.contains("picker failed"), "{err}");
     // ...but a link with no rule goes straight to the fallback.
     let out = f.run(&["https://example.org/"]);
-    assert!(out.stderr.is_empty());
+    assert_eq!(String::from_utf8_lossy(&out.stderr), LOG_WARNING);
     assert_eq!(
         f.launched(2),
         [
@@ -542,8 +548,9 @@ fn logging_is_off_by_default_private_and_rotates() {
         "log = true\n[oops".into(),
     ] {
         let f = Fixture::with_rules(&rules);
-        f.run(&["https://github.com/example-oss/x"]);
+        let out = f.run(&["https://github.com/example-oss/x"]);
         assert!(!f.log_path().exists(), "{rules:?}");
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("decision log"));
     }
 
     // On: the directory and file are private, even if the file was made
@@ -561,11 +568,22 @@ fn logging_is_off_by_default_private_and_rotates() {
     );
     let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&f.log_path()), 0o600);
+    assert_eq!(mode(&f.log_path().with_file_name("log.1")), 0o600);
     let fresh = Fixture::new();
     fresh.run(&["https://github.com/example-oss/x"]);
     assert_eq!(mode(&fresh.log_path()), 0o600);
     assert_eq!(mode(fresh.log_path().parent().unwrap()), 0o700);
     assert_eq!(f.log().lines().count(), 1);
+
+    // A symlink in the log's place isn't written through.
+    let f = Fixture::new();
+    let elsewhere = f.root().join("elsewhere");
+    std::fs::write(&elsewhere, "").unwrap();
+    std::fs::create_dir_all(f.log_path().parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, f.log_path()).unwrap();
+    f.run(&["https://github.com/example-oss/x"]);
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "");
+    assert_eq!(f.launched(1).len(), 1, "logging failed, but the link still opens");
 }
 
 // ---- Command line ------------------------------------------------------------
