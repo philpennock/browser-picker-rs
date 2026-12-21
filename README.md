@@ -26,9 +26,22 @@ and answers to one key press.
   choose, never logged unless you ask, never turned into a browser
   option, and anything that isn't a web or file link is refused. See [Privacy and security](#privacy-and-security).
 
-Supported browsers: Vivaldi, Chrome and Firefox, each with all its
-profiles. Others are a few lines in [`src/browsers.rs`](src/browsers.rs);
-issues and pull requests are welcome.
+Supported browsers: Vivaldi, Chrome, Chromium, Brave, Opera and Firefox,
+each with all its profiles. Others are a few lines in
+[`src/browsers.rs`](src/browsers.rs); issues and pull requests are welcome.
+A few limits:
+
+- Each browser is found by one command name (`chromium`, `brave-browser`,
+  `opera`): Fedora's `chromium-browser`, the Brave snap's `brave` and
+  Flatpak installs aren't found unless you add them there.
+- Chromium's profiles are read from `~/.config/chromium`, or from the
+  Ubuntu snap's `~/snap/chromium/common/chromium`.
+- Opera keeps Chromium's profile layout, but not every Opera build offers
+  a way to add a profile from its menus. A profile Opera hasn't named
+  shows by its folder name (`Default`, `Profile 1`). An older install
+  that keeps its one profile directly in `~/.config/opera` shows as
+  `opera/Default`. Opera GX's "side profiles" aren't supported. The Opera
+  snap works, icon included.
 
 ## Install
 

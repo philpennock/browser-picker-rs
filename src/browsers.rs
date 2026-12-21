@@ -3,7 +3,8 @@
 //! here and rebuild.
 //!
 //! Browser families:
-//!   `Chromium`  profiles read from `<state_dir>/Local State`
+//!   `Chromium`  profiles read from `Local State` in the first of
+//!               `state_dirs` that has one (Opera, Brave and Chromium too)
 //!   `Firefox`   profiles read from the first `profiles.ini` found
 //!   `Plain`     no profiles; one target, named after the key
 //!
@@ -21,7 +22,7 @@
 
 pub enum Kind {
     Chromium {
-        state_dir: &'static str,
+        state_dirs: &'static [&'static str],
     },
     Firefox {
         profiles_ini: &'static [&'static str],
@@ -43,7 +44,7 @@ pub static BROWSERS: &[Browser] = &[
     Browser {
         key: "vivaldi",
         kind: Kind::Chromium {
-            state_dir: "~/.config/vivaldi",
+            state_dirs: &["~/.config/vivaldi"],
         },
         label: "Vivaldi",
         cmd: &["vivaldi"],
@@ -53,11 +54,47 @@ pub static BROWSERS: &[Browser] = &[
     Browser {
         key: "chrome",
         kind: Kind::Chromium {
-            state_dir: "~/.config/google-chrome",
+            state_dirs: &["~/.config/google-chrome"],
         },
         label: "Chrome",
         cmd: &["google-chrome"],
         icon: "google-chrome",
+        new_tab_url: None,
+    },
+    Browser {
+        key: "chromium",
+        kind: Kind::Chromium {
+            // Debian and Arch; then Ubuntu's snap, whose `chromium` is on $PATH
+            // but keeps its state under ~/snap.
+            state_dirs: &["~/.config/chromium", "~/snap/chromium/common/chromium"],
+        },
+        label: "Chromium",
+        cmd: &["chromium"],
+        icon: "chromium",
+        new_tab_url: None,
+    },
+    Browser {
+        key: "brave",
+        kind: Kind::Chromium {
+            state_dirs: &["~/.config/BraveSoftware/Brave-Browser"],
+        },
+        label: "Brave",
+        cmd: &["brave-browser"],
+        icon: "brave-browser",
+        new_tab_url: None,
+    },
+    Browser {
+        // Opera keeps Chromium's layout (Default, Profile 1, ...) and takes
+        // --profile-directory. Installs from before that keep one profile
+        // directly in ~/.config/opera: see discover::flat_profile. Opera GX's
+        // "side profiles" are a separate mechanism and aren't offered.
+        key: "opera",
+        kind: Kind::Chromium {
+            state_dirs: &["~/.config/opera"],
+        },
+        label: "Opera",
+        cmd: &["opera"],
+        icon: "opera",
         new_tab_url: None,
     },
     Browser {

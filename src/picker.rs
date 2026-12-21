@@ -424,8 +424,13 @@ const ICON_BASES: &[&str] = &[
 ];
 
 /// An icon-theme name looked up in hicolor (PNG sizes nearest first, then
-/// scalable SVG), then /usr/share/pixmaps; or a path to an image file.
+/// scalable SVG), then in a snap of the same name, then /usr/share/pixmaps;
+/// or a path to an image file.
 pub fn find_icon(spec: &str) -> Option<PathBuf> {
+    lookup_icon(spec, ICON_BASES, Path::new("/snap"))
+}
+
+fn lookup_icon(spec: &str, bases: &[&str], snaps: &Path) -> Option<PathBuf> {
     if spec.contains('/') || spec.starts_with('~') {
         let p = expand_user(spec);
         return p.is_file().then_some(p);
@@ -436,8 +441,7 @@ pub fn find_icon(spec: &str) -> Option<PathBuf> {
             sizes.push(s);
         }
     }
-    for base in ICON_BASES {
-        let root = expand_user(base).join("hicolor");
+    let in_hicolor = |root: PathBuf| {
         for sz in &sizes {
             let p = root
                 .join(format!("{sz}x{sz}"))
@@ -448,9 +452,18 @@ pub fn find_icon(spec: &str) -> Option<PathBuf> {
             }
         }
         let p = root.join("scalable").join("apps").join(format!("{spec}.svg"));
-        if p.is_file() {
-            return Some(p);
-        }
+        p.is_file().then_some(p)
+    };
+    // A snap's icons stay inside the snap; its desktop entry names them by
+    // path. Only looked at when nothing else matched.
+    let snap = snaps.join(spec).join("current/usr/share/icons/hicolor");
+    if let Some(p) = bases
+        .iter()
+        .map(|base| expand_user(base).join("hicolor"))
+        .chain([snap])
+        .find_map(in_hicolor)
+    {
+        return Some(p);
     }
     let p = Path::new("/usr/share/pixmaps").join(format!("{spec}.png"));
     p.is_file().then_some(p)
@@ -1348,6 +1361,40 @@ mod tests {
             colour_scheme,
             high_contrast,
         })
+    }
+
+    #[test]
+    fn icons_from_the_theme_then_a_snap_of_the_same_name() {
+        let d = tempfile::tempdir().unwrap();
+        let put = |rel: &str| {
+            let p = d.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "").unwrap();
+            p
+        };
+        let theme = d.path().join("icons");
+        let snaps = d.path().join("snap");
+        let bases = [theme.to_str().unwrap()];
+        let in_snap = put("snap/alpha/current/usr/share/icons/hicolor/48x48/apps/alpha.png");
+        let small = put("snap/alpha/current/usr/share/icons/hicolor/32x32/apps/alpha.png");
+        assert_eq!(
+            lookup_icon("alpha", &bases, &snaps),
+            Some(small),
+            "nearest size first"
+        );
+        std::fs::remove_file(
+            d.path()
+                .join("snap/alpha/current/usr/share/icons/hicolor/32x32/apps/alpha.png"),
+        )
+        .unwrap();
+        assert_eq!(lookup_icon("alpha", &bases, &snaps), Some(in_snap));
+        let themed = put("icons/hicolor/128x128/apps/alpha.png");
+        assert_eq!(
+            lookup_icon("alpha", &bases, &snaps),
+            Some(themed),
+            "the theme wins"
+        );
+        assert_eq!(lookup_icon("beta", &bases, &snaps), None);
     }
 
     #[test]

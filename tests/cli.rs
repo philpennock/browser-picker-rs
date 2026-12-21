@@ -316,6 +316,71 @@ fn appearance_is_checked() {
 // ---- Launching -------------------------------------------------------------
 
 #[test]
+fn chromium_family_browsers() {
+    // (key, command, state directory under HOME). Chromium's is the snap's,
+    // its second choice. Opera leaves names empty until the user sets one.
+    let cases = [
+        ("chromium", "chromium", "snap/chromium/common/chromium"),
+        ("brave", "brave-browser", ".config/BraveSoftware/Brave-Browser"),
+        ("opera", "opera", ".config/opera"),
+    ];
+    for (key, cmd, dir) in cases {
+        let f = Fixture::with_rules(&format!("fallback = \"{key}/Work\"\n"));
+        let state = f.home().join(dir);
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(
+            state.join("Local State"),
+            r#"{"profile":{"info_cache":{"Profile 1":{"name":"Work"},"Default":{"name":""}}}}"#,
+        )
+        .unwrap();
+        f.add_browser(cmd);
+        let ids = listed(&f);
+        let ours: Vec<_> = ids.iter().filter(|i| i.starts_with(&format!("{key}/"))).collect();
+        assert_eq!(
+            ours,
+            [&format!("{key}/Default"), &format!("{key}/Work")],
+            "{ids:?}"
+        );
+        let out = f.run(&["https://example.com/a"]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            f.launched(1),
+            [format!(
+                "{cmd}: --profile-directory=Profile 1 -- https://example.com/a"
+            )]
+        );
+    }
+}
+
+#[test]
+fn opera_with_its_profile_in_the_state_dir() {
+    // Older Opera installs: no profile folders, an empty profile list, and
+    // the profile's own files directly in ~/.config/opera.
+    let f = Fixture::with_rules("fallback = \"opera/Default\"\n");
+    let state = f.home().join(".config/opera");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("Local State"), r#"{"profile":{"info_cache":{}}}"#).unwrap();
+    std::fs::write(state.join("Preferences"), "{}").unwrap();
+    f.add_browser("opera");
+    let ids = listed(&f);
+    assert!(ids.contains(&"opera/Default".to_string()), "{ids:?}");
+    let out = f.run(&["https://example.com/a"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // No --profile-directory: that would make a new, empty profile.
+    assert_eq!(f.launched(1), ["opera: -- https://example.com/a"]);
+}
+
+#[test]
 fn rule_match_opens_directly() {
     let f = Fixture::new();
     let out = f.run(&["https://github.com/example-oss/widget-server"]);

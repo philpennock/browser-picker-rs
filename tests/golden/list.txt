@@ -15,6 +15,9 @@ targets:
   'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
                                    fg=white bg=firebrick label=Social media key=X browser_icon=False
   skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
   skipped firefox: firefox not on $PATH
 
 ### hide a pattern
@@ -34,6 +37,9 @@ targets:
   'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'  [hidden]
                                    fg=black
   skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
   skipped firefox: firefox not on $PATH
 
 ### hide with exact and unknown names
@@ -54,6 +60,9 @@ targets:
   'vivaldi/Personal'               vivaldi --profile-directory=Default  [hidden]
                                    fg=black icon=~/.local/share/icons/no-such-icon.png
   skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
   skipped firefox: firefox not on $PATH
 
 ### order with patterns and an unknown name
@@ -74,6 +83,9 @@ targets:
   'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
                                    fg=white bg=firebrick label=Social media key=X browser_icon=False
   skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
   skipped firefox: firefox not on $PATH
 
 ### empty order, hide as a string
@@ -93,6 +105,9 @@ targets:
   'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'  [hidden]
                                    fg=black
   skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
   skipped firefox: firefox not on $PATH
 
 ### fallback to a target hidden by pattern
@@ -112,6 +127,9 @@ targets:
   'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'  [hidden]
                                    fg=black
   skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
   skipped firefox: firefox not on $PATH
 
 ### empty file
@@ -125,6 +143,9 @@ targets:
   'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
   'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
   skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
   skipped firefox: firefox not on $PATH
 
 ### no config file
@@ -138,6 +159,9 @@ targets:
   'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
   'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
   skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
   skipped firefox: firefox not on $PATH
 
 $ browser-picker --explain https://example.org/

@@ -107,8 +107,9 @@ pub fn which(cmd: &str) -> Option<PathBuf> {
         .find(|p| is_executable(p))
 }
 
-/// (display name, profile directory) pairs, from Chromium's `Local State`.
-pub fn chromium_profiles(state_dir: &str) -> Vec<(String, String)> {
+/// (display name, profile directory) pairs, from the `Local State` in the
+/// first of `state_dirs` that has one.
+pub fn chromium_profiles(state_dirs: &[&str]) -> Vec<(String, String)> {
     #[derive(serde::Deserialize)]
     struct LocalState {
         profile: Profile,
@@ -117,8 +118,18 @@ pub fn chromium_profiles(state_dir: &str) -> Vec<(String, String)> {
     struct Profile {
         info_cache: BTreeMap<String, serde_json::Value>,
     }
-    let path = expand_user(state_dir).join("Local State");
-    let Ok(bytes) = std::fs::read(&path) else {
+    let mut found = None;
+    for dir in state_dirs {
+        match std::fs::read(expand_user(dir).join("Local State")) {
+            Ok(b) => {
+                found = Some(b);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return vec![],
+        }
+    }
+    let Some(bytes) = found else {
         return vec![];
     };
     let Ok(state) = serde_json::from_slice::<LocalState>(&bytes) else {
@@ -160,6 +171,17 @@ pub fn chromium_profiles(state_dir: &str) -> Vec<(String, String)> {
         out.push((name, pdir.clone()));
     }
     out
+}
+
+/// Whether the first of `state_dirs` that exists holds a profile directly,
+/// with no profile folders: older Opera installs keep this layout, with an
+/// empty profile list in `Local State`.
+fn flat_profile(state_dirs: &[&str]) -> bool {
+    state_dirs
+        .iter()
+        .map(|d| expand_user(d))
+        .find(|d| d.is_dir())
+        .is_some_and(|d| d.join("Preferences").is_file())
 }
 
 /// Section names and their keys (lowercased) from an INI file such as
@@ -288,10 +310,19 @@ pub fn discover_targets() -> (Targets, Vec<String>) {
             new_tab_url: b.new_tab_url.map(str::to_string),
         };
         match &b.kind {
-            Kind::Chromium { state_dir } => {
-                let profiles = chromium_profiles(state_dir);
-                if profiles.is_empty() {
-                    skipped.push(format!("{key}: no profiles found in {state_dir}"));
+            Kind::Chromium { state_dirs } => {
+                let profiles = chromium_profiles(state_dirs);
+                if profiles.is_empty() && flat_profile(state_dirs) {
+                    // The one profile is the state directory itself: start the
+                    // browser plainly, as --profile-directory would make a new one.
+                    targets.push(make(
+                        format!("{key}/Default"),
+                        format!("{label} — Default"),
+                        cmd.clone(),
+                        &["--"],
+                    ));
+                } else if profiles.is_empty() {
+                    skipped.push(format!("{key}: no profiles found in {}", state_dirs.join(" or ")));
                 }
                 for (name, pdir) in profiles {
                     let mut argv = cmd.clone();
@@ -342,6 +373,23 @@ mod tests {
         assert!(parse_ini("[a]\n[a]\n").is_none());
         assert!(parse_ini("[a]\nx=1\nX=2\n").is_none());
         assert!(parse_ini("[a]\njunk\n").is_none());
+    }
+
+    #[test]
+    fn first_state_dir_with_local_state_wins() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, c) = (d.path().join("a"), d.path().join("b"), d.path().join("c"));
+        for (dir, name) in [(&b, "Work"), (&c, "Personal")] {
+            std::fs::create_dir_all(dir).unwrap();
+            let json = format!(r#"{{"profile":{{"info_cache":{{"Default":{{"name":"{name}"}}}}}}}}"#);
+            std::fs::write(dir.join("Local State"), json).unwrap();
+        }
+        let dirs = [a.to_str().unwrap(), b.to_str().unwrap(), c.to_str().unwrap()];
+        assert_eq!(
+            chromium_profiles(&dirs),
+            [("Work".to_string(), "Default".to_string())]
+        );
+        assert!(chromium_profiles(&dirs[..1]).is_empty());
     }
 
     #[test]

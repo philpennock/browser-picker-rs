@@ -40,6 +40,18 @@ impl Fixture {
         f
     }
 
+    /// Another fake browser on `$PATH`, named `cmd`, that records
+    /// `cmd: <args>` in `TESTDIR/launched`.
+    pub fn add_browser(&self, cmd: &str) {
+        let fake = self.bin().join(cmd);
+        std::fs::write(
+            &fake,
+            "#!/bin/sh\nprintf '%s: %s\\n' \"${0##*/}\" \"$*\" >> \"$TESTDIR/launched\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
     pub fn root(&self) -> &Path {
         self.dir.path()
     }
