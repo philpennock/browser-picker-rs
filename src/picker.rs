@@ -179,6 +179,7 @@ const ROW_PAD_Y: i32 = 4;
 const ROW_GAP: i32 = 2; // above and below each row
 
 const HINT: &str = "1–9 / letter: open  ·  ↑↓ Enter  ·  Ctrl+C: copy link  ·  Esc";
+const HINT_HIDDEN: &str = "\nCtrl+L: show or hide the whole link";
 const COPIED_NOTE: &str = "Copied, but the clipboard only keeps it while this window is open (install wl-copy, xclip or xsel to fix).";
 
 fn col(c: Rgb) -> Color {
@@ -466,6 +467,30 @@ fn short(s: &str, n: usize) -> String {
     }
 }
 
+/// A link as the picker shows it until asked: without a password, query or
+/// fragment, any of which can carry a token, so none ends up on a shared
+/// screen or in a screenshot. `None` if there's nothing to hide. Links are
+/// parsed and re-serialised by now, so `?` and `#` mark the query and
+/// fragment, and the last `@` before the path ends the user information.
+fn hide_secrets(url: &str) -> Option<String> {
+    let mut out = url.to_string();
+    if let Some(cut) = out.find(['?', '#']) {
+        out.truncate(cut + 1);
+        out.push('…');
+    }
+    if let Some(start) = out.find("://").map(|i| i + 3) {
+        let end = out[start..]
+            .find(['/', '?', '#'])
+            .map_or(out.len(), |i| start + i);
+        if let Some(at) = out[start..end].rfind('@').map(|i| start + i)
+            && let Some(colon) = out[start..at].find(':').map(|i| start + i)
+        {
+            out.replace_range(colon + 1..at, "…");
+        }
+    }
+    (out != url).then_some(out)
+}
+
 /// Wraps like a Tk label with `-wraplength`: at spaces where possible,
 /// otherwise mid-word. The font must already be set.
 fn wrap(text: &str, max: i32) -> Vec<String> {
@@ -645,9 +670,40 @@ struct State {
     hint: TextBlock,
     width: i32,
     last_pointer: Option<(i32, i32)>,
+    /// Lines of `above` showing a link: its index, hidden and whole text.
+    links: Vec<(usize, String, String)>,
+    revealed: bool,
 }
 
 impl State {
+    /// Ctrl+L: swaps the link lines between hidden and whole, moving
+    /// everything below them. Returns the window size it needs.
+    fn toggle_links(&mut self, h: i32) -> (i32, i32) {
+        self.revealed = !self.revealed;
+        let mut h = h;
+        for (i, hidden, whole) in self.links.clone() {
+            let text = if self.revealed { whole } else { hidden };
+            let b = &self.above[i];
+            let new = TextBlock::new(&text, b.font, b.size, b.colour, b.y);
+            let dy = new.height() - b.height();
+            self.above[i] = new;
+            for b in &mut self.above[i + 1..] {
+                b.y += dy;
+            }
+            for r in &mut self.rows {
+                r.y += dy;
+            }
+            if let Some(b) = &mut self.empty_note {
+                b.y += dy;
+            }
+            self.hint.y += dy;
+            h += dy;
+        }
+        let need = self.above.iter().map(TextBlock::width).max().unwrap_or(0) + 2 * PAD_X;
+        self.width = self.width.max(need);
+        (self.width, h)
+    }
+
     fn row_at(&self, x: i32, y: i32) -> Option<usize> {
         if x < PAD_X || x >= self.width - PAD_X {
             return None;
@@ -735,29 +791,35 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
     // Text above the rows.
     let mut y = PAD_Y;
     let mut above = Vec::new();
-    let mut shown = urls
-        .first()
-        .cloned()
-        .unwrap_or_else(|| "(no link: just open the browser)".into());
-    if urls.len() > 1 {
-        shown += &format!("   (+{} more)", urls.len() - 1);
-    }
+    let more = if urls.len() > 1 {
+        format!("   (+{} more)", urls.len() - 1)
+    } else {
+        String::new()
+    };
+    let mut links = Vec::new();
     let mut push = |text: &str, font, size, colour, gap_before: i32, gap_after: i32| {
         y += gap_before;
         let b = TextBlock::new(text, font, size, colour, y);
         y += b.height() + gap_after;
         above.push(b);
+        above.len() - 1
     };
-    push(&short(&shown, 300), MONO, MONO_SIZE, pal.text, 0, 0);
+    // Link lines start hidden (see hide_secrets); Ctrl+L shows them whole.
+    let mut push_link = |whole: String, hidden: Option<String>, colour| {
+        let whole = short(&whole, 300);
+        let hidden = hidden.map(|h| short(&h, 300));
+        let i = push(hidden.as_ref().unwrap_or(&whole), MONO, MONO_SIZE, colour, 0, 0);
+        if let Some(h) = hidden {
+            links.push((i, h, whole));
+        }
+    };
+    match urls.first() {
+        Some(u) => push_link(format!("{u}{more}"), hide_secrets(u).map(|h| h + &more), pal.text),
+        None => push_link("(no link: just open the browser)".into(), None, pal.text),
+    }
     if urls.first().is_some_and(|u| *u != dec.match_url) {
-        push(
-            &format!("→ {}", short(&dec.match_url, 300)),
-            MONO,
-            MONO_SIZE,
-            pal.url_grey,
-            0,
-            0,
-        );
+        let hidden = hide_secrets(&dec.match_url).map(|h| format!("→ {h}"));
+        push_link(format!("→ {}", dec.match_url), hidden, pal.url_grey);
     }
     push(&dec.reason, FONT, FONT_SIZE, pal.text_grey, 2, 6);
     for e in a.errors {
@@ -823,7 +885,12 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
         b
     });
     y += 8;
-    let hint = TextBlock::new(HINT, FONT, FONT_SIZE, pal.text_grey, y);
+    let hint_text = if links.is_empty() {
+        HINT.to_string()
+    } else {
+        format!("{HINT}{HINT_HIDDEN}")
+    };
+    let hint = TextBlock::new(&hint_text, FONT, FONT_SIZE, pal.text_grey, y);
     y += hint.height() + PAD_Y;
 
     let content_w = above
@@ -852,6 +919,8 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
         hint,
         width,
         last_pointer: None,
+        links,
+        revealed: false,
     }));
 
     // Placement: pointer near the top centre, clamped to its screen.
@@ -953,6 +1022,16 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
                                 }
                                 w.redraw();
                             }
+                        }
+                        return true;
+                    }
+                    if ctrl && key == Key::from_char('l') {
+                        let mut st = state.borrow_mut();
+                        if !st.links.is_empty() {
+                            let (width, height) = st.toggle_links(w.h());
+                            drop(st);
+                            w.set_size(width, height);
+                            w.redraw();
                         }
                         return true;
                     }
@@ -1072,6 +1151,37 @@ pub fn gui_error(summary: &str, detail: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_are_shown_without_their_secrets() {
+        for (url, shown) in [
+            ("https://example.org/path", None),
+            (
+                "https://example.org/p?token=abc#top",
+                Some("https://example.org/p?…"),
+            ),
+            (
+                "https://example.org/p#access_token=abc",
+                Some("https://example.org/p#…"),
+            ),
+            (
+                "https://me:hunter2@example.org/p",
+                Some("https://me:…@example.org/p"),
+            ),
+            (
+                "https://me:pw@example.org/?q=1",
+                Some("https://me:…@example.org/?…"),
+            ),
+            ("https://me@example.org/", None),
+            (
+                "https://example.org/a@b:c?x=1",
+                Some("https://example.org/a@b:c?…"),
+            ),
+            ("file:///tmp/x.html", None),
+        ] {
+            assert_eq!(hide_secrets(url).as_deref(), shown, "{url}");
+        }
+    }
 
     #[test]
     fn palette_text_is_readable() {
