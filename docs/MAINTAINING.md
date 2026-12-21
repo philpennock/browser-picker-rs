@@ -140,7 +140,12 @@ Accessibility is important to this project. What the picker already
 does:
 
 - Everything works from the keyboard: number keys, a letter per target,
-  arrows and Enter, Escape, Ctrl+C.
+  arrows and Enter, Page Up/Down and Home/End, Escape, Ctrl+C, Ctrl+L.
+  A list taller than the screen's work area scrolls, by keyboard or
+  wheel, and keeps the selected row in view.
+- Text the picker draws keeps to glyphs that common desktop fonts all
+  have (a unit test checks): the X11 build draws with one font and no
+  fallback, so an arrow or a warning sign showed as a box.
 - Every text colour keeps at least 4.5:1 contrast with its background
   (WCAG AA), including colours set in the config; under the desktop's
   high-contrast setting that rises to 7:1 (AAA), with rows outlined.
