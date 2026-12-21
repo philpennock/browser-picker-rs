@@ -1,0 +1,102 @@
+# browser-picker: notes for coding agents
+
+A small, fast Linux program that sends each clicked link to the right
+browser profile by rule, or asks with an FLTK picker window. Rust, binary
+crate, X11 by default with an optional native Wayland build. Users read
+[README.md](README.md); maintainers read
+[docs/MAINTAINING.md](docs/MAINTAINING.md), which explains the reasons
+behind the rules below. Read it before changing start-up, launching,
+logging or anything that handles a link.
+
+## Rules that are easy to break
+
+- **Start-up latency is the product.** Any change on the start-up path
+  needs before/after numbers measured in alternating rounds (skill
+  `benchmark-startup`). The D-Bus appearance lookup runs on its own thread
+  alongside display setup; don't serialise them, or trade away any other
+  concurrency, without asking the maintainer first.
+- **Everything is acquired before "ready".** Files, sockets, programs on
+  `$PATH`: all found and opened before the `ready` trace mark
+  (`trace::mark("ready")` in `src/picker.rs`, and in `src/main.rs` for the
+  no-picker path). After it, the program uses only what it holds. The
+  strace tests in `tests/gui.rs` and `tests/wayland.rs` enforce this; keep
+  them passing, and don't loosen them.
+- **Small attack surface.** No new shared libraries (check `ldd` before and
+  after a dependency change). The Wayland build must not link libdbus.
+  The D-Bus client in `src/dbus.rs` is hand-written on purpose.
+- **Links are secrets.** Never write a link to stderr, into a panic message,
+  or into argv where avoidable. The log (`log = true`) is the one place
+  links are recorded; it stays off by default and is for debugging.
+- **Public-release hygiene.** Examples, fixtures, tests and commit messages
+  use only the neutral names in [docs/MAINTAINING.md](docs/MAINTAINING.md#hygiene).
+  Never add real people, organisations, email addresses, or hints about
+  what a particular browser or profile is used for. Run skill
+  `hygiene-scan` before every push.
+- **Releases are the maintainer's.** Don't create or push tags, and don't
+  run `cargo publish` (the dry run is fine, see below). Work on a branch;
+  the maintainer merges.
+- **The Rust program is the reference.** Output is pinned by
+  `tests/golden/`. Don't mention or compare against the retired Python
+  original.
+- **Accessibility is deferred.** If you notice a lightweight way to improve
+  it, say so in your report or PR description rather than building it.
+
+## Traps that cost hours before
+
+- `cargo package` and `cargo publish --dry-run` overwrite
+  `target/debug/browser-picker` with the packaged build, and later
+  `cargo build`/`cargo test` don't re-link it. Always give them
+  `--target-dir` outside `target/`. Skill `package-check` has the
+  detection and fix.
+- The GUI and Wayland tests **skip silently** (and so "pass") unless
+  `BROWSER_PICKER_GUI_DISPLAY` or `BROWSER_PICKER_SWAY_TESTS=1` is set.
+  GUI tests need `--test-threads=1`. Skill `gui-tests` covers Xvfb,
+  openbox, sway, stuck keys and strace quirks.
+- `cargo test --lib` runs nothing: this is a binary crate. Use plain
+  `cargo test`.
+- The `xft` (default) and `wayland` features are mutually exclusive: the
+  Wayland build is `--no-default-features --features wayland`.
+- After editing `cmake/fltk-options.cmake`, run `cargo clean -p fltk-sys`;
+  CMake reads it only on first configure.
+- In normal mode the picker forks and the parent exits. If you capture its
+  stderr through a pipe, you wait for the detached child. Redirect stderr
+  to a file, or set `BROWSER_PICKER_FOREGROUND=1`.
+
+## Checks
+
+Quick, no display needed:
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo clippy --locked --no-default-features --features wayland --all-targets -- -D warnings
+```
+
+Before saying a change is done, also run the window suites (skill
+`gui-tests`). After an intended output change, re-record golden files with
+`BROWSER_PICKER_BLESS=1 cargo test --test golden` and read the diff.
+
+**Break every new test on purpose once** and confirm it fails with a useful
+message, then restore the code from a backup copy (not `git checkout -p`).
+Tests here have passed for the wrong reason before.
+
+## Style
+
+- British spelling in prose and identifiers (`colour`, `licence`).
+- `rustfmt.toml` sets `max_width = 110`; run `cargo fmt` after scripted edits.
+- Comments and docs: short, plain, and say why.
+- Tests never block: poll `try_wait()` with a deadline instead of `wait()`.
+
+## Where things are
+
+| Need | Look at |
+|---|---|
+| Module map | README.md, "Source layout" |
+| Why the rules above exist, design limits, open questions | docs/MAINTAINING.md |
+| Running X11/Wayland window tests | `.claude/skills/gui-tests` |
+| Timing start-up | `.claude/skills/benchmark-startup`, `tools/bench.sh` |
+| Banned-term scan before pushing | `.claude/skills/hygiene-scan`, `tools/hygiene-scan.sh` |
+| `cargo package`, crate contents, FLTK options for `cargo install` | `.claude/skills/package-check` |
+| Releasing (maintainer only) | RELEASING.md |
+| Contribution basics | CONTRIBUTING.md |

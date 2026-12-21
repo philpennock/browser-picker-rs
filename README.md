@@ -315,7 +315,10 @@ by [`.cargo/config.toml`](.cargo/config.toml). CMake reads it only when
 FLTK's build directory is first configured: after changing it, run `cargo
 clean -p fltk-sys`.
 
-Releases: see [RELEASING.md](RELEASING.md).
+Before contributing, see [CONTRIBUTING.md](CONTRIBUTING.md); the design
+constraints and the reasons for them are in
+[docs/MAINTAINING.md](docs/MAINTAINING.md). Releases: see
+[RELEASING.md](RELEASING.md).
 
 ## Licence
 

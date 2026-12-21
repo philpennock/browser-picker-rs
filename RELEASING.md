@@ -15,6 +15,9 @@ job. No API token is stored in GitHub.
    pinact run
    ```
 
+   Afterwards `zizmor --offline .github/workflows` should report nothing;
+   before pinning, its only findings are `unpinned-uses`.
+
 2. **Publish the first version by hand.** Trusted Publishing is configured
    per crate, so the crate has to exist first. On crates.io, under
    Account Settings → API Tokens, create a token with only the
@@ -58,5 +61,15 @@ you can give, and nothing long-lived exists to leak.
    the tag matches `Cargo.toml`, runs the tests, and publishes.
 
 A version on crates.io can be yanked, but never replaced or deleted, so
-`cargo package --list` and `cargo publish --dry-run` are worth a look
-before tagging.
+look before tagging:
+
+```bash
+tools/hygiene-scan.sh
+cargo package --locked --list --target-dir /tmp/pkg-target
+cargo publish --locked --dry-run --target-dir /tmp/pkg-target
+```
+
+Give the packaging commands a `--target-dir` of their own: otherwise they
+leave the packaged build at `target/debug/browser-picker`, where later
+`cargo build` and `cargo test` won't replace it (see
+[docs/MAINTAINING.md](docs/MAINTAINING.md#build-notes)).
