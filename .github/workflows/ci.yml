@@ -20,7 +20,7 @@ jobs:
     name: X11 build, with window tests on Xvfb
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6 # v6.0.3 fixed SHA-256 repositories
         with:
           persist-credentials: false
       - name: Install build and test dependencies
@@ -47,7 +47,7 @@ jobs:
     name: Wayland build, with window tests in headless sway
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6 # v6.0.3 fixed SHA-256 repositories
         with:
           persist-credentials: false
       - name: Install build and test dependencies

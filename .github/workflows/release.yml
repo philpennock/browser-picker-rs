@@ -19,7 +19,7 @@ jobs:
       contents: read
       id-token: write # to exchange for a short-lived crates.io token
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6 # v6.0.3 fixed SHA-256 repositories
         with:
           persist-credentials: false
       - name: Install build dependencies
