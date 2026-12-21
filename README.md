@@ -15,8 +15,8 @@ and answers to one key press.
   link that matches a rule is handed to the browser in about 5 ms, with no
   window at all.
 - **Keyboard first:** number keys, a letter per profile, arrows and Enter,
-  Escape to cancel, Ctrl+C to copy the link instead, Ctrl+L to show the
-  part of it that's hidden.
+  Page Up/Down and Home/End in a long list, Escape to cancel, Ctrl+C to
+  copy the link instead, Ctrl+L to show the part of it that's hidden.
 - **Sees through redirect wrappers** (Google, Outlook Safe Links, Slack,
   Facebook, YouTube), so rules match where the link really goes.
 - **Fits the desktop:** native Wayland or X11, follows dark mode and high

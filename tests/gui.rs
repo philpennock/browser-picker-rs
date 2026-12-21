@@ -219,6 +219,74 @@ fn arrows_and_tab_move_the_selection() {
     );
 }
 
+/// Adds `n` more Vivaldi profiles to the fixture's six, "Extra 01" up,
+/// so the list is too long for the screen.
+fn add_profiles(f: &Fixture, n: usize) {
+    let path = f.home().join(".config/vivaldi/Local State");
+    let state = std::fs::read_to_string(&path).unwrap();
+    let extra: String = (1..=n)
+        .map(|i| format!("\n \"Profile {}\":{{\"name\":\"Extra {i:02}\"}},", 100 + i))
+        .collect();
+    let state = state.replacen("\"info_cache\":{", &format!("\"info_cache\":{{{extra}"), 1);
+    std::fs::write(&path, state).unwrap();
+}
+
+const MANY: usize = 30;
+const LAST: &str = "--profile-directory=Profile 130 -- https://example.org/page";
+const FIRST: &str = "--profile-directory=Profile 1 -- https://example.org/page";
+
+/// A list too long for the screen scrolls, and the window still fits.
+#[test]
+fn long_list_scrolls_with_keys_and_wheel() {
+    let Some(d) = display() else { return };
+    let screen = xdotool(&d, &["getdisplaygeometry"]);
+    let sh: i32 = screen.split_whitespace().nth(1).unwrap().parse().unwrap();
+    // Each case: keys, then wheel notches down (button 5), then whether to
+    // click the last row in view (else press Enter), and what opens.
+    let up_from_end: Vec<&str> = std::iter::once("End").chain(["Prior"; 12]).collect();
+    let cases: [(Vec<&str>, usize, bool, &str); 6] = [
+        (vec!["End"], 0, false, LAST),
+        // The page keys stop at the ends rather than wrapping round.
+        (vec!["Next"; 12], 0, false, LAST),
+        (up_from_end, 0, false, FIRST),
+        (vec!["End", "Home"], 0, false, FIRST),
+        // A click opens the row drawn under the pointer, scrolled or not.
+        (vec!["End"], 0, true, LAST),
+        (vec![], MANY * 2, true, LAST),
+    ];
+    for (keys, wheel, click, opens) in cases {
+        let f = Fixture::new();
+        add_profiles(&f, MANY);
+        let p = Picker::open(&f, &d, &[UNMATCHED]);
+        let g = p.geometry();
+        assert!(g.3 < sh, "window taller than the screen: {g:?}");
+        for k in &keys {
+            p.key(k);
+        }
+        for _ in 0..wheel {
+            xdotool(
+                &d,
+                &[
+                    "mousemove",
+                    &(g.0 + g.2 / 2).to_string(),
+                    &(g.1 + g.3 / 2).to_string(),
+                ],
+            );
+            xdotool(&d, &["click", "5"]);
+        }
+        if click {
+            // Two hint lines now: the scroll keys get one of their own.
+            let y = row_from_bottom(g, 0) - HINT_LINE;
+            xdotool(&d, &["mousemove", &(g.0 + g.2 / 2).to_string(), &y.to_string()]);
+            xdotool(&d, &["click", "1"]);
+        } else {
+            p.key("Return");
+        }
+        assert_eq!(p.wait(), 0, "{keys:?} wheel {wheel}");
+        assert_eq!(f.launched(1), [opens], "{keys:?} wheel {wheel}");
+    }
+}
+
 #[test]
 fn escape_cancels() {
     let Some(d) = display() else { return };
@@ -247,6 +315,8 @@ fn config_errors_show_the_picker() {
 /// from the window's geometry: below the rows are a 2 px gap, 8 px, the
 /// one-line hint (~17 px) and 10 px of padding; rows are 40 px plus 2 px
 /// above and below.
+const HINT_LINE: i32 = 17;
+
 fn row_from_bottom(geom: (i32, i32, i32, i32), n: i32) -> i32 {
     let (_, y, _, h) = geom;
     y + h - 57 - 44 * n
