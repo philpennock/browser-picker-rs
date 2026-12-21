@@ -15,7 +15,8 @@ and answers to one key press.
   link that matches a rule is handed to the browser in about 5 ms, with no
   window at all.
 - **Keyboard first:** number keys, a letter per profile, arrows and Enter,
-  Escape to cancel, Ctrl+C to copy the link instead.
+  Escape to cancel, Ctrl+C to copy the link instead, Ctrl+L to show the
+  part of it that's hidden.
 - **Sees through redirect wrappers** (Google, Outlook Safe Links, Slack,
   Facebook, YouTube), so rules match where the link really goes.
 - **Fits the desktop:** native Wayland or X11, follows dark mode and high
@@ -188,6 +189,10 @@ treats them carefully:
   waits for the handler with the link on its own command line, so this
   matters. Nor can it dump core or be attached to by your other programs,
   so a crash report won't hold your links.
+- **Tokens stay off the screen.** The window shows a link without its
+  query string, fragment or password (`https://example.org/sign-in?…`),
+  so a screen share or screenshot doesn't catch a token; Ctrl+L shows it
+  whole. Copying and opening always use the whole link.
 - **Links stay off the terminal.** Nothing it writes to stderr includes
   a link, and `--explain` escapes control characters, so a crafted link can't
   rewrite your terminal.

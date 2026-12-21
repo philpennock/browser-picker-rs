@@ -74,13 +74,18 @@ Links carry sign-in tokens, password-reset codes and the like. So:
 
 - Nothing written to stderr contains a link. `--explain` escapes control
   characters.
-- `src/argv.rs` runs as a glibc `.init_array` constructor, before `main`:
+- `src/argv.rs` runs as a glibc `.preinit_array` function, before any
+  library's initialisers and before `main`:
   it copies argv, zeroes arguments 1 onwards so `/proc/<pid>/cmdline`
   shows only the program name, and sets `PR_SET_DUMPABLE` to 0 so the
   process can't be ptraced by the user's other programs or dump core
   (with `panic = "abort"`, a panic would otherwise hand links to
   systemd-coredump or apport). `main.rs` parses `argv::args()`, not
   `std::env::args()`.
+- The picker window shows links without their query string, fragment or
+  password (`picker::hide_secrets`), so a screen share or screenshot
+  doesn't catch a token. Ctrl+L toggles the whole link. Copying and
+  launching use the whole link.
 - In normal mode with a display, when the picker is going to ask, it forks
   just before showing the window and the parent exits at once
   (`launch::detach`). Whatever started it (`xdg-open`, which in its
@@ -98,9 +103,14 @@ Known limits, already documented for users in the README:
 - The browser gets the link on its command line. A running browser's
   forwarding process exits quickly; a cold-started one keeps it for its
   lifetime.
-- The scrub happens about 1.6–1.7 ms after `execve`, nearly all of it the
-  dynamic loader mapping libraries; only static linking would shorten
-  that. The zeroed bytes still reveal argument lengths, which can't be
+- The scrub happens about 1.65 ms after `execve` (1.85 ms as an
+  `.init_array` constructor), nearly all of it the dynamic loader mapping
+  libraries; only static linking would shorten that.
+- Detaching costs 0.5–1.2 ms of time to window (the fork and its
+  copy-on-write faults); the launcher gets control back about 4.5 ms
+  after start.
+- Links the picker rejects (not web links) are still shown in full in its
+  warning lines. The zeroed bytes still reveal argument lengths, which can't be
   hidden without `CAP_SYS_RESOURCE` (`PR_SET_MM`).
 - Other users can't see processes at all if `/proc` is mounted with
   `hidepid=invisible`. That works on a multi-user server, but on a
@@ -112,9 +122,14 @@ Known limits, already documented for users in the README:
 Ideas not yet taken up:
 
 - `DBusActivatable=true` with `org.freedesktop.Application.Open` would
-  keep the link off argv for GIO-based launchers. Costs: bus monitors can
-  see it, not every launcher supports it, and activation adds latency.
-- Eliding query strings in the URL the picker displays.
+  keep the link off argv for GIO-based launchers. Not recommended: it
+  removes only our own ~1.65 ms, since the launcher still has the link on
+  its command line; it needs a resident D-Bus service; bus monitors can
+  see it; and activation adds latency.
+- Handing links to a running browser over its own channel (Chromium's
+  singleton socket, Firefox's D-Bus remote) would skip the browser's
+  forwarding process. Both are private protocols, and a browser that
+  isn't running still needs argv.
 
 To read `xdg-open`'s source without installing it:
 `apt-get download xdg-utils && dpkg-deb -x xdg-utils_*.deb DIR`.

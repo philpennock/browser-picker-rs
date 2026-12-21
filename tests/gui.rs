@@ -713,3 +713,27 @@ fn focus_waits_for_a_slow_window_manager() {
     p.key("Escape");
     assert_eq!(p.wait(), 1);
 }
+
+#[test]
+fn ctrl_l_shows_the_hidden_query() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    // Long enough to wrap over several lines when shown whole.
+    let url = format!("https://unmatched.example.net/sign-in?token={}", "x".repeat(200));
+    let p = Picker::open(&f, &d, &[&url]);
+    let height = || {
+        std::thread::sleep(Duration::from_millis(300));
+        p.geometry().3
+    };
+    let hidden = height();
+    xdotool(&d, &["key", "ctrl+l"]);
+    let whole = height();
+    assert!(
+        whole > hidden + 20,
+        "the whole link should wrap: {hidden} → {whole} px"
+    );
+    xdotool(&d, &["key", "ctrl+l"]);
+    assert_eq!(height(), hidden, "a second Ctrl+L hides it again");
+    p.key("Escape");
+    assert_eq!(p.wait(), 1);
+}
