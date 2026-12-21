@@ -2,7 +2,8 @@
 
 A small, fast Linux program that sends each clicked link to the right
 browser profile by rule, or asks with an FLTK picker window. Rust, binary
-crate, X11 by default with an optional native Wayland build. Users read
+crate. The default build is native Wayland with an X11 fallback; the
+`x11-only` feature gives a lighter Xft build. Users read
 [README.md](README.md); maintainers read
 [docs/MAINTAINING.md](docs/MAINTAINING.md), which explains the reasons
 behind the rules below. Read it before changing start-up, launching,
@@ -57,8 +58,9 @@ logging or anything that handles a link.
   openbox, sway, stuck keys and strace quirks.
 - `cargo test --lib` runs nothing: this is a binary crate. Use plain
   `cargo test`.
-- The `xft` (default) and `wayland` features are mutually exclusive: the
-  Wayland build is `--no-default-features --features wayland`.
+- The `wayland` (default) and `x11-only` features are mutually exclusive,
+  and a build needs one: the X11-only build is
+  `--no-default-features --features x11-only`.
 - After editing `cmake/fltk-options.cmake`, run `cargo clean -p fltk-sys`;
   CMake reads it only on first configure.
 - In normal mode the picker forks and the parent exits. If you capture its
@@ -89,7 +91,7 @@ Quick, no display needed:
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-cargo clippy --locked --no-default-features --features wayland --all-targets -- -D warnings
+cargo clippy --locked --no-default-features --features x11-only --all-targets -- -D warnings
 ```
 
 `task check` runs these (on both builds, in `target-x11/` and

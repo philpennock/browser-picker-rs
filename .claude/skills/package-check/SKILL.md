@@ -66,14 +66,14 @@ screenshots deliberately stay out.
 `cmake/fltk-options.cmake`, which, among other things, builds FLTK
 without libdbus. Cargo reads config from the current directory, not from
 the package, so `cargo install browser-picker` from crates.io doesn't get
-these options. The README tells users to set `CFLTK_TOOLCHAIN` for the
-Wayland build. To verify a change here, build the unpacked `.crate` from
+these options. The README tells users to set `CFLTK_TOOLCHAIN` when
+installing the default build from crates.io. To verify a change here, build the unpacked `.crate` from
 outside the repository, with and without the variable:
 
 ```sh
 cd "$(mktemp -d)" && tar xf "$T/package/browser-picker-"*.crate && cd browser-picker-*/
 CFLTK_TOOLCHAIN=$PWD/cmake/fltk-options.cmake \
-  cargo build --release --no-default-features --features wayland --target-dir "$T/wl"
+  cargo build --release --target-dir "$T/wl"
 ldd "$T/wl/release/browser-picker" | grep -c dbus    # expect 0
 ```
 
@@ -84,4 +84,5 @@ configured. After editing it, run `cargo clean -p fltk-sys`.
 
 The attack-surface rule is "no new shared libraries". After any
 dependency or feature change, compare `ldd target/release/browser-picker |
-wc -l` (and `| grep dbus` for the Wayland build) against `main`.
+wc -l` (and `| grep dbus` for the default build) against `main`, for
+both builds.

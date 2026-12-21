@@ -1,7 +1,8 @@
 //! Just enough D-Bus to read a few desktop settings from the portal.
 //!
-//! The desktop's light/dark and contrast preferences live in the XDG
-//! desktop portal (`org.freedesktop.portal.Settings`), on the session bus.
+//! The desktop's light/dark, contrast and text-size preferences live in
+//! the XDG desktop portal (`org.freedesktop.portal.Settings`), on the
+//! session bus.
 //! That's a few method calls, so rather than load libdbus (and the eight
 //! libraries it brings) this speaks the wire protocol directly: connect,
 //! authenticate as our uid, say Hello, send the calls, read their replies.
@@ -15,19 +16,24 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 /// What the desktop says about how apps should look.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Looks {
     /// The portal's `color-scheme`: 0 no preference, 1 dark, 2 light.
     pub colour_scheme: Option<u32>,
     pub high_contrast: bool,
+    /// GNOME's text scaling ("Large Text" is 1.25), if the desktop said.
+    pub text_scale: Option<f64>,
 }
 
-const SETTINGS: [(&str, &str); 3] = [
+const SETTINGS: [(&str, &str); 4] = [
     ("org.freedesktop.appearance", "color-scheme"),
     // 1 is "higher contrast" (portal 1.20 and later).
     ("org.freedesktop.appearance", "contrast"),
     // GNOME's own switch, which older portals pass through.
     ("org.gnome.desktop.a11y.interface", "high-contrast"),
+    // A double. FLTK's X11 side gets it through Xft.dpi; Wayland has no
+    // equivalent, so the picker applies it there itself.
+    ("org.gnome.desktop.interface", "text-scaling-factor"),
 ];
 
 /// Connects to the session bus: just the socket, so it's quick enough for
@@ -47,13 +53,46 @@ pub fn connect_session() -> Option<UnixStream> {
 
 /// Asks the portal over `bus` (from `connect_session`).
 pub fn desktop_looks(bus: UnixStream, timeout: Duration) -> Looks {
-    looks(&read_settings(bus, &SETTINGS, timeout))
+    let v = {
+        let _dumpable = Dumpable::for_the_portal();
+        read_settings(bus, &SETTINGS, timeout)
+    };
+    crate::trace::mark(&format!("portal said {v:?}"));
+    looks(&v)
 }
 
-fn looks(v: &[Option<u32>]) -> Looks {
+/// Makes the process dumpable while it talks to the portal, and not again
+/// after (see `argv`, which turns it off before `main`).
+///
+/// xdg-desktop-portal works out which app is calling from
+/// `/proc/<pid>/root`, which a non-dumpable process's other users can't
+/// open, and it refuses every call it can't place. As root that goes
+/// unnoticed; as anyone else every setting came back unanswered. The
+/// window is the portal's round trip, a few milliseconds, at most `timeout`.
+struct Dumpable;
+
+impl Dumpable {
+    fn for_the_portal() -> Dumpable {
+        // SAFETY: prctl with plain integer arguments.
+        unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 1, 0, 0, 0) };
+        Dumpable
+    }
+}
+
+impl Drop for Dumpable {
+    fn drop(&mut self) {
+        // SAFETY: as above.
+        unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+    }
+}
+
+fn looks(v: &[Option<f64>]) -> Looks {
+    // Only whole numbers are a colour scheme or a contrast setting.
+    let whole = |x: Option<f64>| x.filter(|x| x.fract() == 0.0 && *x >= 0.0).map(|x| x as u32);
     Looks {
-        colour_scheme: v[0],
-        high_contrast: v[1] == Some(1) || v[2] == Some(1),
+        colour_scheme: whole(v[0]),
+        high_contrast: whole(v[1]) == Some(1) || whole(v[2]) == Some(1),
+        text_scale: v[3].filter(|x| x.is_finite() && *x > 0.0),
     }
 }
 
@@ -196,7 +235,7 @@ const PORTAL: &str = "org.freedesktop.portal.Desktop";
 /// Reads each `(namespace, key)`, all on one connection; `None` for any
 /// that isn't answered with a number or a boolean, by the portal, within
 /// `timeout` overall.
-fn read_settings(bus: UnixStream, keys: &[(&str, &str)], timeout: Duration) -> Vec<Option<u32>> {
+fn read_settings(bus: UnixStream, keys: &[(&str, &str)], timeout: Duration) -> Vec<Option<f64>> {
     let mut replies = Replies::new(keys.len());
     let Some((mut r, mut w)) = open(bus, timeout) else {
         return replies.answers;
@@ -232,13 +271,13 @@ const FIRST_READ: u32 = 3;
 
 /// Matches replies to the calls `read_settings` made.
 struct Replies {
-    answers: Vec<Option<u32>>,
+    answers: Vec<Option<f64>>,
     /// The portal's unique name, once the bus has said.
     owner: Option<String>,
     /// The bus answered GetNameOwner (with a name, or "no owner").
     owner_known: bool,
     /// Read replies seen before the owner was known: (sender, call, answer).
-    early: Vec<(Option<String>, usize, Option<u32>)>,
+    early: Vec<(Option<String>, usize, Option<f64>)>,
     answered: Vec<bool>,
 }
 
@@ -276,7 +315,7 @@ impl Replies {
             Some(n) if n >= FIRST_READ && ((n - FIRST_READ) as usize) < self.answers.len() => {
                 let i = (n - FIRST_READ) as usize;
                 let v = if msg.kind == MSG_RETURN && msg.signature == "v" {
-                    variant_u32(&msg.body, 0, msg.little)
+                    variant_number(&msg.body, 0, msg.little)
                 } else {
                     None
                 };
@@ -290,7 +329,7 @@ impl Replies {
         }
     }
 
-    fn answer(&mut self, sender: Option<&str>, i: usize, v: Option<u32>) {
+    fn answer(&mut self, sender: Option<&str>, i: usize, v: Option<f64>) {
         if self.owner.is_some() && sender == self.owner.as_deref() && !self.answered[i] {
             self.answered[i] = true;
             self.answers[i] = v;
@@ -311,7 +350,7 @@ const MSG_RETURN: u8 = 2;
 const MSG_ERROR: u8 = 3;
 
 /// An argument to encode. `Nested(n, t, v)`: `v`, of type `t` (`'u'` or
-/// `'b'`), in `n` levels of variant.
+/// `'b'`), in `n` levels of variant; `Double(n, v)` the same for a double.
 #[derive(Debug, Clone)]
 enum Arg {
     Str(String),
@@ -319,6 +358,8 @@ enum Arg {
     U32(u32),
     #[cfg(test)]
     Nested(usize, char, u32),
+    #[cfg(test)]
+    Double(usize, f64),
 }
 
 /// An outgoing message. Little-endian.
@@ -370,6 +411,16 @@ impl Msg {
                     }
                     body.signature(&t.to_string());
                     body.u32(*v);
+                }
+                #[cfg(test)]
+                Arg::Double(n, v) => {
+                    sig.push('v');
+                    for _ in 1..*n {
+                        body.signature("v");
+                    }
+                    body.signature("d");
+                    body.align(8);
+                    body.buf.extend(v.to_le_bytes());
                 }
             }
         }
@@ -541,17 +592,26 @@ fn read_message(r: &mut impl Read) -> Option<Received> {
     Some(msg)
 }
 
-/// A `u32` or boolean (0 or 1) inside a variant, unwrapping nested
-/// variants (the portal's older `Read` returns `v` holding a `v` holding the
-/// value).
-fn variant_u32(b: &[u8], mut at: usize, little: bool) -> Option<u32> {
+/// A `u32`, boolean (0 or 1) or double inside a variant, unwrapping
+/// nested variants (the portal's older `Read` returns `v` holding a `v`
+/// holding the value).
+fn variant_number(b: &[u8], mut at: usize, little: bool) -> Option<f64> {
     for _ in 0..4 {
         let n = *b.get(at)? as usize;
         let sig = b.get(at + 1..at + 1 + n)?;
         at += 1 + n + 1;
         match sig {
             b"v" => continue,
-            b"u" | b"b" => return u32_at(b, align(at, 4), little),
+            b"u" | b"b" => return u32_at(b, align(at, 4), little).map(f64::from),
+            b"d" => {
+                let at = align(at, 8);
+                let s: [u8; 8] = b.get(at..at + 8)?.try_into().ok()?;
+                return Some(if little {
+                    f64::from_le_bytes(s)
+                } else {
+                    f64::from_be_bytes(s)
+                });
+            }
             _ => return None,
         }
     }
@@ -577,7 +637,7 @@ mod tests {
         assert_eq!(msg.kind, MSG_RETURN);
         assert_eq!(msg.reply_serial, Some(2));
         assert_eq!(msg.signature, "v");
-        assert_eq!(variant_u32(&msg.body, 0, msg.little), Some(1));
+        assert_eq!(variant_number(&msg.body, 0, msg.little), Some(1.0));
     }
 
     #[test]
@@ -628,11 +688,11 @@ mod tests {
         r.take(reply(MSG_RETURN, 2, ":1.66", vec![Arg::Str(":1.66".into())]));
         assert!(!r.done());
         r.take(reply(MSG_RETURN, 2, BUS, vec![Arg::Str(":1.7".into())]));
-        assert_eq!(r.answers, [Some(1), None]);
+        assert_eq!(r.answers, [Some(1.0), None]);
         assert!(!r.done());
         r.take(reply(MSG_ERROR, 4, ":1.7", vec![]));
         assert!(r.done());
-        assert_eq!(r.answers, [Some(1), None]);
+        assert_eq!(r.answers, [Some(1.0), None]);
 
         // Nobody owns the name: done at once, nothing believed.
         let mut r = Replies::new(1);
@@ -797,7 +857,12 @@ mod tests {
         })
     }
 
+    /// One ask at a time: each turns the process's dumpable flag on and
+    /// off, which `dumpable_only_while_the_portal_is_asked` watches.
+    static ASKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn ask(bus: &Bus) -> Looks {
+        let _one = ASKING.lock().unwrap_or_else(|e| e.into_inner());
         desktop_looks(connect(&bus.address).unwrap(), Duration::from_secs(5))
     }
 
@@ -805,14 +870,16 @@ mod tests {
     fn reads_the_portal_through_a_real_bus() {
         // A current portal: Read's v holding v, both standard keys.
         let Some(bus) = Bus::start() else { return };
-        let portal = fake_portal(&bus, 3, |_, key| match key {
+        let portal = fake_portal(&bus, 4, |_, key| match key {
             "color-scheme" => Some(Arg::Nested(2, 'u', 1)),
             "contrast" => Some(Arg::Nested(2, 'u', 1)),
+            "text-scaling-factor" => Some(Arg::Double(2, 1.25)),
             _ => None,
         });
         let want = Looks {
             colour_scheme: Some(1),
             high_contrast: true,
+            text_scale: Some(1.25),
         };
         assert_eq!(ask(&bus), want);
         portal.join().unwrap();
@@ -820,17 +887,49 @@ mod tests {
         // An older one: no `contrast`, but GNOME's boolean (ReadOne-style
         // v holding the value, as some backends answer).
         let bus = Bus::start().unwrap();
-        let portal = fake_portal(&bus, 3, |_, key| match key {
+        let portal = fake_portal(&bus, 4, |_, key| match key {
             "color-scheme" => Some(Arg::Nested(1, 'u', 2)),
             "high-contrast" => Some(Arg::Nested(1, 'b', 1)),
+            "text-scaling-factor" => Some(Arg::Double(1, 1.5)),
             _ => None,
         });
         let want = Looks {
             colour_scheme: Some(2),
             high_contrast: true,
+            text_scale: Some(1.5),
         };
         assert_eq!(ask(&bus), want);
         portal.join().unwrap();
+    }
+
+    static DUMPABLE_WHEN_ASKED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+    #[test]
+    fn dumpable_only_while_the_portal_is_asked() {
+        // The portal identifies callers through /proc/<pid>/root, which a
+        // non-dumpable process hides from it unless it runs as root.
+        let Some(bus) = Bus::start() else { return };
+        // SAFETY: prctl with plain integer arguments.
+        let dumpable = || unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
+        unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+        // The fake portal is a thread of this process, so it sees our flag
+        // as the call arrives.
+        let portal = fake_portal(&bus, 4, |_, key| {
+            if key == "color-scheme" {
+                // SAFETY: as above.
+                let now = unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
+                DUMPABLE_WHEN_ASKED.store(now, std::sync::atomic::Ordering::SeqCst);
+            }
+            None
+        });
+        ask(&bus);
+        portal.join().unwrap();
+        assert_eq!(
+            DUMPABLE_WHEN_ASKED.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "not dumpable while the portal answered"
+        );
+        assert_eq!(dumpable(), 0, "still dumpable after the portal answered");
     }
 
     #[test]
@@ -840,13 +939,17 @@ mod tests {
         let Some(bus) = Bus::start() else { return };
         // Nobody owns the name: the bus answers with errors.
         assert_eq!(ask(&bus), Looks::default());
-        let portal = fake_portal(&bus, 3, |_, _| None);
+        let portal = fake_portal(&bus, 4, |_, _| None);
         assert_eq!(ask(&bus), Looks::default());
         portal.join().unwrap();
         // Values of the wrong type, and "no preference" for contrast.
         let bus = Bus::start().unwrap();
-        let portal = fake_portal(&bus, 3, |_, key| match key {
+        let portal = fake_portal(&bus, 4, |_, key| match key {
             "contrast" => Some(Arg::Nested(2, 'u', 0)),
+            // A scale that makes no sense, and a fraction where a colour
+            // scheme should be.
+            "text-scaling-factor" => Some(Arg::Double(2, -1.0)),
+            "color-scheme" => Some(Arg::Double(2, 1.5)),
             _ => Some(Arg::Str("dark".into())),
         });
         assert_eq!(ask(&bus), Looks::default());

@@ -29,8 +29,10 @@ cargo build --locked && target/debug/browser-picker --version
 ```
 
 Check the stamp in the output is the one you just set. If it isn't, the
-binary is stale: see skill `package-check`. For the Wayland build, add
-`--no-default-features --features wayland` to the build.
+binary is stale: see skill `package-check`. That is the default build
+(Wayland, with X11 as fallback). For the X11-only build, add
+`--no-default-features --features x11-only --target-dir target-x11` to
+the build and to every `cargo test` below.
 
 ## Shortcuts
 
@@ -57,6 +59,9 @@ BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --locked --test gui -- --test-threads=
 `--test-threads=1` is required: the tests share one display, and in
 parallel they fail with timeouts and "window never appeared".
 
+Run it on both builds: on the default build it tests the X11 fallback,
+on the X11-only build the Xft one.
+
 Stop them afterwards with `kill $(cat "$S/xvfb.pid" "$S/openbox.pid")`.
 If another Xvfb is already running (an earlier session's, say), leave it
 alone and pick another display number.
@@ -66,10 +71,11 @@ alone and pick another display number.
 Each test starts its own headless sway, so there's no setup:
 
 ```sh
-BROWSER_PICKER_SWAY_TESTS=1 cargo test --locked --no-default-features --features wayland
+BROWSER_PICKER_SWAY_TESTS=1 cargo test --locked
 ```
 
-It's fast (about a second a test). `activation_probe` is an ignored
+It's fast (about a second a test). It runs on the default build only;
+the X11-only build compiles it out. `activation_probe` is an ignored
 helper that the other tests run; it isn't a failure.
 
 ## strace needs CAP_SYS_PTRACE unless you're root

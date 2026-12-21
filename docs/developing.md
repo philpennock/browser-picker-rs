@@ -14,7 +14,7 @@ says what one runs. The ones used most:
 |---|---|
 | `task check` | formatting, lints on both builds, the tests that need no display |
 | `task test:gui:x11` | the X11 window tests, on an Xvfb and openbox it starts and stops |
-| `task test:gui:wayland` | every test on the Wayland build, window tests in headless sway |
+| `task test:gui:wayland` | every test on the Wayland build, window tests in headless sway and its X11 fallback on Xvfb |
 | `task test:all` | all of the above |
 | `task build:x11`, `task build:wayland` | a debug build, in `target-x11/` or `target-wayland/` |
 | `task install:wayland`, `task install:x11` | an optimised build, installed to `~/.cargo/bin` |
@@ -22,9 +22,23 @@ says what one runs. The ones used most:
 | `task report:tools` | which of the needed tools are installed |
 
 Each build target uses its own target directory, so the two builds don't
-replace each other, and is stamped and checked with `--version`. The
-tasks work out the Cargo feature flags for each build from `Cargo.toml`.
+replace each other, and is stamped and checked with `--version`.
 The commands below are what they run.
+
+## Builds
+
+The default build has native Wayland and falls back to X11. The X11-only
+build, with Xft text instead of Pango/Cairo, is
+`--no-default-features --features x11-only`; give it its own
+`--target-dir` so switching doesn't rebuild FLTK each time:
+
+```bash
+cargo build
+cargo build --no-default-features --features x11-only --target-dir target-x11
+```
+
+The packages each needs are the `apt` lines in
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
 
 ## Tests
 
@@ -55,6 +69,10 @@ DISPLAY=:99 openbox &
 BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --test gui -- --test-threads=1
 ```
 
+That tests the default build's X11 fallback; run it again with
+`--no-default-features --features x11-only --target-dir target-x11` for
+the X11-only build.
+
 Some of them watch the picker with `strace`, which can't read a
 non-dumpable process's memory unless you're root or strace has
 `CAP_SYS_PTRACE` (`sudo setcap cap_sys_ptrace+ep "$(command -v strace)"`).
@@ -63,7 +81,7 @@ Under Wayland, each test in a headless sway of its own, typing with
 `wtype`:
 
 ```bash
-BROWSER_PICKER_SWAY_TESTS=1 cargo test --no-default-features --features wayland --test wayland
+BROWSER_PICKER_SWAY_TESTS=1 cargo test --test wayland
 ```
 
 They cover keys, clicks, pointer motion, both palettes, activation tokens

@@ -8,7 +8,8 @@
 //! The process is also made non-dumpable: no core file with links in it,
 //! and other processes of the same user can't attach to it or read its
 //! memory or environment. Both are undone by exec, so the browser is
-//! unaffected.
+//! unaffected. The one exception is the few milliseconds the portal takes
+//! to answer (`dbus::desktop_looks`): it has to see `/proc/<pid>/root`.
 //!
 //! glibc passes `argc` and `argv` to `.preinit_array` functions, which run
 //! once the libraries are loaded and relocated, before any of their

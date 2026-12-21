@@ -19,7 +19,7 @@ rounds; they are written expecting an agent to follow them.
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-cargo clippy --locked --no-default-features --features wayland --all-targets -- -D warnings
+cargo clippy --locked --no-default-features --features x11-only --all-targets -- -D warnings
 ```
 
 With [Task](https://taskfile.dev/) installed, `task check` runs those, and

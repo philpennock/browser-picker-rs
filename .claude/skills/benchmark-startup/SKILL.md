@@ -46,8 +46,13 @@ commit instead.
 The first build of the base compiles FLTK from scratch, which takes a
 few minutes.
 
-For the Wayland build, add `--no-default-features --features wayland` to
-both, and measure under a Wayland compositor.
+That is the default build. For the X11-only build, add
+`--no-default-features --features x11-only` to both. A change that
+affects one build more than the other (FLTK options, text drawing)
+needs numbers for both. `tools/bench.sh` needs an X11 display, so it
+times the default build's X11 fallback; for native Wayland, time
+`BROWSER_PICKER_TRACE=exit` runs inside a headless sway, still
+alternating.
 
 Make sure the machine is quiet: no other builds, test runs or agents.
 
@@ -99,7 +104,7 @@ compare counts before and after.
 ## 4. Report
 
 Give, for each build: number of runs, min and median, and the
-difference. Say which build (X11/Xft or Wayland), on what display, and
+difference. Say which build (default or `x11-only`), on what display, and
 anything odd (outliers, a noisy machine). If the change trades latency
 for something else, say what. If it removes any concurrency, stop and
 ask the maintainer before going further.

@@ -5,10 +5,9 @@
 #
 # Two builds, kept in their own target directories so neither overwrites
 # the other or a plain `cargo build` in target/:
-#   x11      Xft text, X11 only                          target-x11/
+#   x11      Xft text, X11 only (feature x11-only)       target-x11/
 #   wayland  native Wayland, falling back to X11          target-wayland/
-# The Cargo feature flags for each are worked out from Cargo.toml, so the
-# tasks work whether X11 or Wayland is the crate's default build.
+#            (the default features)
 #
 # Every build is stamped (see CLAUDE.md): set BROWSER_PICKER_BUILD_STAMP to
 # choose the stamp, otherwise each `task` run makes a new one.
@@ -16,12 +15,8 @@
 version: '3'
 
 vars:
-  # Today: default = xft, opt-in `wayland`. After the Wayland-default
-  # change: default = Wayland, opt-in `x11-only`.
-  HAS_X11_ONLY:
-    sh: grep -qE '^x11-only[[:space:]]*=' Cargo.toml && echo yes || echo no
-  X11_FLAGS: '{{if eq .HAS_X11_ONLY "yes"}}--no-default-features --features x11-only{{end}}'
-  WAYLAND_FLAGS: '{{if eq .HAS_X11_ONLY "no"}}--no-default-features --features wayland{{end}}'
+  X11_FLAGS: --no-default-features --features x11-only
+  WAYLAND_FLAGS: ''
   X11_DIR: target-x11
   WAYLAND_DIR: target-wayland
   REPO_URL: github.com/philpennock/browser-picker-rs
@@ -182,14 +177,18 @@ tasks:
     cmd: tools/with-xvfb.sh cargo test --locked {{.X11_FLAGS}} --target-dir {{.X11_DIR}} --test gui -- --test-threads=1
 
   test:gui:wayland:
-    desc: all tests on the Wayland build, window tests included (each in its own headless sway)
+    desc: all tests on the Wayland build, window tests included (sway, then its X11 fallback on Xvfb)
     summary: |
       Runs every test on the Wayland build with BROWSER_PICKER_SWAY_TESTS=1,
       as CI does, so tests/wayland.rs drives a headless sway per test with
-      wtype and strace. Needs sway, wtype and strace (`task report:tools`).
+      wtype and strace. Then runs tests/gui.rs on a private Xvfb, which is
+      the same build falling back to X11. Needs sway, wtype and strace, and
+      what test:gui:x11 needs (`task report:tools`).
     env:
       BROWSER_PICKER_SWAY_TESTS: '1'
-    cmd: cargo test --locked {{.WAYLAND_FLAGS}} --target-dir {{.WAYLAND_DIR}}
+    cmds:
+      - cargo test --locked {{.WAYLAND_FLAGS}} --target-dir {{.WAYLAND_DIR}}
+      - tools/with-xvfb.sh cargo test --locked {{.WAYLAND_FLAGS}} --target-dir {{.WAYLAND_DIR}} --test gui -- --test-threads=1
 
   test:gui:
     desc: window tests on both builds (test:gui:x11, then test:gui:wayland)

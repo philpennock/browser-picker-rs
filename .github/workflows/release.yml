@@ -23,10 +23,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Install build dependencies
+        # The default (Wayland) build's: what cargo test and cargo publish build.
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake g++ libx11-dev libxext-dev \
-            libxft-dev libxinerama-dev libxcursor-dev libxrender-dev libxfixes-dev libfontconfig-dev
+            libxft-dev libxinerama-dev libxcursor-dev libxrender-dev libxfixes-dev libfontconfig-dev \
+            libpango1.0-dev libwayland-dev wayland-protocols libxkbcommon-dev libgl1-mesa-dev libdbus-1-dev
       - name: Rust toolchain
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - name: The tag matches Cargo.toml

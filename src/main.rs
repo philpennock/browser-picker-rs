@@ -13,9 +13,14 @@
 //! browser-picker -e | --edit      open an editor on the rules file
 //! ```
 
-#[cfg(all(feature = "wayland", feature = "xft"))]
+// Exactly one of the two builds. Both would ask FLTK for Wayland without
+// Pango, which it can't do; neither would be an X11 build with Pango/Cairo,
+// slower than x11-only and with nothing to gain.
+#[cfg(all(feature = "wayland", feature = "x11-only"))]
+compile_error!("x11-only replaces the default Wayland build: use --no-default-features --features x11-only");
+#[cfg(not(any(feature = "wayland", feature = "x11-only")))]
 compile_error!(
-    "FLTK's Wayland backend needs Pango/Cairo: build with --no-default-features --features wayland"
+    "no build chosen: use the default features, or --no-default-features --features x11-only for X11 alone"
 );
 
 #[cfg(feature = "wayland")]

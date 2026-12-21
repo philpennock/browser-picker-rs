@@ -10,14 +10,22 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Enough for the x11-only build.
   X11_DEPS: >-
     cmake g++ libx11-dev libxext-dev libxft-dev libxinerama-dev
     libxcursor-dev libxrender-dev libxfixes-dev libfontconfig-dev
     fonts-dejavu-core
+  # The default build needs these as well. libdbus-1-dev only for linking:
+  # fltk-sys always passes -ldbus-1 with use-wayland, and --as-needed drops
+  # it from the binary.
+  WAYLAND_DEPS: >-
+    libpango1.0-dev libwayland-dev wayland-protocols libxkbcommon-dev
+    libgl1-mesa-dev libdbus-1-dev
+  X11_TEST_TOOLS: xvfb openbox xdotool x11-utils xclip imagemagick strace
 
 jobs:
-  x11:
-    name: X11 build, with window tests on Xvfb
+  default:
+    name: Default build (Wayland, X11 fallback), window tests in sway and on Xvfb
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,18 +34,20 @@ jobs:
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends $X11_DEPS \
-            xvfb openbox xdotool x11-utils xclip imagemagick strace
+          sudo apt-get install -y --no-install-recommends $X11_DEPS $WAYLAND_DEPS \
+            $X11_TEST_TOOLS sway wtype
       - name: Rust toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
-      - name: Window tests
+      - name: Tests, with window tests in headless sway
         # The picker makes itself non-dumpable, so a non-root strace can't
         # read its memory (the strace tests look for its "ready" write).
         run: |
           sudo setcap cap_sys_ptrace+ep "$(command -v strace)"
+          BROWSER_PICKER_SWAY_TESTS=1 cargo test --locked
+      - name: Window tests on X11, the fallback
+        run: |
           Xvfb :99 -screen 0 1280x800x24 &
           sleep 1
           DISPLAY=:99 openbox &
@@ -46,26 +56,29 @@ jobs:
       - name: The crate as published builds
         run: cargo package --locked
 
-  wayland:
-    name: Wayland build, with window tests in headless sway
+  x11-only:
+    name: X11-only build, with window tests on Xvfb
     runs-on: ubuntu-24.04
+    env:
+      FEATURES: --no-default-features --features x11-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # libdbus-1-dev only for linking: fltk-sys always passes -ldbus-1
-      # with use-wayland, and --as-needed drops it from the binary.
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends $X11_DEPS \
-            libpango1.0-dev libwayland-dev wayland-protocols libxkbcommon-dev \
-            libgl1-mesa-dev libdbus-1-dev sway wtype strace
+          sudo apt-get install -y --no-install-recommends $X11_DEPS $X11_TEST_TOOLS
       - name: Rust toolchain
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
-      - run: cargo clippy --locked --no-default-features --features wayland --all-targets -- -D warnings
-      - name: Tests, with window tests in headless sway
-        # strace needs CAP_SYS_PTRACE: see the X11 job's window tests.
+      - run: cargo clippy --locked $FEATURES --all-targets -- -D warnings
+      - run: cargo test --locked $FEATURES
+      - name: Window tests
+        # strace needs CAP_SYS_PTRACE: see the default job's tests.
         run: |
           sudo setcap cap_sys_ptrace+ep "$(command -v strace)"
-          BROWSER_PICKER_SWAY_TESTS=1 cargo test --locked --no-default-features --features wayland
+          Xvfb :99 -screen 0 1280x800x24 &
+          sleep 1
+          DISPLAY=:99 openbox &
+          sleep 1
+          BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --locked $FEATURES --test gui -- --test-threads=1

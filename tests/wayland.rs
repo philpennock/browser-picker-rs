@@ -1,9 +1,9 @@
 //! Native Wayland, each test in a headless sway of its own. Opt-in: needs
-//! `sway` and `wtype`, a build with the `wayland` feature, and
+//! `sway` and `wtype`, the default build (with the `wayland` feature), and
 //! `BROWSER_PICKER_SWAY_TESTS=1`:
 //!
 //! ```sh
-//! BROWSER_PICKER_SWAY_TESTS=1 cargo test --no-default-features --features wayland --test wayland
+//! BROWSER_PICKER_SWAY_TESTS=1 cargo test --test wayland
 //! ```
 //!
 //! The browser is a stand-in: `activation_probe` (an ignored test in this

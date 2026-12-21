@@ -14,8 +14,9 @@ tests hold them in place. For using the program see the
 The picker stands between a click and a browser, so every millisecond of
 start-up is felt. Choices made for speed:
 
-- Xft text instead of Pango/Cairo in the default build: about 5 ms faster,
-  31 fewer shared libraries to load.
+- The `x11-only` build draws text with Xft instead of Pango/Cairo: about
+  5 ms faster, 23 fewer shared libraries to load. The default build needs
+  Pango/Cairo for FLTK's Wayland backend, and pays that cost on X11 too.
 - The desktop's appearance (dark mode, high contrast, from the
   `org.freedesktop.portal.Settings` portal) is read on a separate thread
   while the display is being set up. That overlap is where most of the
@@ -80,7 +81,15 @@ Links carry sign-in tokens, password-reset codes and the like. So:
   shows only the program name, and sets `PR_SET_DUMPABLE` to 0 so the
   process can't be ptraced by the user's other programs or dump core
   (with `panic = "abort"`, a panic would otherwise hand links to
-  systemd-coredump or apport). `main.rs` parses `argv::args()`, not
+  systemd-coredump or apport). It is dumpable again only while the
+  desktop portal answers (`dbus::Dumpable`, a few milliseconds):
+  xdg-desktop-portal identifies callers through `/proc/<pid>/root`,
+  and refuses every call from a process it can't read, so dark mode,
+  high contrast and text size went unread for anyone not running as
+  root. The cost, accepted by the maintainer: during that window a
+  same-user process allowed to ptrace could read the picker's memory,
+  link included (argv is already blanked). Tests run as root can't see
+  the portal's refusal; check as another user. `main.rs` parses `argv::args()`, not
   `std::env::args()`.
 - The picker window shows links without their query string, fragment or
   password (`picker::hide_secrets`), so a screen share or screenshot
@@ -181,8 +190,8 @@ file named by `HYGIENE_TERMS`. Run it before every push. Agents:
 | Suite | Command | Needs |
 |---|---|---|
 | CLI, golden, unit | `cargo test` | nothing |
-| X11 window tests | `BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --test gui -- --test-threads=1` | Xvfb + openbox, xdotool, x11-utils, xclip, ImageMagick, strace |
-| Wayland window tests | `BROWSER_PICKER_SWAY_TESTS=1 cargo test --no-default-features --features wayland` | sway, wtype, strace |
+| X11 window tests | `BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --test gui -- --test-threads=1`, on both builds | Xvfb + openbox, xdotool, x11-utils, xclip, ImageMagick, strace |
+| Wayland window tests | `BROWSER_PICKER_SWAY_TESTS=1 cargo test` | sway, wtype, strace |
 
 The window suites skip, and report success, when their variable isn't
 set. Their strace checks need strace to read the picker's memory, which
@@ -215,9 +224,12 @@ Practices:
   stamps. Release builds leave it unset.
 
 - Binary crate: `cargo test --lib` finds nothing; use `cargo test`.
-- Features `xft` (default) and `wayland` are mutually exclusive. The
-  Wayland build is `--no-default-features --features wayland`. Clippy runs
-  with `-D warnings` on both.
+- Features `wayland` (default) and `x11-only` are mutually exclusive, and
+  a build with neither is refused at compile time (it would be X11 with
+  Pango: slower, for nothing). The X11-only build is
+  `--no-default-features --features x11-only`; give it its own
+  `--target-dir` to keep both builds warm. Clippy runs with `-D warnings`
+  on both.
 - `fltk-sys` always passes `-ldbus-1` to the linker in a Wayland build,
   so `libdbus-1-dev` must be installed to link it; with D-Bus off in the
   FLTK options, `--as-needed` drops it and `ldd` shows no libdbus. Check

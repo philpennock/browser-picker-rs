@@ -45,15 +45,36 @@ A few limits:
 
 ## Install
 
-FLTK, the toolkit, is compiled as part of the build, so you need CMake, a
-C++ compiler and the X11 headers. On Debian or Ubuntu:
+You need Rust 1.88 or later: if `cargo --version` doesn't work, install
+it from [rustup.rs](https://rustup.rs). FLTK, the toolkit, is compiled as
+part of the build, so you also need CMake, a C++ compiler, and the X11,
+Wayland and Pango headers. libdbus's are needed too: the linker asks for
+them even when the build ends up not using it. On Debian or Ubuntu:
 
 ```bash
-sudo apt install cmake g++ libx11-dev libxext-dev libxft-dev libxinerama-dev libxcursor-dev libxrender-dev libxfixes-dev libfontconfig-dev
+sudo apt install cmake g++ libx11-dev libxext-dev libxft-dev libxinerama-dev libxcursor-dev libxrender-dev libxfixes-dev libfontconfig-dev libpango1.0-dev libwayland-dev wayland-protocols libxkbcommon-dev libgl1-mesa-dev libdbus-1-dev
 ```
 
+Then build and install, which puts the program in `~/.cargo/bin/`. From a
+copy of this repository (recommended):
+
 ```bash
-cargo install --locked browser-picker
+git clone https://github.com/philpennock/browser-picker-rs
+cd browser-picker-rs
+cargo install --locked --path .
+```
+
+This builds FLTK without its own D-Bus use, which it would only need for
+the cursor theme under Wayland (see [Troubleshooting](#troubleshooting)):
+8 fewer shared libraries and two fewer blocking calls at start-up.
+
+Or from crates.io. Cargo doesn't read a crate's own build settings when
+installing it from there, so that FLTK option has to be passed by hand.
+Without it everything still works, just linked to libdbus:
+
+```bash
+printf 'set(FLTK_USE_DBUS OFF CACHE BOOL "" FORCE)\n' > "$HOME/fltk-no-dbus.cmake"
+CFLTK_TOOLCHAIN="$HOME/fltk-no-dbus.cmake" cargo install --locked browser-picker
 ```
 
 Then make it the default browser. This writes a desktop entry pointing at
@@ -66,41 +87,31 @@ the binary you run, so run the installed one:
 It runs `xdg-settings` and `xdg-mime` for you, and says what it did. To
 undo it, choose another default browser in your desktop's settings.
 
-### Native Wayland
+To update later, run the same `cargo install` command again (after a
+`git pull` in the copy of the repository).
 
-The default build uses X11, which works everywhere through XWayland. For
-native Wayland (no XWayland, and activation tokens so the browser comes
-forward), build with the `wayland` feature. It needs Pango and the Wayland
-headers too, and libdbus's, which the linker asks for even though the
-build below doesn't end up using it:
+### Wayland and X11
 
-```bash
-sudo apt install libpango1.0-dev libwayland-dev wayland-protocols libxkbcommon-dev libgl1-mesa-dev libdbus-1-dev
-```
+The build uses native Wayland when `WAYLAND_DISPLAY` is set, and X11
+otherwise. `FLTK_BACKEND=x11` forces X11 (through XWayland in a Wayland
+session), which can keep the picker on top and place it at the pointer;
+under Wayland the compositor decides those, and only native Wayland
+hands the browser an activation token.
 
-From a checkout of this repository, which also turns off FLTK's own D-Bus
-use (8 fewer shared libraries and two blocking calls at start-up):
-
-```bash
-cargo install --locked --path . --no-default-features --features wayland
-```
-
-From crates.io, the same FLTK option has to be passed by hand, as cargo
-doesn't read a crate's own build settings when installing it. Without it
-everything still works, just linked to libdbus:
+On a desktop that only ever runs X11, a lighter build draws text with Xft
+instead of Pango/Cairo: about 5 ms faster to the window and 23 fewer
+shared libraries. It needs only the first nine packages above. Add two
+options to either `cargo install` command:
 
 ```bash
-printf 'set(FLTK_USE_DBUS OFF CACHE BOOL "" FORCE)\n' > "$HOME/fltk-no-dbus.cmake"
+cargo install --locked --path . --no-default-features --features x11-only
 ```
+
+To see which build you have installed (0 means X11-only):
 
 ```bash
-CFLTK_TOOLCHAIN="$HOME/fltk-no-dbus.cmake" cargo install --locked browser-picker --no-default-features --features wayland
+ldd ~/.cargo/bin/browser-picker | grep -c wayland
 ```
-
-A Wayland build uses native Wayland when `WAYLAND_DISPLAY` is set and
-falls back to X11 otherwise. `FLTK_BACKEND=x11` forces X11, which can keep
-the picker on top and place it at the pointer; under Wayland the
-compositor decides those.
 
 ## Configure
 
@@ -168,7 +179,10 @@ foreground and exits 1 if you cancel, as does normal use with
 `appearance = "auto"` (the default) follows the desktop's dark-mode
 setting, read once from `xdg-desktop-portal` as the picker opens;
 `"light"` or `"dark"` fix it. High contrast always follows the desktop,
-and makes every text colour at least 7:1 against its background.
+and makes every text colour at least 7:1 against its background. The
+picker's size follows the desktop's text size (GNOME's Large Text or font
+scaling factor), under Wayland as under X11; `FLTK_SCALING_FACTOR=1.25`
+in the environment scales it further.
 
 A style's `bg` colours that row in every appearance. Its `fg` is used
 where it reads on that `bg`; otherwise the row gets black or white text,
@@ -183,6 +197,8 @@ fresh one for your key press or click to pass on to the browser. What the
 compositor does with it is its own policy: sway switches to the browser's
 workspace with `focus_on_window_activation focus` (otherwise it marks the
 window urgent), and some desktops show a "ready" notification instead.
+Only native Wayland does this: not the `x11-only` build, and not under
+`FLTK_BACKEND=x11`.
 
 ## Privacy and security
 

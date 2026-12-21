@@ -64,7 +64,7 @@ impl Picker {
             .find(|(k, _)| *k == "BROWSER_PICKER_FOREGROUND")
             .and_then(|(_, v)| v.map(|v| v.to_os_string()))
             .unwrap_or_else(|| "1".into());
-        let child = cmd
+        let mut child = cmd
             .env_clear()
             .env("BROWSER_PICKER_FOREGROUND", foreground)
             .env("HOME", f.home())
@@ -82,7 +82,17 @@ impl Picker {
             if let Some(id) = w.lines().last().filter(|l| !l.is_empty()) {
                 break id.to_string();
             }
-            assert!(Instant::now() < deadline, "picker window never appeared");
+            if Instant::now() >= deadline {
+                // Stop it, or a window that turns up late sits over the
+                // screen and every later test fails with it.
+                let _ = child.kill();
+                let _ = child.wait();
+                let mut err = String::new();
+                if let Some(mut e) = child.stderr.take() {
+                    let _ = std::io::Read::read_to_string(&mut e, &mut err);
+                }
+                panic!("picker window never appeared; its stderr: {err:?}");
+            }
             std::thread::sleep(Duration::from_millis(20));
         };
         // Let it take focus (it asks for it 30 ms after mapping).

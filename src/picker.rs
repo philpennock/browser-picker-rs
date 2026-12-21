@@ -135,10 +135,14 @@ fn ask_desktop() -> mpsc::Receiver<Looks> {
     rx
 }
 
-fn choose_palette(appearance: Appearance, answer: &mpsc::Receiver<Looks>, asked: Instant) -> Palette {
-    let looks = answer
+/// The desktop's answer, waiting at most until `DESKTOP_WAIT` after `asked`.
+fn desktop_answer(answer: &mpsc::Receiver<Looks>, asked: Instant) -> Option<Looks> {
+    answer
         .recv_timeout(DESKTOP_WAIT.saturating_sub(asked.elapsed()))
-        .ok();
+        .ok()
+}
+
+fn choose_palette(appearance: Appearance, looks: Option<Looks>) -> Palette {
     let desktop = looks.unwrap_or_default();
     let (dark, why) = match appearance {
         Appearance::Light => (false, "rules.toml"),
@@ -162,6 +166,46 @@ fn choose_palette(appearance: Appearance, answer: &mpsc::Receiver<Looks>, asked:
         }
     ));
     pal
+}
+
+/// The scale for the desktop's text-scaling factor, with the rounding
+/// FLTK gives `Xft.dpi / 96` on X11, so that the picker is the same size
+/// either way: under 1.1 is 1 (`None`), 1.8 to 2.2 is 2, at most 10.
+fn text_scale(factor: Option<f64>) -> Option<f32> {
+    let f = factor? as f32;
+    if f < 1.1 {
+        None
+    } else if f > 1.8 && f < 2.2 {
+        Some(2.0)
+    } else {
+        Some(f.min(10.0))
+    }
+}
+
+/// Under native Wayland, FLTK uses only the display's whole-number scale
+/// and ignores the desktop's text size (on X11 it reads it from
+/// `Xft.dpi`), so scale the picker by it here. FLTK_SCALING_FACTOR still
+/// multiplies on top.
+fn apply_text_scale(backend: Backend, looks: Option<Looks>) {
+    let desktop = looks.and_then(|l| l.text_scale);
+    if backend != Backend::Wayland {
+        trace::mark(&format!(
+            "text scale: desktop {desktop:?}, left to Xft.dpi on X11"
+        ));
+        return;
+    }
+    let Some(f) = text_scale(desktop) else {
+        trace::mark(&format!("text scale: desktop {desktop:?}, none to apply"));
+        return;
+    };
+    let screens = app::screen_count();
+    for n in 0..screens {
+        app::set_screen_scale(n, app::screen_scale(n) * f);
+    }
+    trace::mark(&format!(
+        "text scale {f} on {screens} screen(s), now {:?}",
+        (0..screens).map(app::screen_scale).collect::<Vec<_>>()
+    ));
 }
 
 const FONT: Font = Font::Helvetica;
@@ -861,7 +905,9 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
     let asked = Instant::now();
     let desktop = ask_desktop();
     let backend = init_display()?;
-    let pal = choose_palette(a.cfg.appearance, &desktop, asked);
+    let looks = desktop_answer(&desktop, asked);
+    let pal = choose_palette(a.cfg.appearance, looks);
+    apply_text_scale(backend, looks);
     let (urls, dec) = (a.urls, a.dec);
     let ids = picker_order(a.cfg, a.targets, dec.choices.as_deref());
 
@@ -1360,6 +1406,7 @@ mod tests {
         Some(Looks {
             colour_scheme,
             high_contrast,
+            text_scale: None,
         })
     }
 
@@ -1418,12 +1465,30 @@ mod tests {
             (Dark, looks(Some(2), true), HIGH_DARK),
         ];
         for (appearance, desktop, want) in cases {
-            let got = choose_palette(appearance, &answer(desktop), now());
+            let got = choose_palette(appearance, desktop_answer(&answer(desktop), now()));
             assert_eq!(got, want, "{appearance:?} with {desktop:?}");
         }
         let t = Instant::now();
-        choose_palette(Auto, &answer(None), t);
+        assert_eq!(desktop_answer(&answer(None), t), None);
         assert!(t.elapsed() < DESKTOP_WAIT + Duration::from_millis(50));
+    }
+
+    #[test]
+    fn text_scale_rounds_as_fltk_does_for_xft_dpi() {
+        let cases = [
+            (None, None),
+            (Some(0.8), None),
+            (Some(1.0), None),
+            (Some(1.05), None),
+            (Some(1.25), Some(1.25)),
+            (Some(1.5), Some(1.5)),
+            (Some(1.9), Some(2.0)),
+            (Some(2.5), Some(2.5)),
+            (Some(40.0), Some(10.0)),
+        ];
+        for (factor, want) in cases {
+            assert_eq!(text_scale(factor), want, "{factor:?}");
+        }
     }
 
     #[test]

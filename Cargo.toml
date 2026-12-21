@@ -32,14 +32,15 @@ toml = { version = "1.2.3", features = ["preserve_order"] }
 url = "2.5.9"
 
 [features]
-default = ["xft"]
+default = ["wayland"]
 # Native Wayland as well as X11: used in a Wayland session, falling back to
-# X11 (XWayland); FLTK_BACKEND=x11 picks X11. See README.
+# X11 (XWayland) elsewhere; FLTK_BACKEND=x11 picks X11. Text through
+# Pango/Cairo, which FLTK's Wayland backend needs. See README.
 wayland = ["fltk/use-wayland"]
-# Xft text instead of Pango/Cairo: ~5 ms faster to the first frame (31 fewer
-# shared libraries to load). On by default; the wayland feature needs Pango,
-# so build that with --no-default-features --features wayland.
-xft = ["fltk/no-pango"]
+# X11 only, with Xft text instead of Pango/Cairo: ~5 ms faster to the first
+# frame and 23 fewer shared libraries, but no native Wayland, so no
+# activation tokens. Build it with --no-default-features --features x11-only.
+x11-only = ["fltk/no-pango"]
 
 [profile.release]
 lto = true
