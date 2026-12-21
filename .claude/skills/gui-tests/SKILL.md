@@ -19,6 +19,19 @@ Check first with `command -v`. If a tool is missing, say so in your
 report rather than skipping the suite quietly, and say which suite didn't
 run.
 
+## First: stamp the build
+
+Every time, before running anything:
+
+```sh
+export BROWSER_PICKER_BUILD_STAMP="gui-$(date +%s)"   # or a keyword for your change
+cargo build --locked && target/debug/browser-picker --version
+```
+
+Check the stamp in the output is the one you just set. If it isn't, the
+binary is stale: see skill `package-check`. For the Wayland build, add
+`--no-default-features --features wayland` to the build.
+
 ## X11 suite
 
 Use a display number nobody else is using, and keep pid files in a

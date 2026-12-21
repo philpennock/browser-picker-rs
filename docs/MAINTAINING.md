@@ -25,7 +25,8 @@ start-up is felt. Choices made for speed:
 
 Any change on the start-up path should come with before/after numbers,
 taken on release builds in alternating rounds (single runs are noisy at
-the ±1 ms level). `tools/bench.sh` times whole runs from outside;
+the ±1 ms level). `tools/bench.sh` times whole runs from outside (with
+`--ask`, so not the cost of detaching);
 `BROWSER_PICKER_TRACE=1` prints the program's own breakdown, and
 `BROWSER_PICKER_TRACE=exit` closes the picker as soon as it has drawn.
 Agents have a step-by-step procedure in
@@ -101,8 +102,11 @@ Known limits, already documented for users in the README:
   dynamic loader mapping libraries; only static linking would shorten
   that. The zeroed bytes still reveal argument lengths, which can't be
   hidden without `CAP_SYS_RESOURCE` (`PR_SET_MM`).
-- On a shared machine, mounting `/proc` with `hidepid=invisible` is the
-  real system-level fix.
+- Other users can't see processes at all if `/proc` is mounted with
+  `hidepid=invisible`. That works on a multi-user server, but on a
+  desktop it starves polkit and logind (they need a `gid=` exemption),
+  and GNOME is reported not to work with it, so the README doesn't
+  recommend it there.
 - X11 sets no `WM_COMMAND`, and the window title is fixed text.
 
 Ideas not yet taken up:
@@ -182,6 +186,13 @@ Practices:
   `--help` output.
 
 ## Build notes
+
+- Stamp development builds: `BROWSER_PICKER_BUILD_STAMP=keyword-$(date +%s)`
+  at build time is appended to `--version`. Use a new one for each build
+  and check `--version` first: a wrong keyword or an old epoch exposes a
+  stale binary at once. Cargo rebuilds when the stamp changes, and
+  `tests/cli.rs` fails if binary and tests were built with different
+  stamps. Release builds leave it unset.
 
 - Binary crate: `cargo test --lib` finds nothing; use `cargo test`.
 - Features `xft` (default) and `wayland` are mutually exclusive. The

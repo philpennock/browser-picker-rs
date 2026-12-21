@@ -49,8 +49,8 @@ logging or anything that handles a link.
 - `cargo package` and `cargo publish --dry-run` overwrite
   `target/debug/browser-picker` with the packaged build, and later
   `cargo build`/`cargo test` don't re-link it. Always give them
-  `--target-dir` outside `target/`. Skill `package-check` has the
-  detection and fix.
+  `--target-dir` outside `target/`. A stamped `--version` (above) shows
+  it at once; skill `package-check` has the fix.
 - The GUI and Wayland tests **skip silently** (and so "pass") unless
   `BROWSER_PICKER_GUI_DISPLAY` or `BROWSER_PICKER_SWAY_TESTS=1` is set.
   GUI tests need `--test-threads=1`. Skill `gui-tests` covers Xvfb,
@@ -66,6 +66,22 @@ logging or anything that handles a link.
   to a file, or set `BROWSER_PICKER_FOREGROUND=1`.
 
 ## Checks
+
+**Stamp every build, then check the stamp first.** Stale binaries have
+cost hours here (see the packaging trap below). Give each build a fresh
+stamp naming what you're building, and make `--version` your first check:
+
+```sh
+export BROWSER_PICKER_BUILD_STAMP="fix-detach-$(date +%s)"  # a keyword for the work, then epoch seconds
+cargo build --locked && target/debug/browser-picker --version
+```
+
+`--version` prints `browser-picker X.Y.Z (fix-detach-1766275200)`: a
+different keyword or an old timestamp means you're not running what you
+just built, and the epoch says how old the binary is. Cargo rebuilds
+when the stamp changes. `tests/cli.rs` also fails if the binary's stamp
+differs from the tests'. In an agent shell where variables don't persist
+between commands, set it in the same command as the build.
 
 Quick, no display needed:
 

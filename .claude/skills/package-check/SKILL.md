@@ -31,6 +31,16 @@ maintainer's (see RELEASING.md).
 
 Signs: a new feature "doesn't work" by hand while tests seem to pass.
 
+Quickest: build with a fresh stamp and look at it (see CLAUDE.md):
+
+```sh
+export BROWSER_PICKER_BUILD_STAMP="pkg-$(date +%s)"
+cargo build --locked && target/debug/browser-picker --version
+```
+
+A stamp other than the one you just set means a stale binary. Without a
+stamp, or to dig further:
+
 ```sh
 head -c 300 target/debug/browser-picker.d     # paths into target/package/... = packaged
 ls -l --time-style=+%T target/debug/browser-picker

@@ -57,9 +57,8 @@ undo it, choose another default browser in your desktop's settings.
 The default build uses X11, which works everywhere through XWayland. For
 native Wayland (no XWayland, and activation tokens so the browser comes
 forward), build with the `wayland` feature. It needs Pango and the Wayland
-headers too, and libdbus's development files: the FLTK crate always asks
-the linker for libdbus in a Wayland build, though with D-Bus off (below)
-the finished program doesn't load it:
+headers too, and libdbus's, which the linker asks for even though the
+build below doesn't end up using it:
 
 ```bash
 sudo apt install libpango1.0-dev libwayland-dev wayland-protocols libxkbcommon-dev libgl1-mesa-dev libdbus-1-dev
