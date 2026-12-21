@@ -249,3 +249,22 @@ Changes arrive on branches and are merged to `main` by the maintainer,
 with merge commits. Branches are rebased onto `main` before merging.
 Tags and crates.io publishing are done only by the maintainer, as
 described in [release.md](release.md).
+
+### GitHub Actions workflows
+
+Each action is pinned to a commit hash with its version in a comment
+(`pinact run --update --min-age 5` keeps them current, as in
+[release.md](release.md)). Check the workflows with zizmor's pedantic
+persona, not the default one:
+
+```sh
+zizmor --offline --persona=pedantic .github/workflows/
+```
+
+It should report nothing. Do this when setting up a repository and for
+any larger change to the workflows (new jobs, triggers, permissions or
+actions); the default persona hides findings the maintainer wants fixed.
+Fix a finding where that's sane. Otherwise silence it with an inline
+`# zizmor: ignore[audit-name]` comment on the line, followed by the reason.
+`--offline` skips the audits that need the GitHub API, which cloud agent
+sessions can't reach.

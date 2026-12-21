@@ -9,8 +9,15 @@ on:
 
 permissions: {}
 
+# One release at a time, and never cancel one: a publish stopped half way
+# can leave crates.io and the tag out of step.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
   publish:
+    name: Test and publish to crates.io
     runs-on: ubuntu-24.04
     # Name this environment in the crate's Trusted Publishing settings, and
     # give it required reviewers and a v* tag rule in GitHub.

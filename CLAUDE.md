@@ -125,5 +125,6 @@ Tests here have passed for the wrong reason before.
 | Timing start-up | `.claude/skills/benchmark-startup`, `tools/bench.sh` |
 | Banned-term scan before pushing | `.claude/skills/hygiene-scan`, `tools/hygiene-scan.sh` |
 | `cargo package`, crate contents, FLTK options for `cargo install` | `.claude/skills/package-check` |
+| Checking GitHub workflows (zizmor `--persona=pedantic`, pinact) | docs/MAINTAINING.md |
 | Releasing (maintainer only) | docs/release.md |
 | Contribution basics | CONTRIBUTING.md |

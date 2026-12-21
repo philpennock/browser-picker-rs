@@ -16,7 +16,8 @@ job. No API token is stored in GitHub.
    pinact run --update --min-age 5
    ```
 
-   Then `zizmor --offline .github/workflows` should report nothing.
+   Then `zizmor --offline --persona=pedantic .github/workflows/` should
+   report nothing (see [MAINTAINING.md](MAINTAINING.md#github-actions-workflows)).
 
 2. **Publish the first version by hand.** Trusted Publishing is configured
    per crate, so the crate has to exist first. On crates.io, under
