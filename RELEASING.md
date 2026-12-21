@@ -8,15 +8,15 @@ job. No API token is stored in GitHub.
 
 ## One-time setup
 
-1. **Pin the actions.** The workflows name actions by tag; pin them to
-   commit hashes before the first release:
+1. **Check the actions are pinned and current.** The workflows pin each
+   action to a commit hash, with its version in a comment. To update
+   them, holding back releases less than 5 days old:
 
    ```bash
-   pinact run
+   pinact run --update --min-age 5
    ```
 
-   Afterwards `zizmor --offline .github/workflows` should report nothing;
-   before pinning, its only findings are `unpinned-uses`.
+   Then `zizmor --offline .github/workflows` should report nothing.
 
 2. **Publish the first version by hand.** Trusted Publishing is configured
    per crate, so the crate has to exist first. On crates.io, under

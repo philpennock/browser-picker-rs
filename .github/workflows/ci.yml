@@ -20,7 +20,7 @@ jobs:
     name: X11 build, with window tests on Xvfb
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6 # v6.0.3 fixed SHA-256 repositories
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install build and test dependencies
@@ -50,7 +50,7 @@ jobs:
     name: Wayland build, with window tests in headless sway
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6 # v6.0.3 fixed SHA-256 repositories
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # libdbus-1-dev only for linking: fltk-sys always passes -ldbus-1
