@@ -124,8 +124,12 @@ const DESKTOP_WAIT: Duration = Duration::from_millis(20);
 /// The socket is connected here, on the calling thread (a few
 /// microseconds), so the thread only talks over a descriptor it was given:
 /// nothing it does needs more than the program keeps after start-up.
-fn ask_desktop() -> mpsc::Receiver<Looks> {
+fn ask_desktop(knobs: &Knobs) -> mpsc::Receiver<Looks> {
     let (tx, rx) = mpsc::channel();
+    if knobs.no_portal {
+        // tx is dropped: the answer is "none", at once.
+        return rx;
+    }
     if let Some(bus) = crate::dbus::connect_session() {
         // If no thread can be had, tx is dropped and the answer is "none".
         let _ = std::thread::Builder::new().spawn(move || {
@@ -142,13 +146,98 @@ fn desktop_answer(answer: &mpsc::Receiver<Looks>, asked: Instant) -> Option<Look
         .ok()
 }
 
+/// Settings from the environment that override the desktop and rules.toml,
+/// for testing and for desktops that answer wrongly or slowly.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct Knobs {
+    /// `BROWSER_PICKER_PORTAL=off`: don't ask the desktop portal at all.
+    no_portal: bool,
+    /// `BROWSER_PICKER_APPEARANCE=light|dark|auto`.
+    appearance: Option<Appearance>,
+    /// `BROWSER_PICKER_HIGH_CONTRAST=1|0`.
+    high_contrast: Option<bool>,
+    /// `BROWSER_PICKER_TEXT_SCALE=1.25`, in place of the desktop's.
+    text_scale: Option<f64>,
+}
+
+impl Knobs {
+    fn from_env() -> Knobs {
+        Knobs::read(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+    }
+
+    /// Unknown values are reported and ignored.
+    fn read(get: impl Fn(&str) -> Option<String>) -> Knobs {
+        let bad = |k: &str, v: &str, want: &str| {
+            eprintln!(
+                "browser-picker: ignoring {k}={}: expected {want}",
+                crate::quote::repr(v)
+            );
+        };
+        let mut knobs = Knobs::default();
+        if let Some(v) = get("BROWSER_PICKER_PORTAL") {
+            match v.as_str() {
+                "off" | "0" => knobs.no_portal = true,
+                "on" | "1" => {}
+                _ => bad("BROWSER_PICKER_PORTAL", &v, "on or off"),
+            }
+        }
+        if let Some(v) = get("BROWSER_PICKER_APPEARANCE") {
+            knobs.appearance = match v.as_str() {
+                "auto" => Some(Appearance::Auto),
+                "light" => Some(Appearance::Light),
+                "dark" => Some(Appearance::Dark),
+                _ => {
+                    bad("BROWSER_PICKER_APPEARANCE", &v, "auto, light or dark");
+                    None
+                }
+            };
+        }
+        if let Some(v) = get("BROWSER_PICKER_HIGH_CONTRAST") {
+            knobs.high_contrast = match v.as_str() {
+                "1" | "on" => Some(true),
+                "0" | "off" => Some(false),
+                _ => {
+                    bad("BROWSER_PICKER_HIGH_CONTRAST", &v, "1 or 0");
+                    None
+                }
+            };
+        }
+        if let Some(v) = get("BROWSER_PICKER_TEXT_SCALE") {
+            knobs.text_scale = v.parse::<f64>().ok().filter(|f| f.is_finite() && *f > 0.0);
+            if knobs.text_scale.is_none() {
+                bad("BROWSER_PICKER_TEXT_SCALE", &v, "a number such as 1.25");
+            }
+        }
+        knobs
+    }
+
+    /// The desktop's answer with the knobs laid over it.
+    fn over(&self, looks: Option<Looks>) -> Option<Looks> {
+        if self.high_contrast.is_none() && self.text_scale.is_none() {
+            return looks;
+        }
+        let mut l = looks.unwrap_or_default();
+        if let Some(h) = self.high_contrast {
+            l.high_contrast = h;
+        }
+        if self.text_scale.is_some() {
+            l.text_scale = self.text_scale;
+        }
+        Some(l)
+    }
+}
+
 fn choose_palette(appearance: Appearance, looks: Option<Looks>) -> Palette {
+    choose_palette_from(appearance, "rules.toml", looks)
+}
+
+fn choose_palette_from(appearance: Appearance, source: &str, looks: Option<Looks>) -> Palette {
     let desktop = looks.unwrap_or_default();
-    let (dark, why) = match appearance {
-        Appearance::Light => (false, "rules.toml"),
-        Appearance::Dark => (true, "rules.toml"),
-        Appearance::Auto if looks.is_none() => (false, "desktop didn't say"),
-        Appearance::Auto => (desktop.colour_scheme == Some(1), "desktop"),
+    let (dark, why) = match (appearance, desktop.colour_scheme) {
+        (Appearance::Light, _) => (false, source),
+        (Appearance::Dark, _) => (true, source),
+        (Appearance::Auto, None) => (false, "desktop didn't say"),
+        (Appearance::Auto, Some(c)) => (c == 1, "desktop"),
     };
     let pal = match (dark, desktop.high_contrast) {
         (false, false) => LIGHT,
@@ -903,10 +992,14 @@ fn wayland_activation(win: &Window) -> Wl {
 /// `Err` if the window couldn't be shown at all.
 pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
     let asked = Instant::now();
-    let desktop = ask_desktop();
+    let knobs = Knobs::from_env();
+    let desktop = ask_desktop(&knobs);
     let backend = init_display()?;
-    let looks = desktop_answer(&desktop, asked);
-    let pal = choose_palette(a.cfg.appearance, looks);
+    let looks = knobs.over(desktop_answer(&desktop, asked));
+    let pal = match knobs.appearance {
+        Some(ap) => choose_palette_from(ap, "BROWSER_PICKER_APPEARANCE", looks),
+        None => choose_palette(a.cfg.appearance, looks),
+    };
     apply_text_scale(backend, looks);
     let (urls, dec) = (a.urls, a.dec);
     let ids = picker_order(a.cfg, a.targets, dec.choices.as_deref());
@@ -1471,6 +1564,64 @@ mod tests {
         let t = Instant::now();
         assert_eq!(desktop_answer(&answer(None), t), None);
         assert!(t.elapsed() < DESKTOP_WAIT + Duration::from_millis(50));
+    }
+
+    #[test]
+    fn knobs_come_from_the_environment_and_override_the_desktop() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
+        };
+        assert_eq!(Knobs::read(env(&[])), Knobs::default());
+        let k = Knobs::read(env(&[
+            ("BROWSER_PICKER_PORTAL", "off"),
+            ("BROWSER_PICKER_APPEARANCE", "dark"),
+            ("BROWSER_PICKER_HIGH_CONTRAST", "1"),
+            ("BROWSER_PICKER_TEXT_SCALE", "1.25"),
+        ]));
+        let want = Knobs {
+            no_portal: true,
+            appearance: Some(Appearance::Dark),
+            high_contrast: Some(true),
+            text_scale: Some(1.25),
+        };
+        assert_eq!(k, want);
+        // Nonsense is ignored, not half-applied.
+        let k = Knobs::read(env(&[
+            ("BROWSER_PICKER_PORTAL", "maybe"),
+            ("BROWSER_PICKER_APPEARANCE", "purple"),
+            ("BROWSER_PICKER_HIGH_CONTRAST", "yes please"),
+            ("BROWSER_PICKER_TEXT_SCALE", "-2"),
+        ]));
+        assert_eq!(k, Knobs::default());
+
+        // Laid over the desktop's answer, or over no answer.
+        let desktop = looks(Some(1), true).map(|mut l| {
+            l.text_scale = Some(1.5);
+            l
+        });
+        let k = Knobs {
+            high_contrast: Some(false),
+            text_scale: Some(1.0),
+            ..Knobs::default()
+        };
+        let got = k.over(desktop).unwrap();
+        assert_eq!(
+            (got.colour_scheme, got.high_contrast, got.text_scale),
+            (Some(1), false, Some(1.0))
+        );
+        let got = Knobs {
+            high_contrast: Some(true),
+            ..Knobs::default()
+        }
+        .over(None)
+        .unwrap();
+        assert!(got.high_contrast);
+        assert_eq!(Knobs::default().over(None), None);
+        // The environment's appearance beats the desktop's.
+        assert_eq!(
+            choose_palette_from(Appearance::Light, "env", looks(Some(1), false)),
+            LIGHT
+        );
     }
 
     #[test]

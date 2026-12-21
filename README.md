@@ -286,6 +286,24 @@ questions without a log.
 - **Cursor theme under Wayland:** set both `XCURSOR_THEME` and
   `XCURSOR_SIZE`; otherwise it's the default theme at size 24.
 
+### Environment variables
+
+For testing, or for a desktop that answers wrongly or slowly:
+
+| Variable | Effect |
+|---|---|
+| `BROWSER_PICKER_APPEARANCE=light`, `dark` or `auto` | overrides the desktop and `appearance` in rules.toml |
+| `BROWSER_PICKER_HIGH_CONTRAST=1` or `0` | forces high contrast on or off |
+| `BROWSER_PICKER_TEXT_SCALE=1.25` | the text scale to use under Wayland in place of the desktop's; `1` for none |
+| `BROWSER_PICKER_PORTAL=off` | doesn't ask the desktop portal at all (no D-Bus); the three above still apply |
+| `FLTK_BACKEND=x11` | X11 (XWayland) even in a Wayland session |
+| `FLTK_SCALING_FACTOR=1.25` | scales the picker further, on any backend |
+| `BROWSER_PICKER_TRACE=1` | prints how long each start-up step took, and what the desktop said |
+| `BROWSER_PICKER_FOREGROUND=1` | stays in the foreground instead of detaching while the picker is open |
+| `BROWSER_PICKER_EDITOR` | the editor for `--edit`, before `$VISUAL` and `$EDITOR` |
+
+A value it doesn't understand is reported on stderr and ignored.
+
 ## Developed with AI coding agents
 
 browser-picker is developed with heavy use of AI coding agents: much of
