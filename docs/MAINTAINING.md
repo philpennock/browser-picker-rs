@@ -117,9 +117,21 @@ To read `xdg-open`'s source without installing it:
 
 ### Accessibility
 
-Deferred for now. If a cheap improvement turns up (for example in FLTK's
-own support, or a desktop setting that can be honoured at no start-up
-cost), note it in the PR or an issue rather than leaving it unsaid.
+Accessibility is important to this project. What the picker already
+does:
+
+- Everything works from the keyboard: number keys, a letter per target,
+  arrows and Enter, Escape, Ctrl+C.
+- Every text colour keeps at least 4.5:1 contrast with its background
+  (WCAG AA), including colours set in the config; under the desktop's
+  high-contrast setting that rises to 7:1 (AAA), with rows outlined.
+- It follows the desktop's dark-mode and high-contrast settings.
+
+We have looked for ways to do better and not yet found an economical
+one: one that doesn't add start-up time or shared libraries. That is a
+"not yet", not a "no". If you find a sane option, for example in a newer
+FLTK or a desktop setting that can be read at no start-up cost, raise it
+in an issue or PR with what it would cost.
 
 ## Hygiene
 

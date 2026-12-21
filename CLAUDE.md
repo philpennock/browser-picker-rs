@@ -38,8 +38,11 @@ logging or anything that handles a link.
 - **The Rust program is the reference.** Output is pinned by
   `tests/golden/`. Don't mention or compare against the retired Python
   original.
-- **Accessibility is deferred.** If you notice a lightweight way to improve
-  it, say so in your report or PR description rather than building it.
+- **Accessibility matters.** The picker is keyboard-first and keeps text
+  at WCAG AA contrast (AAA under the desktop's high contrast). Ways to go
+  further were looked for and none was economical (without start-up cost
+  or new libraries). Raise any sane option you find, with its cost, rather
+  than building it unasked; don't call accessibility out of scope.
 
 ## Traps that cost hours before
 
