@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use crate::browsers::LOG_MAX_BYTES;
 use crate::config::Config;
 use crate::discover::{Target, expand_user, home, self_exe, which};
-use crate::pyfmt::{shell_join, shell_quote};
+use crate::pyfmt::{repr, shell_join, shell_quote};
 
 /// `$VAR`, or `~/<default>` when it's unset or empty (XDG spec).
 pub fn xdg(var: &str, default: &str) -> PathBuf {
@@ -54,13 +54,39 @@ pub enum TokenEnv {
     Clear,
 }
 
+static DEV_NULL: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+
+/// Opens what launching will need, so launching itself opens nothing:
+/// `/dev/null`, kept for the browser's (and clipboard tools') stdio.
+pub fn prepare() {
+    if let Ok(f) = std::fs::File::options().read(true).write(true).open("/dev/null") {
+        let _ = DEV_NULL.set(f);
+    }
+}
+
+/// `/dev/null` for a child's stdio: a duplicate of the one `prepare`
+/// opened.
+fn null() -> Stdio {
+    DEV_NULL
+        .get()
+        .and_then(|f| f.try_clone().ok())
+        .map_or_else(Stdio::null, Stdio::from)
+}
+
 pub fn launch(t: &Target, urls: &[String], token: &TokenEnv) -> std::io::Result<()> {
+    // Links are parsed URLs by now, so none can start with `-`; checked
+    // anyway, as the browser would read one as an option.
+    if let Some(u) = urls.iter().find(|u| u.starts_with('-')) {
+        return Err(std::io::Error::other(format!("not a link: {}", repr(u))));
+    }
     let argv = t.command(urls);
-    let mut cmd = Command::new(&argv[0]);
-    cmd.args(&argv[1..])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    // The path found at start-up, under the name the browser expects.
+    let mut cmd = Command::new(&t.exe);
+    cmd.arg0(&argv[0])
+        .args(&argv[1..])
+        .stdin(null())
+        .stdout(null())
+        .stderr(null());
     const TOKEN_VARS: [&str; 2] = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"];
     match token {
         TokenEnv::Inherit => {}
@@ -75,20 +101,34 @@ pub fn launch(t: &Target, urls: &[String], token: &TokenEnv) -> std::io::Result<
             }
         }
     }
-    // Descriptors other libraries opened without close-on-exec (such as a
-    // display connection) mustn't leak into the browser. Mark them
-    // close-on-exec rather than closing them: closing would also close the
-    // pipe that reports a failed exec back to spawn().
-    const CLOSE_RANGE_CLOEXEC: u32 = 1 << 2;
-    // SAFETY: setsid and close_range are async-signal-safe.
+    // SAFETY: setsid is async-signal-safe.
     unsafe {
         cmd.pre_exec(|| {
             libc::setsid();
+            Ok(())
+        });
+    }
+    no_inherited_fds(&mut cmd);
+    cmd.spawn().map(drop)
+}
+
+/// Descriptors other libraries opened without close-on-exec (the display
+/// connection, FLTK's wake-up pipe) mustn't leak into a child. Marks them
+/// close-on-exec rather than closing them: closing would also close the pipe
+/// that reports a failed exec back to spawn().
+fn no_inherited_fds(cmd: &mut Command) {
+    const CLOSE_RANGE_CLOEXEC: u32 = 1 << 2;
+    // SAFETY: close_range is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
             libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, CLOSE_RANGE_CLOEXEC);
             Ok(())
         });
     }
-    cmd.spawn().map(drop)
+}
+
+unsafe extern "C" {
+    fn tzset();
 }
 
 fn timestamp() -> String {
@@ -108,47 +148,92 @@ fn timestamp() -> String {
     }
 }
 
-/// One line in the decision log, unless the config turned it off. Failures
-/// are ignored.
-pub fn log(cfg: &Config, msg: &str) {
-    if !cfg.log {
-        return;
+/// The decision log, opened once at start-up (so nothing later has to
+/// create or open files), or nothing if logging is off or it can't be
+/// opened. Links are private: the directory is made 0700 and the file
+/// 0600, and an existing file anyone else could read is made 0600.
+pub struct Log(Option<std::fs::File>);
+
+impl Log {
+    pub fn open(cfg: &Config) -> Log {
+        if !cfg.log {
+            return Log(None);
+        }
+        let path = log_path();
+        Log((|| -> std::io::Result<std::fs::File> {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            if let Some(dir) = path.parent() {
+                std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(dir)?;
+            }
+            if path.metadata().is_ok_and(|m| m.len() > LOG_MAX_BYTES) {
+                let mut rotated = path.clone().into_os_string();
+                rotated.push(".1");
+                std::fs::rename(&path, rotated)?;
+            }
+            // Load the time zone now, not at the first timestamp.
+            // SAFETY: tzset only reads the environment and tzdata.
+            unsafe { tzset() };
+            let f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .mode(0o600)
+                .open(&path)?;
+            if f.metadata()?.permissions().mode() & 0o077 != 0 {
+                f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            }
+            Ok(f)
+        })()
+        .ok())
     }
-    let path = log_path();
-    let _ = (|| -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+
+    /// One line. Failures are ignored.
+    pub fn write(&self, msg: &str) {
+        if let Some(mut f) = self.0.as_ref() {
+            let _ = writeln!(f, "{} {msg}", timestamp());
         }
-        if path.metadata().is_ok_and(|m| m.len() > LOG_MAX_BYTES) {
-            let mut rotated = path.clone().into_os_string();
-            rotated.push(".1");
-            std::fs::rename(&path, rotated)?;
-        }
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)?;
-        writeln!(f, "{} {msg}", timestamp())
-    })();
+    }
 }
 
-/// Copies through wl-copy (on Wayland), xclip or xsel, so the text outlives
-/// this process.
-pub fn copy_external(text: &str) -> bool {
-    let mut cands: Vec<&[&str]> = vec![];
+/// A clipboard tool found on `$PATH`.
+pub struct ClipboardTool {
+    exe: PathBuf,
+    args: &'static [&'static str],
+}
+
+/// The clipboard tools present, best first: wl-copy (on Wayland), xclip,
+/// xsel. Looked up once, ahead of time, so copying needn't search `$PATH`.
+pub fn clipboard_tools() -> Vec<ClipboardTool> {
+    let mut cands: Vec<(&str, &'static [&'static str])> = vec![];
     if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) {
-        cands.push(&["wl-copy"]);
+        cands.push(("wl-copy", &[]));
     }
-    cands.push(&["xclip", "-selection", "clipboard"]);
-    cands.push(&["xsel", "--clipboard", "--input"]);
-    for c in cands {
-        let Some(exe) = which(c[0]) else { continue };
-        let child = Command::new(exe)
-            .args(&c[1..])
+    cands.push(("xclip", &["-selection", "clipboard"]));
+    cands.push(("xsel", &["--clipboard", "--input"]));
+    cands
+        .into_iter()
+        .filter_map(|(name, args)| {
+            Some(ClipboardTool {
+                exe: which(name)?,
+                args,
+            })
+        })
+        .collect()
+}
+
+/// Copies through the first of `tools` that works, so the text outlives
+/// this process.
+pub fn copy_external(tools: &[ClipboardTool], text: &str) -> bool {
+    for t in tools {
+        let mut cmd = Command::new(&t.exe);
+        cmd.args(t.args)
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+            .stdout(null())
+            .stderr(null());
+        no_inherited_fds(&mut cmd);
+        let child = cmd.spawn();
         let Ok(mut child) = child else { continue };
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(text.as_bytes());
@@ -177,7 +262,7 @@ const DESKTOP_ENTRY: &str = "\
 Type=Application
 Name=Browser Picker
 Comment=Choose which browser profile opens a link
-Exec={exec} %U
+Exec={exec} -- %U
 Icon=web-browser
 Terminal=false
 NoDisplay=true
@@ -193,6 +278,31 @@ fn is_executable(p: &Path) -> bool {
     unsafe { libc::access(c.as_ptr(), libc::X_OK) == 0 }
 }
 
+/// One argument of a desktop entry's `Exec` key, quoted as the Desktop
+/// Entry spec says: `%` doubled; quoted if it holds a reserved character,
+/// with `"`, `` ` ``, `$` and `\` backslash-escaped inside the quotes; then
+/// every backslash doubled again, as the key is itself an escaped string.
+/// `None` for control characters, which can't be written.
+fn desktop_exec_arg(s: &str) -> Option<String> {
+    if s.chars().any(char::is_control) {
+        return None;
+    }
+    let s = s.replace('%', "%%");
+    let reserved = |c: char| " \t\n\"'\\><~|&;$*?#()`".contains(c);
+    if !s.chars().any(reserved) {
+        return Some(s);
+    }
+    let mut q = String::from("\"");
+    for c in s.chars() {
+        if matches!(c, '"' | '`' | '$' | '\\') {
+            q.push('\\');
+        }
+        q.push(c);
+    }
+    q.push('"');
+    Some(q.replace('\\', "\\\\"))
+}
+
 pub fn cmd_install() -> i32 {
     let me = self_exe().unwrap_or_else(|| PathBuf::from("browser-picker"));
     let me_s = me.to_string_lossy().into_owned();
@@ -202,10 +312,9 @@ pub fn cmd_install() -> i32 {
             shell_quote(&me_s)
         );
     }
-    let exe = if me_s.chars().any(char::is_whitespace) {
-        format!("\"{me_s}\"")
-    } else {
-        me_s.clone()
+    let Some(exe) = desktop_exec_arg(&me_s) else {
+        eprintln!("browser-picker: can't name {} in a desktop entry", repr(&me_s));
+        return 1;
     };
     let dir = apps_dir();
     let desktop = dir.join("browser-picker.desktop");
@@ -337,4 +446,19 @@ pub fn cmd_edit(config_file: &Path) -> i32 {
     let e = Command::new(&argv[0]).args(&argv[1..]).exec();
     eprintln!("browser-picker: cannot run {}: {e}", crate::pyfmt::repr(&argv[0]));
     71 // EX_OSERR
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_exec_quoting() {
+        assert_eq!(desktop_exec_arg("/usr/bin/bp").unwrap(), "/usr/bin/bp");
+        assert_eq!(desktop_exec_arg("/a 100%/bp").unwrap(), r#""/a 100%%/bp""#);
+        // `$` escaped inside the quotes, and that backslash doubled again.
+        assert_eq!(desktop_exec_arg("/a$b/bp").unwrap(), r#""/a\\$b/bp""#);
+        assert_eq!(desktop_exec_arg("/a\\b").unwrap(), r#""/a\\\\b""#);
+        assert!(desktop_exec_arg("/a\nb").is_none());
+    }
 }

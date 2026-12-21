@@ -1,0 +1,280 @@
+//! `--explain` and `--list` output, and every config error message, compared
+//! with recorded output in `tests/golden/`. A change in what the program
+//! decides or how it says so shows up here as a diff.
+//!
+//! After a deliberate change, re-record and review the diff:
+//!
+//! ```sh
+//! BROWSER_PICKER_BLESS=1 cargo test --test golden
+//! git diff tests/golden
+//! ```
+
+mod common;
+use common::{Fixture, rules_with};
+use std::path::Path;
+
+const CORPUS: &[&str] = &[
+    "https://github.com/examplecorp/widget-server/pull/12",
+    "https://github.com/ExampleCorp",
+    "https://github.com/ExampleCorpElse/x",
+    "https://github.com@evil.example/ExampleCorp/x",
+    "https://www.google.com/url?q=https%3A%2F%2Fold.reddit.com%2Fr%2Frust&sa=D",
+    "https://docs.google.com/document/d/1",
+    "https://example.org/",
+    "ftp://x/",
+    "mailto:someone@example.org",
+    "https://WWW.Example-Corp.COM:443/",
+    "https://example-corp.com.evil.example/",
+    "https://bücher.example/",
+    "https://m.youtube.com/watch?v=1",
+    "https://youtube.com/watch?v=1",
+    "https://example.net/ABC",
+    "https://example.net/abc",
+    "HTTPS://user:pw@Linear.App:8443/x?y#z",
+    "http://linear.app:80",
+    "https://[::1]:443/x",
+    "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fgithub.com%2Fexample-oss%2Fx&data=1",
+    "https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2Fx.com%2F",
+    "https://www.google.com/url?q=&url=https%3A%2F%2Fx.com%2Fa",
+    "https://slack-redir.net/link?url=https%3A%2F%2Fwww.google.com%2Furl%3Fq%3Dhttps%253A%252F%252Fbsky.app%252Fx",
+    "https://l.facebook.com/l.php?u=https%3A%2F%2Fgithub.com%2FConsultCo%2Fx",
+    "https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.org%2F",
+    "https://github.com/myname",
+    "https://github.com/mynamex",
+    "https://GitHub.com/EXAMPLE-OSS/widget.go?tab=readme#install",
+    "https://intranet.example/admin/users",
+    "https://intranet.example/home",
+    "https://other.example/admin/users",
+    "https://BANK.example/login",
+    "https://www.bank.example/",
+    "https://bank.example.evil.example/",
+    "https://shop.example/order/123",
+    "https://shop.example/order/abc",
+    "https://a.example/x",
+    "https://A.example/x",
+    "https://ab.example/x",
+    "file:///etc/hosts",
+    "nonexistent-thing",
+    // Links are parsed the way browsers parse them (the WHATWG URL
+    // standard): dot segments resolved, non-ASCII percent-encoded, a
+    // backslash read as a slash (so this host is evil.example), and a
+    // string that isn't a URL rejected.
+    "https://example.org/a/../b",
+    "https://example.org/ü",
+    "https://evil.example\\@github.com/example-oss/x",
+    "http://",
+];
+
+/// Collects runs into one transcript, compared with `tests/golden/{name}`.
+struct Transcript {
+    name: &'static str,
+    text: String,
+}
+
+impl Transcript {
+    fn new(name: &'static str) -> Self {
+        Transcript {
+            name,
+            text: String::new(),
+        }
+    }
+
+    fn note(&mut self, s: &str) {
+        self.text += &format!("### {s}\n");
+    }
+
+    fn run(&mut self, f: &Fixture, args: &[&str]) {
+        let out = f.run(args);
+        let root = f.root().display().to_string();
+        self.text += &format!("$ browser-picker {}\n", args.join(" "));
+        self.text += &String::from_utf8_lossy(&out.stdout).replace(&root, "$ROOT");
+        if out.status.code() != Some(0) {
+            self.text += &format!("[exit {:?}]\n", out.status.code());
+        }
+        self.text.push('\n');
+    }
+
+    fn check(self) {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/golden")
+            .join(self.name);
+        if std::env::var_os("BROWSER_PICKER_BLESS").is_some() {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, &self.text).unwrap();
+            return;
+        }
+        let want = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{}: {e} (BROWSER_PICKER_BLESS=1 records it)", path.display()));
+        if want != self.text {
+            let line = want
+                .lines()
+                .zip(self.text.lines())
+                .position(|(a, b)| a != b)
+                .unwrap_or(want.lines().count().min(self.text.lines().count()));
+            panic!(
+                "output differs from {} at line {}:\n  want: {:?}\n  got:  {:?}\n\
+                 (if intended: BROWSER_PICKER_BLESS=1 cargo test --test golden)",
+                path.display(),
+                line + 1,
+                want.lines().nth(line).unwrap_or("<end>"),
+                self.text.lines().nth(line).unwrap_or("<end>"),
+            );
+        }
+    }
+}
+
+fn explain<'a>(urls: &[&'a str]) -> Vec<&'a str> {
+    let mut v = vec!["--explain"];
+    v.extend_from_slice(urls);
+    v
+}
+
+#[test]
+fn explain_corpus() {
+    let mut t = Transcript::new("explain-corpus.txt");
+    t.run(&Fixture::new(), &explain(CORPUS));
+    t.check();
+}
+
+#[test]
+fn explain_with_no_link() {
+    let mut t = Transcript::new("explain-no-link.txt");
+    let f = Fixture::with_rules(&rules_with(&[("fallback", "\"vivaldi/Work\"")]));
+    t.run(&f, &["--explain"]);
+    t.run(&f, &explain(&["https://example.org/"]));
+    t.check();
+}
+
+#[test]
+fn unwrap_modes() {
+    let mut t = Transcript::new("unwrap-modes.txt");
+    for mode in ["\"off\"", "\"match\"", "\"open\""] {
+        t.note(&format!("unwrap = {mode}"));
+        let f = Fixture::with_rules(&rules_with(&[("unwrap", mode)]));
+        t.run(&f, &explain(CORPUS));
+    }
+    t.check();
+}
+
+#[test]
+fn list_across_configs() {
+    let mut t = Transcript::new("list.txt");
+    let configs: Vec<(&str, String)> = vec![
+        ("fixture", rules_with(&[])),
+        ("hide a pattern", rules_with(&[("hide", "[\"vivaldi/*\"]")])),
+        (
+            "hide with exact and unknown names",
+            rules_with(&[("hide", "[\"vivaldi/*\", \"vivaldi/Personal\", \"vivaldi/Nope\"]")]),
+        ),
+        (
+            "order with patterns and an unknown name",
+            rules_with(&[(
+                "order",
+                "[\"*/Old*\", \"vivaldi/Work\", \"vivaldi/*\", \"firefox/*\", \"vivaldi/Nope\"]",
+            )]),
+        ),
+        (
+            "empty order, hide as a string",
+            rules_with(&[("order", "[]"), ("hide", "\"vivaldi/Old Test\"")]),
+        ),
+        (
+            "fallback to a target hidden by pattern",
+            rules_with(&[("fallback", "\"vivaldi/Banking\""), ("hide", "[\"vivaldi/*\"]")]),
+        ),
+        ("empty file", String::new()),
+    ];
+    for (what, c) in configs {
+        t.note(what);
+        t.run(&Fixture::with_rules(&c), &["--list"]);
+    }
+    t.note("no config file");
+    let f = Fixture::new();
+    std::fs::remove_file(f.rules_path()).unwrap();
+    t.run(&f, &["--list"]);
+    t.run(&f, &explain(&["https://example.org/"]));
+    t.check();
+}
+
+/// Every config error, in order. (TOML syntax and regex errors are worded
+/// by libraries, so they're tested in cli.rs instead.)
+#[test]
+fn config_errors() {
+    let mut t = Transcript::new("config-errors.txt");
+    let bad_configs = [
+        rules_with(&[("fallback", "\"vivaldi/Nope\"")]),
+        rules_with(&[("fallback", "5")]),
+        rules_with(&[("unwrap", "\"sometimes\"")]),
+        rules_with(&[("order", "[\"vivaldi/Work\", 3]")]),
+        rules_with(&[("order", "\"vivaldi/Nope\"")]),
+        rules_with(&[("log", "\"no\"")]),
+        format!("bogus = 1\nzzz = 2\n{}", common::FIXTURE_RULES),
+        "style = 3\n".into(),
+        "rules = {a = 1}\n".into(),
+        "rules = [1, \"x\"]\n".into(),
+        r#"
+[style.nosuch]
+bg = "red"
+[style."vivaldi/Work"]
+key = "ab"
+colour = "x"
+[style."vivaldi/Banking"]
+key = 5
+[[rules]]
+url = "https://a.example/*"
+target = "vivaldi/work"
+[[rules]]
+note = "no outcome"
+url = "https://b.example/*"
+[[rules]]
+host = "c.example"
+ask = []
+[[rules]]
+host = "d.example"
+ask = false
+[[rules]]
+host = "e.example"
+ask = [1]
+[[rules]]
+target = "vivaldi/Work"
+[[rules]]
+host = 3
+url = [1]
+regex = {}
+target = "vivaldi/Work"
+[[rules]]
+host = "f.example"
+target = "vivaldi/Work"
+ask = true
+[[rules]]
+host = "g.example"
+target = 1
+[[rules]]
+host = "h.example"
+ask = true
+suggest = ["x"]
+[[rules]]
+host = "i.example"
+ask = ["vivaldi/Nope", "vivaldi/Personal"]
+suggest = "vivaldi/Gone"
+oops = true
+[[rules]]
+note = 7
+host = "j.example"
+ask = "vivaldi/Personal"
+[[rules]]
+host = "k.example"
+target = "vivaldi/Personal"
+"#
+        .into(),
+    ];
+    for (i, c) in bad_configs.iter().enumerate() {
+        t.note(&format!("bad config {}", i + 1));
+        let f = Fixture::with_rules(c);
+        t.run(&f, &["--list"]);
+        t.run(
+            &f,
+            &explain(&["https://example.org/", "https://j.example/", "https://k.example/"]),
+        );
+    }
+    t.check();
+}

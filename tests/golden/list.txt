@@ -1,0 +1,149 @@
+### fixture
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+targets:
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   fg=black bg=#10B981 key=w
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+                                   fg=black bg=#0bd key=c
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+                                   fg=black icon=~/.local/share/icons/no-such-icon.png
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+                                   fg=black
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+                                   fg=black
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+                                   fg=white bg=firebrick label=Social media key=X browser_icon=False
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+### hide a pattern
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+targets:
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   fg=black bg=#10B981 key=w
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+                                   fg=black bg=#0bd key=c
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+                                   fg=black icon=~/.local/share/icons/no-such-icon.png
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+                                   fg=black
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+                                   fg=white bg=firebrick label=Social media key=X browser_icon=False
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'  [hidden]
+                                   fg=black
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+### hide with exact and unknown names
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: hide: unknown target 'vivaldi/Nope'
+targets:
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   fg=black bg=#10B981 key=w
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+                                   fg=black bg=#0bd key=c
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+                                   fg=black
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+                                   fg=white bg=firebrick label=Social media key=X browser_icon=False
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'  [hidden]
+                                   fg=black
+  'vivaldi/Personal'               vivaldi --profile-directory=Default  [hidden]
+                                   fg=black icon=~/.local/share/icons/no-such-icon.png
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+### order with patterns and an unknown name
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: order: unknown target 'vivaldi/Nope'
+targets:
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+                                   fg=black
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   fg=black bg=#10B981 key=w
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+                                   fg=black icon=~/.local/share/icons/no-such-icon.png
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+                                   fg=black bg=#0bd key=c
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+                                   fg=black
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+                                   fg=white bg=firebrick label=Social media key=X browser_icon=False
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+### empty order, hide as a string
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+targets:
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+                                   fg=black icon=~/.local/share/icons/no-such-icon.png
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   fg=black bg=#10B981 key=w
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+                                   fg=black bg=#0bd key=c
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+                                   fg=black
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+                                   fg=white bg=firebrick label=Social media key=X browser_icon=False
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'  [hidden]
+                                   fg=black
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+### fallback to a target hidden by pattern
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+targets:
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   fg=black bg=#10B981 key=w
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+                                   fg=black bg=#0bd key=c
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+                                   fg=black icon=~/.local/share/icons/no-such-icon.png
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+                                   fg=black
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+                                   fg=white bg=firebrick label=Social media key=X browser_icon=False
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'  [hidden]
+                                   fg=black
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+### empty file
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+targets:
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+### no config file
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml (not found)
+targets:
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+  skipped chrome: google-chrome not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+

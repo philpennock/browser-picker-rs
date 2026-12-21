@@ -117,14 +117,6 @@ impl Fixture {
         String::from_utf8(self.run(args).stdout).unwrap()
     }
 
-    /// The Python reference implementation, if a Python 3.11+ is available
-    /// (`BROWSER_PICKER_PYTHON` overrides `python3`).
-    pub fn run_python(&self, args: &[&str]) -> Option<Output> {
-        let py = python()?;
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("reference/browser-picker");
-        Some(self.command(&py).arg(script).args(args).output().unwrap())
-    }
-
     /// Lines the fake browser recorded, waiting briefly for the detached
     /// process to write them.
     pub fn launched(&self, expect_lines: usize) -> Vec<String> {
@@ -145,25 +137,6 @@ impl Fixture {
     }
 }
 
-pub fn python() -> Option<String> {
-    let py = std::env::var("BROWSER_PICKER_PYTHON").unwrap_or_else(|_| "python3".into());
-    let ok = Command::new(&py)
-        .args(["-c", "import sys, tomllib; sys.exit(sys.version_info < (3, 11))"])
-        .output()
-        .is_ok_and(|o| o.status.success());
-    if ok {
-        // Absolute, since the fixture's PATH only has the fake browser.
-        let out = Command::new(&py)
-            .args(["-c", "import sys; print(sys.executable)"])
-            .output()
-            .ok()?;
-        Some(String::from_utf8(out.stdout).ok()?.trim().to_string())
-    } else {
-        eprintln!("note: no Python 3.11+ found; skipping comparison with the reference");
-        None
-    }
-}
-
 /// The fixture rules with top-level `key = ...` lines replaced (each is on
 /// one line in the fixture).
 pub fn rules_with(top: &[(&str, &str)]) -> String {
@@ -179,4 +152,108 @@ pub fn rules_with(top: &[(&str, &str)]) -> String {
         }
     }
     out
+}
+
+/// Calls that acquire something new: a file, a socket, a directory entry.
+/// After start-up the picker should need none of them (see "ready" in
+/// picker.rs), only descriptors it holds and fork/exec of paths it found.
+pub const ACQUIRING: &[&str] = &[
+    "open",
+    "openat",
+    "openat2",
+    "creat",
+    "socket",
+    "connect",
+    "bind",
+    "mkdir",
+    "mkdirat",
+    "rename",
+    "renameat",
+    "renameat2",
+    "unlink",
+    "unlinkat",
+    "link",
+    "linkat",
+    "symlink",
+    "symlinkat",
+    "chmod",
+    "fchmodat",
+    "truncate",
+];
+
+/// Calls in an `strace -f` log, by this process and its threads (not the
+/// processes it starts), after it wrote the "ready" trace mark.
+pub fn acquired_after_ready(log: &str) -> Vec<String> {
+    let mut ours = std::collections::HashSet::new();
+    let mut ready = false;
+    let mut found = Vec::new();
+    for line in log.lines() {
+        // strace pads the pid: "123   openat(...)".
+        let Some((pid, rest)) = line.split_once(' ') else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        if ours.is_empty() {
+            ours.insert(pid.to_string());
+        }
+        if !ours.contains(pid) {
+            continue; // a browser or clipboard tool we started
+        }
+        let call = rest.split('(').next().unwrap_or("");
+        if call.starts_with("clone")
+            && rest.contains("CLONE_THREAD")
+            && let Some(tid) = rest.rsplit("= ").next()
+        {
+            ours.insert(tid.trim().to_string());
+        }
+        if rest.starts_with("write(2, \"ready\"") {
+            ready = true;
+        } else if ready && ACQUIRING.contains(&call) {
+            found.push(line.to_string());
+        }
+    }
+    assert!(ready, "no ready mark in the trace");
+    found
+}
+
+/// `strace` set up to log, to `log`, what `acquired_after_ready` checks
+/// (the program and its arguments still to add), or None if there's no
+/// strace.
+pub fn strace(log: &Path) -> Option<Command> {
+    if Command::new("strace").arg("-V").output().is_err() {
+        eprintln!("note: no strace; skipping");
+        return None;
+    }
+    let mut cmd = Command::new("strace");
+    cmd.args(["-f", "-qq", "-o"])
+        .arg(log)
+        .arg(format!("-etrace={},clone,clone3,write", ACQUIRING.join(",")))
+        .args(["-E", "BROWSER_PICKER_TRACE=1"]);
+    Some(cmd)
+}
+
+/// A stand-in clipboard tool, named `name`, first on the fixture's `$PATH`:
+/// writes what it's given to `$TESTDIR/clip` and lists the descriptors it
+/// inherited in `$TESTDIR/clipfds`. (A real one stays behind to serve the
+/// selection.)
+pub fn fake_clipboard_tool(f: &Fixture, name: &str) {
+    let clip = f.bin().join(name);
+    std::fs::write(
+        &clip,
+        "#!/bin/sh\nls -l /proc/$$/fd > \"$TESTDIR/clipfds\"\ncat > \"$TESTDIR/clip\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&clip, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Checks what the stand-in clipboard tool got: `text`, and no descriptors
+/// but stdin (a pipe) and /dev/null.
+pub fn check_copied(f: &Fixture, text: &str) {
+    let copied = std::fs::read_to_string(f.root().join("clip")).expect("clipboard tool ran");
+    assert_eq!(copied, text);
+    let fds = std::fs::read_to_string(f.root().join("clipfds")).unwrap();
+    assert!(
+        !fds.contains("socket:") && fds.matches("pipe:").count() == 1,
+        "clipboard tool inherited:\n{fds}"
+    );
 }

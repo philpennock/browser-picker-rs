@@ -39,10 +39,10 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{Config, Unwrap, load_config};
 use crate::discover::{Targets, discover_targets};
-use crate::launch::{TokenEnv, config_path, launch, log};
+use crate::launch::{Log, TokenEnv, config_path, launch};
 use crate::matching::{Decision, decide, normalise};
 use crate::order::{picker_order, style_for};
-use crate::pyfmt::{repr, repr_list, shell_join, str_value};
+use crate::pyfmt::{printable, repr, repr_list, shell_join, str_value};
 
 const ALLOWED_SCHEMES: &[&str] = &["http", "https", "file"];
 
@@ -282,20 +282,27 @@ fn cmd_explain(urls: &[String], bad: &[(String, String)], targets: &Targets, cfg
         println!("config error: {e}");
     }
     for (b, why) in bad {
-        println!("rejected:   {b} ({why})");
+        println!("rejected:   {} ({why})", printable(b));
     }
     let none = [String::new()];
     let urls = if urls.is_empty() { &none[..] } else { urls };
     for u in urls {
         let d = decide(u, cfg);
-        println!("\nurl:        {}", if u.is_empty() { "(none)" } else { u });
+        println!(
+            "\nurl:        {}",
+            if u.is_empty() {
+                "(none)".into()
+            } else {
+                printable(u)
+            }
+        );
         if !u.is_empty() && d.match_url != *u {
-            println!("unwrapped:  {}", d.match_url);
+            println!("unwrapped:  {}", printable(&d.match_url));
         }
         if !u.is_empty() {
-            println!("normalised: {}", normalise(&d.match_url).0);
+            println!("normalised: {}", printable(&normalise(&d.match_url).0));
         }
-        println!("decision:   {}", d.reason);
+        println!("decision:   {}", printable(&d.reason));
         if let Some(target) = &d.target {
             let open = if u.is_empty() {
                 vec![]
@@ -357,15 +364,14 @@ fn run() -> i32 {
         return cmd_explain(&urls, &bad, &targets, &cfg);
     }
 
+    let log = Log::open(&cfg);
+    launch::prepare();
     for (b, _) in &bad {
-        log(&cfg, &format!("rejected {}", repr(b)));
+        log.write(&format!("rejected {}", repr(b)));
     }
     if !bad.is_empty() && urls.is_empty() {
         let list: Vec<&str> = bad.iter().map(|(b, _)| b.as_str()).collect();
-        picker::gui_error(&format!(
-            "Not a web link, so not opening it:\n\n{}",
-            list.join("\n")
-        ));
+        picker::gui_error("Not a web link, so not opening it.", &list.join("\n"));
         return 2;
     }
 
@@ -397,7 +403,12 @@ fn run() -> i32 {
 
     let mut token = TokenEnv::Inherit;
     let (chosen, how) = match &first.target {
-        Some(t) if a.mode != Mode::Ask && errors.is_empty() => (Some(t.clone()), first.reason.clone()),
+        Some(t) if a.mode != Mode::Ask && errors.is_empty() => {
+            // Everything is open or found by now: from here, only the log
+            // descriptor and exec of the browser (see picker.rs, "ready").
+            trace::mark("ready");
+            (Some(t.clone()), first.reason.clone())
+        }
         _ => {
             let args = picker::PickerArgs {
                 urls: &urls,
@@ -428,21 +439,18 @@ fn run() -> i32 {
     };
 
     let Some(chosen) = chosen else {
-        log(&cfg, &format!("cancelled {}", repr_list(&open_urls)));
+        log.write(&format!("cancelled {}", repr_list(&open_urls)));
         return 1;
     };
     let Some(t) = targets.get(&chosen) else {
         return 1;
     };
     if let Err(e) = launch(t, &open_urls, &token) {
-        picker::gui_error(&format!("Could not start {}: {e}", shell_join(&t.argv)));
+        picker::gui_error(&format!("Could not start {}: {e}", shell_join(&t.argv)), "");
         return 1;
     }
     trace::mark("browser started");
-    log(
-        &cfg,
-        &format!("{} ({how}) {}", repr(&chosen), repr_list(&open_urls)),
-    );
+    log.write(&format!("{} ({how}) {}", repr(&chosen), repr_list(&open_urls)));
     0
 }
 

@@ -1,5 +1,4 @@
-//! Behaviour from the port brief (§10.3–10.5), checked against the Rust
-//! binary alone: config errors, hiding and ordering, launching, logging and
+//! The command line end to end: config errors, hiding and ordering, launching, logging and
 //! the command line. The fixture has no DISPLAY, so wherever the picker
 //! would be shown the program falls back to the suggested or first target
 //! and says so on stderr.
@@ -30,7 +29,7 @@ fn errors(f: &Fixture) -> Vec<String> {
         .collect()
 }
 
-// ---- Discovery, order and hiding (§10.1, §10.4) -----------------------------
+// ---- Discovery, order and hiding ----------------------------------------------
 
 #[test]
 fn discovery_order() {
@@ -226,7 +225,7 @@ fn ask_list_without_suggestion_uses_picker_order() {
     );
 }
 
-// ---- Config errors (§10.3) ---------------------------------------------------
+// ---- Config errors ------------------------------------------------------------
 
 #[test]
 fn unknown_fallback_behaves_as_ask() {
@@ -274,7 +273,6 @@ fn syntax_and_regex_errors_are_reported() {
 
 #[test]
 fn style_values_are_checked() {
-    // Stricter than the Python, which silently ignored these.
     let f = Fixture::with_rules(
         "[style.\"vivaldi/Work\"]\nbg = \"#12345\"\nfg = \"not a colour\"\nlabel = 3\nbrowser_icon = \"no\"\n\
          [style.\"vivaldi/Banking\"]\nbg = \"light blue\"\nfg = \"#fff\"\n",
@@ -292,7 +290,7 @@ fn style_values_are_checked() {
 
 #[test]
 fn empty_target_is_an_error() {
-    // The Python quietly treated target = "" as "ask everything".
+    // Not "ask everything".
     let f = Fixture::with_rules("[[rules]]\nhost = \"x.example\"\ntarget = \"\"\n");
     assert_eq!(errors(&f), ["rule 1: unknown target(s) ''"]);
 }
@@ -310,7 +308,7 @@ fn appearance_is_checked() {
     );
 }
 
-// ---- Launching (§10.5) -----------------------------------------------------
+// ---- Launching -------------------------------------------------------------
 
 #[test]
 fn rule_match_opens_directly() {
@@ -444,7 +442,14 @@ fn rejected_links() {
     let f = Fixture::new();
     let out = f.run(&["ftp://x/", "javascript:alert(1)"]);
     assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("Not a web link"));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("Not a web link"));
+    // The links themselves stay out of stderr, which often ends up in the
+    // journal; they're in the dialog (and the log, if it's on).
+    assert!(
+        !stderr.contains("ftp://x/") && !stderr.contains("javascript"),
+        "{stderr}"
+    );
     assert!(f.log().contains("rejected 'ftp://x/'"));
     assert!(f.launched(0).is_empty());
 
@@ -455,6 +460,32 @@ fn rejected_links() {
     assert_eq!(
         f.launched(1),
         ["--profile-directory=Profile 1 -- https://github.com/example-oss/x"]
+    );
+}
+
+#[test]
+fn nothing_after_double_dash_is_an_option() {
+    // The desktop entry passes links after `--`, so a "link" such as
+    // --edit or --config=... can't change what the program does.
+    let f = Fixture::new();
+    let out = f.run(&["--", "--list"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("targets:"));
+    assert!(f.launched(0).is_empty());
+}
+
+#[test]
+fn explain_escapes_control_characters() {
+    let f = Fixture::new();
+    let wrapped = "https://www.google.com/url?q=%0Ahttps%3A%2F%2Fx.example%2F%1b%5D0%3Bpwned%07";
+    let out = f.stdout(&["--explain", "mailto:a@b\x1b[2J\nFORGED", wrapped]);
+    assert!(!out.contains('\x1b') && !out.contains('\x07'), "{out:?}");
+    assert!(out.contains("rejected:   mailto:a@b\\x1b[2J\\nFORGED"), "{out}");
+    // Unwrapped: the parsed URL, with its controls percent-encoded, or
+    // dropped where they lead or trail.
+    assert!(
+        out.contains("unwrapped:  https://x.example/%1B]0;pwned\n"),
+        "{out}"
     );
 }
 
@@ -502,22 +533,38 @@ fn launch_failure_exits_1() {
 }
 
 #[test]
-fn logging_can_be_turned_off_and_rotates() {
-    let f = Fixture::with_rules(&rules_with(&[("log", "false")]));
-    f.run(&["https://github.com/example-oss/x"]);
-    f.launched(1);
-    assert!(!f.log_path().exists());
+fn logging_is_off_by_default_private_and_rotates() {
+    use std::os::unix::fs::PermissionsExt;
+    // Off unless asked for, and off for a config that doesn't parse.
+    for rules in [
+        rules_with(&[("log", "false")]),
+        String::new(),
+        "log = true\n[oops".into(),
+    ] {
+        let f = Fixture::with_rules(&rules);
+        f.run(&["https://github.com/example-oss/x"]);
+        assert!(!f.log_path().exists(), "{rules:?}");
+    }
 
+    // On: the directory and file are private, even if the file was made
+    // readable by someone else first.
     let f = Fixture::new();
     std::fs::create_dir_all(f.log_path().parent().unwrap()).unwrap();
     std::fs::write(f.log_path(), vec![b'x'; 1_000_001]).unwrap();
+    std::fs::set_permissions(f.log_path(), std::fs::Permissions::from_mode(0o644)).unwrap();
     f.run(&["https://github.com/example-oss/x"]);
-    assert_eq!(
+    assert!(
         std::fs::metadata(f.log_path().with_file_name("log.1"))
             .unwrap()
-            .len(),
-        1_000_001
+            .len()
+            > 1_000_000
     );
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&f.log_path()), 0o600);
+    let fresh = Fixture::new();
+    fresh.run(&["https://github.com/example-oss/x"]);
+    assert_eq!(mode(&fresh.log_path()), 0o600);
+    assert_eq!(mode(fresh.log_path().parent().unwrap()), 0o700);
     assert_eq!(f.log().lines().count(), 1);
 }
 
@@ -607,7 +654,10 @@ fn install_writes_desktop_entry() {
     let entry =
         std::fs::read_to_string(f.home().join(".local/share/applications/browser-picker.desktop")).unwrap();
     let bin = std::path::Path::new(common::BIN).canonicalize().unwrap();
-    assert!(entry.contains(&format!("Exec={} %U\n", bin.display())), "{entry}");
+    assert!(
+        entry.contains(&format!("Exec={} -- %U\n", bin.display())),
+        "{entry}"
+    );
     assert!(
         entry.contains(
             "MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;application/xhtml+xml;"

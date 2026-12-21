@@ -1,0 +1,699 @@
+### unwrap = "off"
+$ browser-picker --explain https://github.com/examplecorp/widget-server/pull/12 https://github.com/ExampleCorp https://github.com/ExampleCorpElse/x https://github.com@evil.example/ExampleCorp/x https://www.google.com/url?q=https%3A%2F%2Fold.reddit.com%2Fr%2Frust&sa=D https://docs.google.com/document/d/1 https://example.org/ ftp://x/ mailto:someone@example.org https://WWW.Example-Corp.COM:443/ https://example-corp.com.evil.example/ https://bücher.example/ https://m.youtube.com/watch?v=1 https://youtube.com/watch?v=1 https://example.net/ABC https://example.net/abc HTTPS://user:pw@Linear.App:8443/x?y#z http://linear.app:80 https://[::1]:443/x https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fgithub.com%2Fexample-oss%2Fx&data=1 https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2Fx.com%2F https://www.google.com/url?q=&url=https%3A%2F%2Fx.com%2Fa https://slack-redir.net/link?url=https%3A%2F%2Fwww.google.com%2Furl%3Fq%3Dhttps%253A%252F%252Fbsky.app%252Fx https://l.facebook.com/l.php?u=https%3A%2F%2Fgithub.com%2FConsultCo%2Fx https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.org%2F https://github.com/myname https://github.com/mynamex https://GitHub.com/EXAMPLE-OSS/widget.go?tab=readme#install https://intranet.example/admin/users https://intranet.example/home https://other.example/admin/users https://BANK.example/login https://www.bank.example/ https://bank.example.evil.example/ https://shop.example/order/123 https://shop.example/order/abc https://a.example/x https://A.example/x https://ab.example/x file:///etc/hosts nonexistent-thing https://example.org/a/../b https://example.org/ü https://evil.example\@github.com/example-oss/x http://
+rejected:   ftp://x/ (not one of http, https, file)
+rejected:   mailto:someone@example.org (not one of http, https, file)
+rejected:   nonexistent-thing (not one of http, https, file)
+rejected:   http:// (not a valid link)
+
+url:        https://github.com/examplecorp/widget-server/pull/12
+normalised: https://github.com/examplecorp/widget-server/pull/12
+decision:   rule 1: Work GitHub orgs
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- https://github.com/examplecorp/widget-server/pull/12
+
+url:        https://github.com/ExampleCorp
+normalised: https://github.com/ExampleCorp
+decision:   rule 1: Work GitHub orgs
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- https://github.com/ExampleCorp
+
+url:        https://github.com/ExampleCorpElse/x
+normalised: https://github.com/ExampleCorpElse/x
+decision:   no rule matched
+action:     ask
+
+url:        https://github.com@evil.example/ExampleCorp/x
+normalised: https://evil.example/ExampleCorp/x
+decision:   no rule matched
+action:     ask
+
+url:        https://www.google.com/url?q=https%3A%2F%2Fold.reddit.com%2Fr%2Frust&sa=D
+normalised: https://www.google.com/url?q=https%3A%2F%2Fold.reddit.com%2Fr%2Frust&sa=D
+decision:   no rule matched
+action:     ask
+
+url:        https://docs.google.com/document/d/1
+normalised: https://docs.google.com/document/d/1
+decision:   rule 6: Google Docs: could be either account
+action:     ask limited to ['vivaldi/Work', 'vivaldi/Personal'], 'vivaldi/Work' preselected
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://WWW.Example-Corp.COM:443/
+normalised: https://www.example-corp.com/
+decision:   rule 3: Work sites and SaaS
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- https://WWW.Example-Corp.COM:443/
+
+url:        https://example-corp.com.evil.example/
+normalised: https://example-corp.com.evil.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://bücher.example/
+normalised: https://xn--bcher-kva.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://m.youtube.com/watch?v=1
+normalised: https://m.youtube.com/watch?v=1
+decision:   rule 5: Video, signed in
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- 'https://m.youtube.com/watch?v=1'
+
+url:        https://youtube.com/watch?v=1
+normalised: https://youtube.com/watch?v=1
+decision:   no rule matched
+action:     ask
+
+url:        https://example.net/ABC
+normalised: https://example.net/ABC
+decision:   rule 7: Case-sensitive regex
+action:     open in 'vivaldi/Banking'
+command:    vivaldi '--profile-directory=Profile 4' -- https://example.net/ABC
+
+url:        https://example.net/abc
+normalised: https://example.net/abc
+decision:   no rule matched
+action:     ask
+
+url:        HTTPS://user:pw@Linear.App:8443/x?y#z
+normalised: https://linear.app:8443/x?y#z
+decision:   rule 3: Work sites and SaaS
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- 'HTTPS://user:pw@Linear.App:8443/x?y#z'
+
+url:        http://linear.app:80
+normalised: http://linear.app/
+decision:   rule 3: Work sites and SaaS
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- http://linear.app:80
+
+url:        https://[::1]:443/x
+normalised: https://[::1]/x
+decision:   no rule matched
+action:     ask
+
+url:        https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fgithub.com%2Fexample-oss%2Fx&data=1
+normalised: https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fgithub.com%2Fexample-oss%2Fx&data=1
+decision:   no rule matched
+action:     ask
+
+url:        https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2Fx.com%2F
+normalised: https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2Fx.com%2F
+decision:   no rule matched
+action:     ask
+
+url:        https://www.google.com/url?q=&url=https%3A%2F%2Fx.com%2Fa
+normalised: https://www.google.com/url?q=&url=https%3A%2F%2Fx.com%2Fa
+decision:   no rule matched
+action:     ask
+
+url:        https://slack-redir.net/link?url=https%3A%2F%2Fwww.google.com%2Furl%3Fq%3Dhttps%253A%252F%252Fbsky.app%252Fx
+normalised: https://slack-redir.net/link?url=https%3A%2F%2Fwww.google.com%2Furl%3Fq%3Dhttps%253A%252F%252Fbsky.app%252Fx
+decision:   no rule matched
+action:     ask
+
+url:        https://l.facebook.com/l.php?u=https%3A%2F%2Fgithub.com%2FConsultCo%2Fx
+normalised: https://l.facebook.com/l.php?u=https%3A%2F%2Fgithub.com%2FConsultCo%2Fx
+decision:   rule 4: Social media
+action:     open in 'vivaldi/Social'
+command:    vivaldi '--profile-directory=Profile 10' -- 'https://l.facebook.com/l.php?u=https%3A%2F%2Fgithub.com%2FConsultCo%2Fx'
+
+url:        https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.org%2F
+normalised: https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.org%2F
+decision:   rule 5: Video, signed in
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- 'https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.org%2F'
+
+url:        https://github.com/myname
+normalised: https://github.com/myname
+decision:   rule 2: Consulting GitHub orgs
+action:     open in 'vivaldi/Consulting'
+command:    vivaldi '--profile-directory=Profile 2' -- https://github.com/myname
+
+url:        https://github.com/mynamex
+normalised: https://github.com/mynamex
+decision:   no rule matched
+action:     ask
+
+url:        https://GitHub.com/EXAMPLE-OSS/widget.go?tab=readme#install
+normalised: https://github.com/EXAMPLE-OSS/widget.go?tab=readme#install
+decision:   rule 1: Work GitHub orgs
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- 'https://GitHub.com/EXAMPLE-OSS/widget.go?tab=readme#install'
+
+url:        https://intranet.example/admin/users
+normalised: https://intranet.example/admin/users
+decision:   rule 8
+action:     ask, 'vivaldi/Consulting' preselected
+
+url:        https://intranet.example/home
+normalised: https://intranet.example/home
+decision:   no rule matched
+action:     ask
+
+url:        https://other.example/admin/users
+normalised: https://other.example/admin/users
+decision:   no rule matched
+action:     ask
+
+url:        https://BANK.example/login
+normalised: https://bank.example/login
+decision:   rule 9: Bank
+action:     open in 'vivaldi/Banking'
+command:    vivaldi '--profile-directory=Profile 4' -- https://BANK.example/login
+
+url:        https://www.bank.example/
+normalised: https://www.bank.example/
+decision:   rule 9: Bank
+action:     open in 'vivaldi/Banking'
+command:    vivaldi '--profile-directory=Profile 4' -- https://www.bank.example/
+
+url:        https://bank.example.evil.example/
+normalised: https://bank.example.evil.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://shop.example/order/123
+normalised: https://shop.example/order/123
+decision:   rule 10: Shop orders: either account, no suggestion
+action:     ask limited to ['vivaldi/Personal', 'vivaldi/Banking']
+
+url:        https://shop.example/order/abc
+normalised: https://shop.example/order/abc
+decision:   no rule matched
+action:     ask
+
+url:        https://a.example/x
+normalised: https://a.example/x
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://a.example/x
+
+url:        https://A.example/x
+normalised: https://a.example/x
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://A.example/x
+
+url:        https://ab.example/x
+normalised: https://ab.example/x
+decision:   no rule matched
+action:     ask
+
+url:        file:///etc/hosts
+normalised: file:///etc/hosts
+decision:   no rule matched
+action:     ask
+
+url:        https://example.org/a/../b
+normalised: https://example.org/b
+decision:   no rule matched
+action:     ask
+
+url:        https://example.org/ü
+normalised: https://example.org/%C3%BC
+decision:   no rule matched
+action:     ask
+
+url:        https://evil.example\@github.com/example-oss/x
+normalised: https://evil.example/@github.com/example-oss/x
+decision:   no rule matched
+action:     ask
+
+### unwrap = "match"
+$ browser-picker --explain https://github.com/examplecorp/widget-server/pull/12 https://github.com/ExampleCorp https://github.com/ExampleCorpElse/x https://github.com@evil.example/ExampleCorp/x https://www.google.com/url?q=https%3A%2F%2Fold.reddit.com%2Fr%2Frust&sa=D https://docs.google.com/document/d/1 https://example.org/ ftp://x/ mailto:someone@example.org https://WWW.Example-Corp.COM:443/ https://example-corp.com.evil.example/ https://bücher.example/ https://m.youtube.com/watch?v=1 https://youtube.com/watch?v=1 https://example.net/ABC https://example.net/abc HTTPS://user:pw@Linear.App:8443/x?y#z http://linear.app:80 https://[::1]:443/x https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fgithub.com%2Fexample-oss%2Fx&data=1 https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2Fx.com%2F https://www.google.com/url?q=&url=https%3A%2F%2Fx.com%2Fa https://slack-redir.net/link?url=https%3A%2F%2Fwww.google.com%2Furl%3Fq%3Dhttps%253A%252F%252Fbsky.app%252Fx https://l.facebook.com/l.php?u=https%3A%2F%2Fgithub.com%2FConsultCo%2Fx https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.org%2F https://github.com/myname https://github.com/mynamex https://GitHub.com/EXAMPLE-OSS/widget.go?tab=readme#install https://intranet.example/admin/users https://intranet.example/home https://other.example/admin/users https://BANK.example/login https://www.bank.example/ https://bank.example.evil.example/ https://shop.example/order/123 https://shop.example/order/abc https://a.example/x https://A.example/x https://ab.example/x file:///etc/hosts nonexistent-thing https://example.org/a/../b https://example.org/ü https://evil.example\@github.com/example-oss/x http://
+rejected:   ftp://x/ (not one of http, https, file)
+rejected:   mailto:someone@example.org (not one of http, https, file)
+rejected:   nonexistent-thing (not one of http, https, file)
+rejected:   http:// (not a valid link)
+
+url:        https://github.com/examplecorp/widget-server/pull/12
+normalised: https://github.com/examplecorp/widget-server/pull/12
+decision:   rule 1: Work GitHub orgs
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- https://github.com/examplecorp/widget-server/pull/12
+
+url:        https://github.com/ExampleCorp
+normalised: https://github.com/ExampleCorp
+decision:   rule 1: Work GitHub orgs
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- https://github.com/ExampleCorp
+
+url:        https://github.com/ExampleCorpElse/x
+normalised: https://github.com/ExampleCorpElse/x
+decision:   no rule matched
+action:     ask
+
+url:        https://github.com@evil.example/ExampleCorp/x
+normalised: https://evil.example/ExampleCorp/x
+decision:   no rule matched
+action:     ask
+
+url:        https://www.google.com/url?q=https%3A%2F%2Fold.reddit.com%2Fr%2Frust&sa=D
+unwrapped:  https://old.reddit.com/r/rust
+normalised: https://old.reddit.com/r/rust
+decision:   rule 4: Social media
+action:     open in 'vivaldi/Social'
+command:    vivaldi '--profile-directory=Profile 10' -- 'https://www.google.com/url?q=https%3A%2F%2Fold.reddit.com%2Fr%2Frust&sa=D'
+
+url:        https://docs.google.com/document/d/1
+normalised: https://docs.google.com/document/d/1
+decision:   rule 6: Google Docs: could be either account
+action:     ask limited to ['vivaldi/Work', 'vivaldi/Personal'], 'vivaldi/Work' preselected
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://WWW.Example-Corp.COM:443/
+normalised: https://www.example-corp.com/
+decision:   rule 3: Work sites and SaaS
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- https://WWW.Example-Corp.COM:443/
+
+url:        https://example-corp.com.evil.example/
+normalised: https://example-corp.com.evil.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://bücher.example/
+normalised: https://xn--bcher-kva.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://m.youtube.com/watch?v=1
+normalised: https://m.youtube.com/watch?v=1
+decision:   rule 5: Video, signed in
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- 'https://m.youtube.com/watch?v=1'
+
+url:        https://youtube.com/watch?v=1
+normalised: https://youtube.com/watch?v=1
+decision:   no rule matched
+action:     ask
+
+url:        https://example.net/ABC
+normalised: https://example.net/ABC
+decision:   rule 7: Case-sensitive regex
+action:     open in 'vivaldi/Banking'
+command:    vivaldi '--profile-directory=Profile 4' -- https://example.net/ABC
+
+url:        https://example.net/abc
+normalised: https://example.net/abc
+decision:   no rule matched
+action:     ask
+
+url:        HTTPS://user:pw@Linear.App:8443/x?y#z
+normalised: https://linear.app:8443/x?y#z
+decision:   rule 3: Work sites and SaaS
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- 'HTTPS://user:pw@Linear.App:8443/x?y#z'
+
+url:        http://linear.app:80
+normalised: http://linear.app/
+decision:   rule 3: Work sites and SaaS
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- http://linear.app:80
+
+url:        https://[::1]:443/x
+normalised: https://[::1]/x
+decision:   no rule matched
+action:     ask
+
+url:        https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fgithub.com%2Fexample-oss%2Fx&data=1
+unwrapped:  https://github.com/example-oss/x
+normalised: https://github.com/example-oss/x
+decision:   rule 1: Work GitHub orgs
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- 'https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fgithub.com%2Fexample-oss%2Fx&data=1'
+
+url:        https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2Fx.com%2F
+normalised: https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2Fx.com%2F
+decision:   no rule matched
+action:     ask
+
+url:        https://www.google.com/url?q=&url=https%3A%2F%2Fx.com%2Fa
+unwrapped:  https://x.com/a
+normalised: https://x.com/a
+decision:   rule 4: Social media
+action:     open in 'vivaldi/Social'
+command:    vivaldi '--profile-directory=Profile 10' -- 'https://www.google.com/url?q=&url=https%3A%2F%2Fx.com%2Fa'
+
+url:        https://slack-redir.net/link?url=https%3A%2F%2Fwww.google.com%2Furl%3Fq%3Dhttps%253A%252F%252Fbsky.app%252Fx
+unwrapped:  https://bsky.app/x
+normalised: https://bsky.app/x
+decision:   rule 4: Social media
+action:     open in 'vivaldi/Social'
+command:    vivaldi '--profile-directory=Profile 10' -- 'https://slack-redir.net/link?url=https%3A%2F%2Fwww.google.com%2Furl%3Fq%3Dhttps%253A%252F%252Fbsky.app%252Fx'
+
+url:        https://l.facebook.com/l.php?u=https%3A%2F%2Fgithub.com%2FConsultCo%2Fx
+unwrapped:  https://github.com/ConsultCo/x
+normalised: https://github.com/ConsultCo/x
+decision:   rule 2: Consulting GitHub orgs
+action:     open in 'vivaldi/Consulting'
+command:    vivaldi '--profile-directory=Profile 2' -- 'https://l.facebook.com/l.php?u=https%3A%2F%2Fgithub.com%2FConsultCo%2Fx'
+
+url:        https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.org%2F
+unwrapped:  https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://github.com/myname
+normalised: https://github.com/myname
+decision:   rule 2: Consulting GitHub orgs
+action:     open in 'vivaldi/Consulting'
+command:    vivaldi '--profile-directory=Profile 2' -- https://github.com/myname
+
+url:        https://github.com/mynamex
+normalised: https://github.com/mynamex
+decision:   no rule matched
+action:     ask
+
+url:        https://GitHub.com/EXAMPLE-OSS/widget.go?tab=readme#install
+normalised: https://github.com/EXAMPLE-OSS/widget.go?tab=readme#install
+decision:   rule 1: Work GitHub orgs
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- 'https://GitHub.com/EXAMPLE-OSS/widget.go?tab=readme#install'
+
+url:        https://intranet.example/admin/users
+normalised: https://intranet.example/admin/users
+decision:   rule 8
+action:     ask, 'vivaldi/Consulting' preselected
+
+url:        https://intranet.example/home
+normalised: https://intranet.example/home
+decision:   no rule matched
+action:     ask
+
+url:        https://other.example/admin/users
+normalised: https://other.example/admin/users
+decision:   no rule matched
+action:     ask
+
+url:        https://BANK.example/login
+normalised: https://bank.example/login
+decision:   rule 9: Bank
+action:     open in 'vivaldi/Banking'
+command:    vivaldi '--profile-directory=Profile 4' -- https://BANK.example/login
+
+url:        https://www.bank.example/
+normalised: https://www.bank.example/
+decision:   rule 9: Bank
+action:     open in 'vivaldi/Banking'
+command:    vivaldi '--profile-directory=Profile 4' -- https://www.bank.example/
+
+url:        https://bank.example.evil.example/
+normalised: https://bank.example.evil.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://shop.example/order/123
+normalised: https://shop.example/order/123
+decision:   rule 10: Shop orders: either account, no suggestion
+action:     ask limited to ['vivaldi/Personal', 'vivaldi/Banking']
+
+url:        https://shop.example/order/abc
+normalised: https://shop.example/order/abc
+decision:   no rule matched
+action:     ask
+
+url:        https://a.example/x
+normalised: https://a.example/x
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://a.example/x
+
+url:        https://A.example/x
+normalised: https://a.example/x
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://A.example/x
+
+url:        https://ab.example/x
+normalised: https://ab.example/x
+decision:   no rule matched
+action:     ask
+
+url:        file:///etc/hosts
+normalised: file:///etc/hosts
+decision:   no rule matched
+action:     ask
+
+url:        https://example.org/a/../b
+normalised: https://example.org/b
+decision:   no rule matched
+action:     ask
+
+url:        https://example.org/ü
+normalised: https://example.org/%C3%BC
+decision:   no rule matched
+action:     ask
+
+url:        https://evil.example\@github.com/example-oss/x
+normalised: https://evil.example/@github.com/example-oss/x
+decision:   no rule matched
+action:     ask
+
+### unwrap = "open"
+$ browser-picker --explain https://github.com/examplecorp/widget-server/pull/12 https://github.com/ExampleCorp https://github.com/ExampleCorpElse/x https://github.com@evil.example/ExampleCorp/x https://www.google.com/url?q=https%3A%2F%2Fold.reddit.com%2Fr%2Frust&sa=D https://docs.google.com/document/d/1 https://example.org/ ftp://x/ mailto:someone@example.org https://WWW.Example-Corp.COM:443/ https://example-corp.com.evil.example/ https://bücher.example/ https://m.youtube.com/watch?v=1 https://youtube.com/watch?v=1 https://example.net/ABC https://example.net/abc HTTPS://user:pw@Linear.App:8443/x?y#z http://linear.app:80 https://[::1]:443/x https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fgithub.com%2Fexample-oss%2Fx&data=1 https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2Fx.com%2F https://www.google.com/url?q=&url=https%3A%2F%2Fx.com%2Fa https://slack-redir.net/link?url=https%3A%2F%2Fwww.google.com%2Furl%3Fq%3Dhttps%253A%252F%252Fbsky.app%252Fx https://l.facebook.com/l.php?u=https%3A%2F%2Fgithub.com%2FConsultCo%2Fx https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.org%2F https://github.com/myname https://github.com/mynamex https://GitHub.com/EXAMPLE-OSS/widget.go?tab=readme#install https://intranet.example/admin/users https://intranet.example/home https://other.example/admin/users https://BANK.example/login https://www.bank.example/ https://bank.example.evil.example/ https://shop.example/order/123 https://shop.example/order/abc https://a.example/x https://A.example/x https://ab.example/x file:///etc/hosts nonexistent-thing https://example.org/a/../b https://example.org/ü https://evil.example\@github.com/example-oss/x http://
+rejected:   ftp://x/ (not one of http, https, file)
+rejected:   mailto:someone@example.org (not one of http, https, file)
+rejected:   nonexistent-thing (not one of http, https, file)
+rejected:   http:// (not a valid link)
+
+url:        https://github.com/examplecorp/widget-server/pull/12
+normalised: https://github.com/examplecorp/widget-server/pull/12
+decision:   rule 1: Work GitHub orgs
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- https://github.com/examplecorp/widget-server/pull/12
+
+url:        https://github.com/ExampleCorp
+normalised: https://github.com/ExampleCorp
+decision:   rule 1: Work GitHub orgs
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- https://github.com/ExampleCorp
+
+url:        https://github.com/ExampleCorpElse/x
+normalised: https://github.com/ExampleCorpElse/x
+decision:   no rule matched
+action:     ask
+
+url:        https://github.com@evil.example/ExampleCorp/x
+normalised: https://evil.example/ExampleCorp/x
+decision:   no rule matched
+action:     ask
+
+url:        https://www.google.com/url?q=https%3A%2F%2Fold.reddit.com%2Fr%2Frust&sa=D
+unwrapped:  https://old.reddit.com/r/rust
+normalised: https://old.reddit.com/r/rust
+decision:   rule 4: Social media
+action:     open in 'vivaldi/Social'
+command:    vivaldi '--profile-directory=Profile 10' -- https://old.reddit.com/r/rust
+
+url:        https://docs.google.com/document/d/1
+normalised: https://docs.google.com/document/d/1
+decision:   rule 6: Google Docs: could be either account
+action:     ask limited to ['vivaldi/Work', 'vivaldi/Personal'], 'vivaldi/Work' preselected
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://WWW.Example-Corp.COM:443/
+normalised: https://www.example-corp.com/
+decision:   rule 3: Work sites and SaaS
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- https://WWW.Example-Corp.COM:443/
+
+url:        https://example-corp.com.evil.example/
+normalised: https://example-corp.com.evil.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://bücher.example/
+normalised: https://xn--bcher-kva.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://m.youtube.com/watch?v=1
+normalised: https://m.youtube.com/watch?v=1
+decision:   rule 5: Video, signed in
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- 'https://m.youtube.com/watch?v=1'
+
+url:        https://youtube.com/watch?v=1
+normalised: https://youtube.com/watch?v=1
+decision:   no rule matched
+action:     ask
+
+url:        https://example.net/ABC
+normalised: https://example.net/ABC
+decision:   rule 7: Case-sensitive regex
+action:     open in 'vivaldi/Banking'
+command:    vivaldi '--profile-directory=Profile 4' -- https://example.net/ABC
+
+url:        https://example.net/abc
+normalised: https://example.net/abc
+decision:   no rule matched
+action:     ask
+
+url:        HTTPS://user:pw@Linear.App:8443/x?y#z
+normalised: https://linear.app:8443/x?y#z
+decision:   rule 3: Work sites and SaaS
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- 'HTTPS://user:pw@Linear.App:8443/x?y#z'
+
+url:        http://linear.app:80
+normalised: http://linear.app/
+decision:   rule 3: Work sites and SaaS
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- http://linear.app:80
+
+url:        https://[::1]:443/x
+normalised: https://[::1]/x
+decision:   no rule matched
+action:     ask
+
+url:        https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fgithub.com%2Fexample-oss%2Fx&data=1
+unwrapped:  https://github.com/example-oss/x
+normalised: https://github.com/example-oss/x
+decision:   rule 1: Work GitHub orgs
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- https://github.com/example-oss/x
+
+url:        https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2Fx.com%2F
+normalised: https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2Fx.com%2F
+decision:   no rule matched
+action:     ask
+
+url:        https://www.google.com/url?q=&url=https%3A%2F%2Fx.com%2Fa
+unwrapped:  https://x.com/a
+normalised: https://x.com/a
+decision:   rule 4: Social media
+action:     open in 'vivaldi/Social'
+command:    vivaldi '--profile-directory=Profile 10' -- https://x.com/a
+
+url:        https://slack-redir.net/link?url=https%3A%2F%2Fwww.google.com%2Furl%3Fq%3Dhttps%253A%252F%252Fbsky.app%252Fx
+unwrapped:  https://bsky.app/x
+normalised: https://bsky.app/x
+decision:   rule 4: Social media
+action:     open in 'vivaldi/Social'
+command:    vivaldi '--profile-directory=Profile 10' -- https://bsky.app/x
+
+url:        https://l.facebook.com/l.php?u=https%3A%2F%2Fgithub.com%2FConsultCo%2Fx
+unwrapped:  https://github.com/ConsultCo/x
+normalised: https://github.com/ConsultCo/x
+decision:   rule 2: Consulting GitHub orgs
+action:     open in 'vivaldi/Consulting'
+command:    vivaldi '--profile-directory=Profile 2' -- https://github.com/ConsultCo/x
+
+url:        https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.org%2F
+unwrapped:  https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://github.com/myname
+normalised: https://github.com/myname
+decision:   rule 2: Consulting GitHub orgs
+action:     open in 'vivaldi/Consulting'
+command:    vivaldi '--profile-directory=Profile 2' -- https://github.com/myname
+
+url:        https://github.com/mynamex
+normalised: https://github.com/mynamex
+decision:   no rule matched
+action:     ask
+
+url:        https://GitHub.com/EXAMPLE-OSS/widget.go?tab=readme#install
+normalised: https://github.com/EXAMPLE-OSS/widget.go?tab=readme#install
+decision:   rule 1: Work GitHub orgs
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- 'https://GitHub.com/EXAMPLE-OSS/widget.go?tab=readme#install'
+
+url:        https://intranet.example/admin/users
+normalised: https://intranet.example/admin/users
+decision:   rule 8
+action:     ask, 'vivaldi/Consulting' preselected
+
+url:        https://intranet.example/home
+normalised: https://intranet.example/home
+decision:   no rule matched
+action:     ask
+
+url:        https://other.example/admin/users
+normalised: https://other.example/admin/users
+decision:   no rule matched
+action:     ask
+
+url:        https://BANK.example/login
+normalised: https://bank.example/login
+decision:   rule 9: Bank
+action:     open in 'vivaldi/Banking'
+command:    vivaldi '--profile-directory=Profile 4' -- https://BANK.example/login
+
+url:        https://www.bank.example/
+normalised: https://www.bank.example/
+decision:   rule 9: Bank
+action:     open in 'vivaldi/Banking'
+command:    vivaldi '--profile-directory=Profile 4' -- https://www.bank.example/
+
+url:        https://bank.example.evil.example/
+normalised: https://bank.example.evil.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://shop.example/order/123
+normalised: https://shop.example/order/123
+decision:   rule 10: Shop orders: either account, no suggestion
+action:     ask limited to ['vivaldi/Personal', 'vivaldi/Banking']
+
+url:        https://shop.example/order/abc
+normalised: https://shop.example/order/abc
+decision:   no rule matched
+action:     ask
+
+url:        https://a.example/x
+normalised: https://a.example/x
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://a.example/x
+
+url:        https://A.example/x
+normalised: https://a.example/x
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://A.example/x
+
+url:        https://ab.example/x
+normalised: https://ab.example/x
+decision:   no rule matched
+action:     ask
+
+url:        file:///etc/hosts
+normalised: file:///etc/hosts
+decision:   no rule matched
+action:     ask
+
+url:        https://example.org/a/../b
+normalised: https://example.org/b
+decision:   no rule matched
+action:     ask
+
+url:        https://example.org/ü
+normalised: https://example.org/%C3%BC
+decision:   no rule matched
+action:     ask
+
+url:        https://evil.example\@github.com/example-oss/x
+normalised: https://evil.example/@github.com/example-oss/x
+decision:   no rule matched
+action:     ask
+

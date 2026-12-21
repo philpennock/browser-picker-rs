@@ -12,8 +12,8 @@ use crate::fnmatch::fnmatchcase;
 /// drops any user:password@ part and default ports. The host comes from a
 /// real parse, so `https://github.com@evil.example/` has host `evil.example`.
 ///
-/// Unlike the Python (`urlsplit`), the `url` crate follows the WHATWG URL
-/// standard, as browsers do: it also resolves `.`/`..` path segments,
+/// The `url` crate follows the WHATWG URL standard, as browsers do: it
+/// resolves `.`/`..` path segments,
 /// percent-encodes spaces and non-ASCII in the path and query, and treats
 /// `\` as `/` in http(s) URLs. A string it can't parse is not a link
 /// (see `main::split_urls`), so this only sees parseable URLs; anything else
@@ -54,12 +54,15 @@ pub fn unwrap(url: &str, depth: usize) -> String {
                     .find(|(pk, pv)| pk == k && !pv.is_empty())
                     .map(|(_, v)| v.clone())
             });
-            if let Some(inner) = inner {
-                let ok = Url::parse(&inner).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
-                if ok {
-                    url = inner;
-                    continue 'outer;
-                }
+            // The parsed URL, not the raw parameter: parsing drops leading
+            // spaces and controls and any tabs and newlines, so the raw
+            // text isn't quite what was checked, and it shouldn't reach the
+            // browser (or a terminal) as it is.
+            if let Some(Ok(u)) = inner.map(|i| Url::parse(&i))
+                && matches!(u.scheme(), "http" | "https")
+            {
+                url = u.into();
+                continue 'outer;
             }
         }
         return url;
@@ -239,6 +242,18 @@ mod tests {
                 3
             ),
             "https://z.example/"
+        );
+        // Controls and whitespace in the parameter don't survive.
+        assert_eq!(
+            unwrap(
+                "https://www.google.com/url?q=%0A%09https%3A%2F%2Fx.example%2F%0A--remote-debugging-port%3D9222",
+                3
+            ),
+            "https://x.example/--remote-debugging-port=9222"
+        );
+        assert_eq!(
+            unwrap("https://www.google.com/url?q=%01https://x.example/%1b[31m", 3),
+            "https://x.example/%1B[31m"
         );
     }
 
