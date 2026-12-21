@@ -25,7 +25,7 @@ cargo publish --locked --dry-run --target-dir "$T"
 ```
 
 Never run `cargo publish` without `--dry-run`: publishing is the
-maintainer's (see RELEASING.md).
+maintainer's (see docs/release.md).
 
 ## Is my binary the packaged one?
 

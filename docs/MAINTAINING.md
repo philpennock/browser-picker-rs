@@ -5,7 +5,7 @@ program: the constraints it is built around, why they exist, and how the
 tests hold them in place. For using the program see the
 [README](../README.md); for contribution basics see
 [CONTRIBUTING.md](../CONTRIBUTING.md); for releases see
-[RELEASING.md](../RELEASING.md).
+[release.md](release.md).
 
 ## Design constraints
 
@@ -236,4 +236,4 @@ Practices:
 Changes arrive on branches and are merged to `main` by the maintainer,
 with merge commits. Branches are rebased onto `main` before merging.
 Tags and crates.io publishing are done only by the maintainer, as
-described in RELEASING.md.
+described in [release.md](release.md).

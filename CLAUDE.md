@@ -102,7 +102,7 @@ Tests here have passed for the wrong reason before.
 
 ## Style
 
-- British spelling in prose and identifiers (`colour`, `licence`).
+- British or American spelling, either is fine; don't respell existing text.
 - `rustfmt.toml` sets `max_width = 110`; run `cargo fmt` after scripted edits.
 - Comments and docs: short, plain, and say why.
 - Tests never block: poll `try_wait()` with a deadline instead of `wait()`.
@@ -111,11 +111,11 @@ Tests here have passed for the wrong reason before.
 
 | Need | Look at |
 |---|---|
-| Module map | README.md, "Source layout" |
+| Module map, building and testing by hand | docs/developing.md |
 | Why the rules above exist, design limits, open questions | docs/MAINTAINING.md |
 | Running X11/Wayland window tests | `.claude/skills/gui-tests` |
 | Timing start-up | `.claude/skills/benchmark-startup`, `tools/bench.sh` |
 | Banned-term scan before pushing | `.claude/skills/hygiene-scan`, `tools/hygiene-scan.sh` |
 | `cargo package`, crate contents, FLTK options for `cargo install` | `.claude/skills/package-check` |
-| Releasing (maintainer only) | RELEASING.md |
+| Releasing (maintainer only) | docs/release.md |
 | Contribution basics | CONTRIBUTING.md |

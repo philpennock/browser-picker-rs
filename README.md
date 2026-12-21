@@ -257,82 +257,20 @@ questions without a log.
 - **Cursor theme under Wayland:** set both `XCURSOR_THEME` and
   `XCURSOR_SIZE`; otherwise it's the default theme at size 24.
 
+## Developed with AI coding agents
+
+browser-picker is developed with heavy use of AI coding agents: much of
+its code, tests and documentation is written by them. If you object to
+that, this project isn't for you, and you'll be better served by another
+one that suits your requirements.
+
 ## Development
 
-```bash
-cargo test
-```
-
-That runs everything that needs no display:
-
-- [`tests/cli.rs`](tests/cli.rs): config errors, ordering and hiding,
-  launching (with a stand-in `vivaldi`), logging and its permissions,
-  `--edit`, `--install`, the command line, hostile links.
-- [`tests/golden.rs`](tests/golden.rs) compares `--explain`, `--list` and
-  config-error output for a corpus of links and configs with the
-  transcripts in [`tests/golden/`](tests/golden). After an intended
-  change, re-record them with `BROWSER_PICKER_BLESS=1 cargo test --test
-  golden` and review the diff.
-- Unit tests, including a fake D-Bus peer that lies, trickles and stalls.
-
-The window tests are opt-in, since they type into the display they're
-given. On X11, with `xdotool`, ImageMagick and `strace`:
-
-```bash
-Xvfb :99 -screen 0 1280x800x24 &
-DISPLAY=:99 openbox &
-BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --test gui -- --test-threads=1
-```
-
-Some of them watch the picker with `strace`, which can't read a
-non-dumpable process's memory unless you're root or strace has
-`CAP_SYS_PTRACE` (`sudo setcap cap_sys_ptrace+ep "$(command -v strace)"`).
-
-Under Wayland, each test in a headless sway of its own, typing with
-`wtype`:
-
-```bash
-BROWSER_PICKER_SWAY_TESTS=1 cargo test --no-default-features --features wayland --test wayland
-```
-
-They cover keys, clicks, pointer motion, both palettes, activation tokens
-across workspaces, descriptors not leaking into the browser or clipboard
-tool, nothing being opened after start-up, and the link staying off the
-process list while the picker waits.
-
-`tools/bench.sh` times whole runs from outside; `BROWSER_PICKER_TRACE=exit`
-closes the picker as soon as it has drawn, for timing.
-
-### Source layout
-
-```
-src/main.rs        command line, --list, --explain, the main flow
-src/browsers.rs    the browsers, link wrappers and other built-in tables
-src/discover.rs    targets from Local State, profiles.ini and $PATH
-src/config.rs      rules.toml loading and checking (collects every error)
-src/matching.rs    unwrapping, normalising, rule matching
-src/order.rs       picker order, hiding, styles
-src/picker.rs      the window (the only module that uses FLTK)
-src/activation.rs  Wayland activation tokens, on FLTK's connection
-src/dbus.rs        just enough D-Bus to read the desktop's appearance
-src/launch.rs      starting the browser, the log, clipboard, --install, --edit
-src/fnmatch.rs     shell-style globs for url and host patterns
-src/quote.rs       quoting for output and error messages
-src/colour.rs      colour parsing; src/x11_colours.rs is the name table
-src/trace.rs       BROWSER_PICKER_TRACE timings
-cmake/             FLTK build options (see .cargo/config.toml)
-```
-
-FLTK's build options live in
-[`cmake/fltk-options.cmake`](cmake/fltk-options.cmake), handed to the build
-by [`.cargo/config.toml`](.cargo/config.toml). CMake reads it only when
-FLTK's build directory is first configured: after changing it, run `cargo
-clean -p fltk-sys`.
-
-Before contributing, see [CONTRIBUTING.md](CONTRIBUTING.md); the design
-constraints and the reasons for them are in
-[docs/MAINTAINING.md](docs/MAINTAINING.md). Releases: see
-[RELEASING.md](RELEASING.md).
+Building, testing and the source layout are in
+[docs/developing.md](docs/developing.md). Before contributing, read
+[CONTRIBUTING.md](CONTRIBUTING.md); some of its steps are laborious, and
+are written expecting an AI agent to follow them. The design constraints
+and the reasons for them are in [docs/MAINTAINING.md](docs/MAINTAINING.md).
 
 ## Licence
 

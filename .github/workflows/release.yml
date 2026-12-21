@@ -1,6 +1,6 @@
 # Publishes to crates.io when a version tag (v1.2.3) is pushed, using
 # crates.io Trusted Publishing: no API token is stored anywhere. See
-# RELEASING.md for the one-time setup.
+# docs/release.md for the one-time setup.
 name: Release
 
 on:

@@ -1,7 +1,7 @@
 # Releasing
 
 Releases go to crates.io from GitHub Actions
-([`.github/workflows/release.yml`](.github/workflows/release.yml)) using
+([`.github/workflows/release.yml`](../.github/workflows/release.yml)) using
 crates.io **Trusted Publishing**: the workflow proves who it is with
 GitHub's OIDC token and gets a crates.io token that lasts only for the
 job. No API token is stored in GitHub.
@@ -72,4 +72,4 @@ cargo publish --locked --dry-run --target-dir /tmp/pkg-target
 Give the packaging commands a `--target-dir` of their own: otherwise they
 leave the packaged build at `target/debug/browser-picker`, where later
 `cargo build` and `cargo test` won't replace it (see
-[docs/MAINTAINING.md](docs/MAINTAINING.md#build-notes)).
+[MAINTAINING.md](MAINTAINING.md#build-notes)).
