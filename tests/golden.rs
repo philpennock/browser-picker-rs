@@ -110,7 +110,7 @@ impl Transcript {
                 .lines()
                 .zip(self.text.lines())
                 .position(|(a, b)| a != b)
-                .map_or(want.lines().count().min(self.text.lines().count()), |n| n);
+                .unwrap_or(want.lines().count().min(self.text.lines().count()));
             panic!(
                 "output differs from {} at line {}:\n  want: {:?}\n  got:  {:?}\n\
                  (if intended: BROWSER_PICKER_BLESS=1 cargo test --test golden)",

@@ -20,7 +20,7 @@ jobs:
     name: X11 build, with window tests on Xvfb
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install build and test dependencies
@@ -34,7 +34,10 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - name: Window tests
+        # The picker makes itself non-dumpable, so a non-root strace can't
+        # read its memory (the strace tests look for its "ready" write).
         run: |
+          sudo setcap cap_sys_ptrace+ep "$(command -v strace)"
           Xvfb :99 -screen 0 1280x800x24 &
           sleep 1
           DISPLAY=:99 openbox &
@@ -47,16 +50,22 @@ jobs:
     name: Wayland build, with window tests in headless sway
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # libdbus-1-dev only for linking: fltk-sys always passes -ldbus-1
+      # with use-wayland, and --as-needed drops it from the binary.
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends $X11_DEPS \
             libpango1.0-dev libwayland-dev wayland-protocols libxkbcommon-dev \
-            libgl1-mesa-dev sway wtype strace
+            libgl1-mesa-dev libdbus-1-dev sway wtype strace
       - name: Rust toolchain
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - run: cargo clippy --locked --no-default-features --features wayland --all-targets -- -D warnings
-      - run: BROWSER_PICKER_SWAY_TESTS=1 cargo test --locked --no-default-features --features wayland
+      - name: Tests, with window tests in headless sway
+        # strace needs CAP_SYS_PTRACE: see the X11 job's window tests.
+        run: |
+          sudo setcap cap_sys_ptrace+ep "$(command -v strace)"
+          BROWSER_PICKER_SWAY_TESTS=1 cargo test --locked --no-default-features --features wayland

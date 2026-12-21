@@ -57,10 +57,11 @@ undo it, choose another default browser in your desktop's settings.
 The default build uses X11, which works everywhere through XWayland. For
 native Wayland (no XWayland, and activation tokens so the browser comes
 forward), build with the `wayland` feature. It needs Pango and the Wayland
-headers too:
+headers too, and libdbus's, which the linker asks for even though the
+build below doesn't end up using it:
 
 ```bash
-sudo apt install libpango1.0-dev libwayland-dev wayland-protocols libxkbcommon-dev libgl1-mesa-dev
+sudo apt install libpango1.0-dev libwayland-dev wayland-protocols libxkbcommon-dev libgl1-mesa-dev libdbus-1-dev
 ```
 
 From a checkout of this repository, which also turns off FLTK's own D-Bus
@@ -274,6 +275,10 @@ DISPLAY=:99 openbox &
 BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --test gui -- --test-threads=1
 ```
 
+Some of them watch the picker with `strace`, which can't read a
+non-dumpable process's memory unless you're root or strace has
+`CAP_SYS_PTRACE` (`sudo setcap cap_sys_ptrace+ep "$(command -v strace)"`).
+
 Under Wayland, each test in a headless sway of its own, typing with
 `wtype`:
 
@@ -315,7 +320,10 @@ by [`.cargo/config.toml`](.cargo/config.toml). CMake reads it only when
 FLTK's build directory is first configured: after changing it, run `cargo
 clean -p fltk-sys`.
 
-Releases: see [RELEASING.md](RELEASING.md).
+Before contributing, see [CONTRIBUTING.md](CONTRIBUTING.md); the design
+constraints and the reasons for them are in
+[docs/MAINTAINING.md](docs/MAINTAINING.md). Releases: see
+[RELEASING.md](RELEASING.md).
 
 ## Licence
 

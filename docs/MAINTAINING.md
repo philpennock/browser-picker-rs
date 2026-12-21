@@ -1,0 +1,219 @@
+# Maintaining browser-picker
+
+What a maintainer, human or agent, needs to know before changing the
+program: the constraints it is built around, why they exist, and how the
+tests hold them in place. For using the program see the
+[README](../README.md); for contribution basics see
+[CONTRIBUTING.md](../CONTRIBUTING.md); for releases see
+[RELEASING.md](../RELEASING.md).
+
+## Design constraints
+
+### Fast to the first frame
+
+The picker stands between a click and a browser, so every millisecond of
+start-up is felt. Choices made for speed:
+
+- Xft text instead of Pango/Cairo in the default build: about 5 ms faster,
+  31 fewer shared libraries to load.
+- The desktop's appearance (dark mode, high contrast, from the
+  `org.freedesktop.portal.Settings` portal) is read on a separate thread
+  while the display is being set up. That overlap is where most of the
+  saving comes from; serialising them costs several milliseconds.
+- No D-Bus library: `src/dbus.rs` speaks just enough of the protocol.
+- Release builds use LTO, one codegen unit and `panic = "abort"`.
+
+Any change on the start-up path should come with before/after numbers,
+taken on release builds in alternating rounds (single runs are noisy at
+the ±1 ms level). `tools/bench.sh` times whole runs from outside (with
+`--ask`, so not the cost of detaching);
+`BROWSER_PICKER_TRACE=1` prints the program's own breakdown, and
+`BROWSER_PICKER_TRACE=exit` closes the picker as soon as it has drawn.
+Agents have a step-by-step procedure in
+`.claude/skills/benchmark-startup/`.
+
+### Everything acquired before "ready"
+
+Start-up finds and opens everything the program will need (the log file,
+the session-bus socket, the browser and clipboard programs on `$PATH`)
+before the window is drawn, and then marks `ready` (`trace::mark("ready")`
+in `src/picker.rs`; `src/main.rs` marks it too on the path that opens a
+browser without asking). After that point the program uses only
+descriptors it holds and starts programs it has already found.
+
+That is the point where OpenBSD-style `pledge`/`unveil`, or Landlock and
+seccomp on Linux, could remove everything else. None is applied yet, but
+the ordering is kept so that adding one is a small change. The window
+tests run the picker under `strace` and fail if any file, socket or
+program lookup happens after `ready` (`acquired_after_ready` in
+`tests/common/mod.rs`).
+
+When working on security-sensitive code, the order that has worked is:
+get the ordering right first, then pin it with a test, then harden.
+
+### A small attack surface
+
+- No network access and no telemetry.
+- No new shared libraries without a strong reason; compare `ldd` output
+  before and after any dependency or feature change.
+- The Wayland build must not link libdbus. FLTK's own D-Bus use is
+  switched off in `cmake/fltk-options.cmake`, which `.cargo/config.toml`
+  hands to the FLTK build. That config is read from the current
+  directory, so `cargo install` from crates.io needs `CFLTK_TOOLCHAIN` set
+  by the user (the README says how).
+- The session bus is treated as hostile: answers are accepted only from
+  the portal's current owner, and every read is bounded in size and time.
+  The unit tests include a fake bus peer that lies, trickles and stalls.
+- Links are parsed the way browsers parse them; only http, https and
+  file are accepted, and none may start with `-`. The desktop entry
+  passes links after `--`.
+
+### Links are secrets
+
+Links carry sign-in tokens, password-reset codes and the like. So:
+
+- Nothing written to stderr contains a link. `--explain` escapes control
+  characters.
+- `src/argv.rs` runs as a glibc `.init_array` constructor, before `main`:
+  it copies argv, zeroes arguments 1 onwards so `/proc/<pid>/cmdline`
+  shows only the program name, and sets `PR_SET_DUMPABLE` to 0 so the
+  process can't be ptraced by the user's other programs or dump core
+  (with `panic = "abort"`, a panic would otherwise hand links to
+  systemd-coredump or apport). `main.rs` parses `argv::args()`, not
+  `std::env::args()`.
+- In normal mode with a display, when the picker is going to ask, it forks
+  just before showing the window and the parent exits at once
+  (`launch::detach`). Whatever started it (`xdg-open`, which in its
+  generic mode waits for the handler with the link on its own command
+  line) returns straight away. The child moves stdin and stdout to
+  `/dev/null`, and stderr too if it is a pipe.
+  `BROWSER_PICKER_FOREGROUND=1` turns this off.
+- The debug log (`log = true`) is the one place links are written, in
+  full. It is off by default; every run that logs warns on stderr; the
+  file is mode 0600, never written through a symlink, and rotated at
+  1 MB to `log.1` (mode tightened before rotating).
+
+Known limits, already documented for users in the README:
+
+- The browser gets the link on its command line. A running browser's
+  forwarding process exits quickly; a cold-started one keeps it for its
+  lifetime.
+- The scrub happens about 1.6–1.7 ms after `execve`, nearly all of it the
+  dynamic loader mapping libraries; only static linking would shorten
+  that. The zeroed bytes still reveal argument lengths, which can't be
+  hidden without `CAP_SYS_RESOURCE` (`PR_SET_MM`).
+- Other users can't see processes at all if `/proc` is mounted with
+  `hidepid=invisible`. That works on a multi-user server, but on a
+  desktop it starves polkit and logind (they need a `gid=` exemption),
+  and GNOME is reported not to work with it, so the README doesn't
+  recommend it there.
+- X11 sets no `WM_COMMAND`, and the window title is fixed text.
+
+Ideas not yet taken up:
+
+- `DBusActivatable=true` with `org.freedesktop.Application.Open` would
+  keep the link off argv for GIO-based launchers. Costs: bus monitors can
+  see it, not every launcher supports it, and activation adds latency.
+- Eliding query strings in the URL the picker displays.
+
+To read `xdg-open`'s source without installing it:
+`apt-get download xdg-utils && dpkg-deb -x xdg-utils_*.deb DIR`.
+
+### Accessibility
+
+Accessibility is important to this project. What the picker already
+does:
+
+- Everything works from the keyboard: number keys, a letter per target,
+  arrows and Enter, Escape, Ctrl+C.
+- Every text colour keeps at least 4.5:1 contrast with its background
+  (WCAG AA), including colours set in the config; under the desktop's
+  high-contrast setting that rises to 7:1 (AAA), with rows outlined.
+- It follows the desktop's dark-mode and high-contrast settings.
+
+We have looked for ways to do better and not yet found an economical
+one: one that doesn't add start-up time or shared libraries. That is a
+"not yet", not a "no". If you find a sane option, for example in a newer
+FLTK or a desktop setting that can be read at no start-up cost, raise it
+in an issue or PR with what it would cost.
+
+## Hygiene
+
+The repository is public, and so is its history. Examples, fixtures,
+tests, docs and commit messages use invented names only:
+
+- profiles: **Work**, **Personal**, **Social**, **Guest** (tests also use
+  letters such as **Alpha**);
+- organisations: **ExampleCorp**, **example-oss**, **ConsultCo**, **myname**;
+- domains: **example-corp.com**, **example-corp.io**, and the reserved
+  `example.com`, `example.org`, `example.net`.
+
+Never add real people, organisations, email addresses, hostnames, or any
+hint about what a particular browser or profile is used for.
+
+`tools/hygiene-scan.sh` checks the tree and the history against a list of
+terms kept outside the repository, in `.git/info/hygiene-terms` or the
+file named by `HYGIENE_TERMS`. Run it before every push. Agents:
+`.claude/skills/hygiene-scan/`.
+
+## Testing
+
+| Suite | Command | Needs |
+|---|---|---|
+| CLI, golden, unit | `cargo test` | nothing |
+| X11 window tests | `BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --test gui -- --test-threads=1` | Xvfb + openbox, xdotool, x11-utils, xclip, ImageMagick, strace |
+| Wayland window tests | `BROWSER_PICKER_SWAY_TESTS=1 cargo test --no-default-features --features wayland` | sway, wtype, strace |
+
+The window suites skip, and report success, when their variable isn't
+set. Their strace checks need strace to read the picker's memory, which
+it makes non-dumpable: run them as root, or give strace the capability
+once with `sudo setcap cap_sys_ptrace+ep "$(command -v strace)"`. CI (`.github/workflows/ci.yml`) runs all three. Agents have setup and
+recovery steps in `.claude/skills/gui-tests/`.
+
+Practices:
+
+- **Prove each new test can fail.** Break the code it covers, watch the
+  test fail with a useful message, then restore. Tests here have passed
+  for the wrong reason before (an strace parser that never matched, a
+  wait that could never time out).
+- **Never block.** Poll `try_wait()` against a deadline, so a regression
+  fails quickly instead of hanging CI.
+- **Golden transcripts** in `tests/golden/` pin `--explain`, `--list` and
+  config-error output. After an intended change, re-record with
+  `BROWSER_PICKER_BLESS=1 cargo test --test golden` and review the diff
+  like code.
+- **Check claims by running them**, including README examples and
+  `--help` output.
+
+## Build notes
+
+- Stamp development builds: `BROWSER_PICKER_BUILD_STAMP=keyword-$(date +%s)`
+  at build time is appended to `--version`. Use a new one for each build
+  and check `--version` first: a wrong keyword or an old epoch exposes a
+  stale binary at once. Cargo rebuilds when the stamp changes, and
+  `tests/cli.rs` fails if binary and tests were built with different
+  stamps. Release builds leave it unset.
+
+- Binary crate: `cargo test --lib` finds nothing; use `cargo test`.
+- Features `xft` (default) and `wayland` are mutually exclusive. The
+  Wayland build is `--no-default-features --features wayland`. Clippy runs
+  with `-D warnings` on both.
+- `fltk-sys` always passes `-ldbus-1` to the linker in a Wayland build,
+  so `libdbus-1-dev` must be installed to link it; with D-Bus off in the
+  FLTK options, `--as-needed` drops it and `ldd` shows no libdbus. Check
+  `ldd` rather than the link line.
+- After changing `cmake/fltk-options.cmake`, run `cargo clean -p fltk-sys`:
+  CMake reads it only on first configure.
+- `cargo package` and `cargo publish --dry-run` overwrite
+  `target/debug/browser-picker` with the packaged build, and later builds
+  don't re-link it. Use `--target-dir` elsewhere; details and recovery are
+  in `.claude/skills/package-check/`.
+- `Cargo.toml`'s `include` list decides what reaches crates.io. Keep it
+  explicit.
+
+## Workflow
+
+Changes arrive on branches and are merged to `main` by the maintainer,
+with merge commits. Branches are rebased onto `main` before merging.
+Tags and crates.io publishing are done only by the maintainer, as
+described in RELEASING.md.
