@@ -30,7 +30,7 @@ mod launch;
 mod matching;
 mod order;
 mod picker;
-mod pyfmt;
+mod quote;
 mod trace;
 mod x11_colours;
 
@@ -42,7 +42,7 @@ use crate::discover::{Targets, discover_targets};
 use crate::launch::{Log, TokenEnv, config_path, launch};
 use crate::matching::{Decision, decide, normalise};
 use crate::order::{picker_order, style_for};
-use crate::pyfmt::{printable, repr, repr_list, shell_join, str_value};
+use crate::quote::{printable, repr, repr_list, shell_join, str_value};
 
 const ALLOWED_SCHEMES: &[&str] = &["http", "https", "file"];
 
@@ -183,8 +183,8 @@ fn parse_args() -> Result<Args, i32> {
 
 // ---- Links ------------------------------------------------------------------------
 
-/// The scheme as Python's `urlsplit` sees it, lowercased; empty if none.
-fn py_scheme(s: &str) -> String {
+/// The scheme as written (before parsing), lowercased; empty if none.
+fn raw_scheme(s: &str) -> String {
     let s = s.trim_start_matches(|c: char| c <= ' ');
     let Some(i) = s.find(':') else {
         return String::new();
@@ -220,13 +220,13 @@ fn split_urls(args: &[String]) -> (Vec<String>, Vec<(String, String)>) {
     let mut bad = Vec::new();
     for a in args {
         let mut a = a.clone();
-        if py_scheme(&a).is_empty()
+        if raw_scheme(&a).is_empty()
             && !a.is_empty()
             && let Ok(p) = Path::new(&a).canonicalize()
         {
             a = file_uri(&p);
         }
-        if !ALLOWED_SCHEMES.contains(&py_scheme(&a).as_str()) {
+        if !ALLOWED_SCHEMES.contains(&raw_scheme(&a).as_str()) {
             bad.push((a, format!("not one of {}", ALLOWED_SCHEMES.join(", "))));
         } else if url::Url::parse(&a).is_err() {
             bad.push((a, "not a valid link".into()));

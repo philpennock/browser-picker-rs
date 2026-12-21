@@ -1,4 +1,5 @@
 # browser-picker rules: copy to ~/.config/browser-picker/rules.toml
+# (browser-picker --edit opens it).
 #
 # Targets are "<browser>/<profile name>", e.g. "vivaldi/Work".
 #   browser-picker --list          shows the targets it found
@@ -28,8 +29,9 @@ order = [
 # mention anywhere else, so new profiles stay hidden until you use them.
 hide = ["vivaldi/Guest", "chrome/*"]
 
-# Log each decision to ~/.local/state/browser-picker/log
-log = true
+# true: log each decision (target and links) to
+# ~/.local/state/browser-picker/log, readable only by you. Off by default.
+log = false
 
 # Picker colours: "auto" follows the desktop's dark-mode setting. High
 # contrast always follows the desktop.

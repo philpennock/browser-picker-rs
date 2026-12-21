@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use crate::browsers::LOG_MAX_BYTES;
 use crate::config::Config;
 use crate::discover::{Target, expand_user, home, self_exe, which};
-use crate::pyfmt::{repr, shell_join, shell_quote};
+use crate::quote::{repr, shell_join, shell_quote};
 
 /// `$VAR`, or `~/<default>` when it's unset or empty (XDG spec).
 pub fn xdg(var: &str, default: &str) -> PathBuf {
@@ -359,7 +359,7 @@ pub fn cmd_install() -> i32 {
     if let Some(b) = std::env::var_os("BROWSER").filter(|b| !b.is_empty()) {
         println!(
             "note: $BROWSER is set to {}; some programs use it instead of the desktop default.",
-            crate::pyfmt::repr(&b.to_string_lossy())
+            crate::quote::repr(&b.to_string_lossy())
         );
     }
     let cp = config_path();
@@ -410,7 +410,7 @@ pub fn cmd_edit(config_file: &Path) -> i32 {
             _ => {
                 eprintln!(
                     "browser-picker: cannot make sense of ${var}: {}",
-                    crate::pyfmt::repr(&val)
+                    crate::quote::repr(&val)
                 );
                 return 69; // EX_UNAVAILABLE
             }
@@ -444,7 +444,7 @@ pub fn cmd_edit(config_file: &Path) -> i32 {
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     let e = Command::new(&argv[0]).args(&argv[1..]).exec();
-    eprintln!("browser-picker: cannot run {}: {e}", crate::pyfmt::repr(&argv[0]));
+    eprintln!("browser-picker: cannot run {}: {e}", crate::quote::repr(&argv[0]));
     71 // EX_OSERR
 }
 

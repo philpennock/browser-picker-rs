@@ -1,4 +1,4 @@
-//! Python's `fnmatch.fnmatchcase`: `*` matches anything (including `/`), `?`
+//! Shell-style globs: `*` matches anything (including `/`), `?`
 //! one character, `[...]` a class (`[!...]` negated, `a-z` ranges). An
 //! unclosed `[` is literal and there are no escapes. Case-sensitive: callers
 //! lowercase both sides for case-blind matching.

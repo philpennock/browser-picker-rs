@@ -684,3 +684,25 @@ fn binary_does_not_link_libdbus() {
          cmake/fltk-options.cmake. `cargo clean -p fltk-sys` and rebuild."
     );
 }
+
+#[test]
+fn the_example_rules_are_valid() {
+    // Against the fixture's Vivaldi profiles: the only complaints allowed
+    // are about profiles and browsers this machine doesn't have.
+    let f = Fixture::new();
+    let example = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/rules.toml");
+    let out = f.run(&[
+        "--config",
+        example,
+        "--explain",
+        "https://github.com/my-employer/x",
+    ]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for l in stdout.lines().filter(|l| l.starts_with("config error")) {
+        assert!(
+            l.contains("unknown target 'firefox/") || l.contains("unknown target 'vivaldi/Guest'"),
+            "{l}"
+        );
+    }
+    assert!(stdout.contains("vivaldi/Work"), "{stdout}");
+}

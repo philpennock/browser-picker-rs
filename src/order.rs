@@ -50,7 +50,7 @@ pub fn resolve_hidden(patterns: &[String], targets: &Targets, cfg: &mut Config) 
                 hidden.push(p.clone());
             }
         } else {
-            errors.push(format!("hide: unknown target {}", crate::pyfmt::repr(p)));
+            errors.push(format!("hide: unknown target {}", crate::quote::repr(p)));
         }
     }
     cfg.errors.extend(errors);

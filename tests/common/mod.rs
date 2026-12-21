@@ -212,6 +212,12 @@ pub fn acquired_after_ready(log: &str) -> Vec<String> {
             found.push(line.to_string());
         }
     }
+    assert!(
+        ready || !log.contains("write(2, 0x"),
+        "strace couldn't read the picker's memory, which it makes non-dumpable: \
+         run the tests as root, or give strace CAP_SYS_PTRACE \
+         (sudo setcap cap_sys_ptrace+ep \"$(command -v strace)\")"
+    );
     assert!(ready, "no ready mark in the trace");
     found
 }

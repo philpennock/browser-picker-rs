@@ -162,8 +162,8 @@ pub fn chromium_profiles(state_dir: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Section names and their keys (lowercased) from an INI file, the way
-/// Python's `configparser` reads `profiles.ini`. `None` on a parse error.
+/// Section names and their keys (lowercased) from an INI file such as
+/// `profiles.ini`. `None` on a parse error.
 type IniSection = (String, Vec<(String, String)>);
 
 fn parse_ini(text: &str) -> Option<Vec<IniSection>> {

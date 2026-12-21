@@ -1,7 +1,7 @@
-//! How `--explain` and `--list` quote things: strings and TOML values the
-//! way Python's `repr()` and `str()` show them, commands the way
-//! `shlex.join` does. (The program began as a Python script; its output
-//! format stayed, and `tests/golden/` pins it.)
+//! How `--explain`, `--list` and error messages quote things: strings in
+//! single quotes (double if that saves escaping), lists as `['a', 'b']`,
+//! booleans as `True`/`False`, commands as a POSIX shell would read them.
+//! `tests/golden/` pins the format.
 
 use toml::Value;
 
@@ -29,7 +29,7 @@ pub fn printable(s: &str) -> std::borrow::Cow<'_, str> {
     out.into()
 }
 
-/// Python's `repr()` of a `str`.
+/// `s` quoted: `'abc'`, or `"it's"` when that avoids an escape.
 pub fn repr(s: &str) -> String {
     let q = if s.contains('\'') && !s.contains('"') {
         '"'
@@ -56,7 +56,7 @@ pub fn repr(s: &str) -> String {
     out
 }
 
-/// Python's `repr()` of a list of strings: `['a', 'b']`.
+/// A list of strings, each quoted: `['a', 'b']`.
 pub fn repr_list<S: AsRef<str>>(items: &[S]) -> String {
     let parts: Vec<String> = items.iter().map(|s| repr(s.as_ref())).collect();
     format!("[{}]", parts.join(", "))
@@ -74,7 +74,7 @@ fn float(f: f64) -> String {
     }
 }
 
-/// Python's `repr()` of the value `tomllib` would have produced.
+/// A TOML value, strings quoted.
 pub fn repr_value(v: &Value) -> String {
     match v {
         Value::String(s) => repr(s),
@@ -93,7 +93,7 @@ pub fn repr_value(v: &Value) -> String {
     }
 }
 
-/// Python's `str()` of the value `tomllib` would have produced.
+/// A TOML value, strings bare.
 pub fn str_value(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
@@ -105,7 +105,7 @@ pub fn str_value(v: &Value) -> String {
     }
 }
 
-/// Python's truthiness of the value `tomllib` would have produced.
+/// Whether a TOML value counts as true: non-empty, non-zero or `true`.
 pub fn truthy(v: &Value) -> bool {
     match v {
         Value::String(s) => !s.is_empty(),
@@ -168,7 +168,7 @@ mod tests {
     }
 
     #[test]
-    fn repr_quotes_like_python() {
+    fn strings_are_quoted() {
         assert_eq!(repr("abc"), "'abc'");
         assert_eq!(repr("it's"), "\"it's\"");
         assert_eq!(repr("it's \"x\""), "'it\\'s \"x\"'");
@@ -178,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn values_like_python() {
+    fn values_are_shown() {
         assert_eq!(repr_value(&Value::Boolean(true)), "True");
         assert_eq!(repr_value(&Value::Float(1.0)), "1.0");
         assert_eq!(repr_value(&Value::Float(0.5)), "0.5");
