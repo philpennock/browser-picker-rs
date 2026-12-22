@@ -15,12 +15,13 @@ use crate::colour;
 use crate::discover::Targets;
 use crate::order::resolve_hidden;
 use crate::quote::{repr, repr_value, str_value, truthy};
+use crate::urlpattern::UrlPattern;
 
 #[derive(Debug)]
 pub struct Rule {
     pub n: usize,
     pub note: String,
-    pub url: Vec<String>,
+    pub url: Vec<UrlPattern>,
     pub host: Vec<String>,
     pub regex: Vec<Regex>,
     pub case_sensitive: bool,
@@ -335,6 +336,17 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
         let rx_src = strlist(r.get("regex"), &format!("{where_} regex"), errs);
         let (Some(url), Some(host), Some(rx_src)) = (url, host, rx_src) else {
             continue;
+        };
+        let url = match url
+            .iter()
+            .map(|p| UrlPattern::parse(p))
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(url) => url,
+            Err(e) => {
+                errs.push(format!("{where_}: bad url pattern: {e}"));
+                continue;
+            }
         };
         let cs = r.get("case_sensitive").is_some_and(truthy);
         let rx: Result<Vec<Regex>, _> = rx_src

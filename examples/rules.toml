@@ -63,10 +63,28 @@ key = "s"
 # ---- Rules: the first match wins -----------------------------------------------
 # Match on any of these (a string or a list; give several kinds and all must
 # match):
-#   url    "https://github.com/my-org/*"   (* matches anything; ignores case)
+#   url    "https://github.com/my-org/*": scheme://host/path, ignoring case
 #   host   ".example.com" is the domain and its subdomains
 #   regex  for anything trickier
-# Then exactly one of:
+#
+# Wildcards in url and host: * is any text, ? one character, [ab] a or b.
+# In url each part is matched on its own, so a * in the host never reaches
+# into the path. The path is everything after the host, "?query" and
+# "#fragment" included, and a * there matches all of it.
+#   "https://*.example.com/*"      any subdomain, but not example.com itself
+#   "https://.example.com/*"       the domain and its subdomains, as in host
+#   "*://example.com/*"            http or https
+#   "http://localhost:*/*"         any port (with no port given: the default)
+# A host ending in * ("mastodon.*") is a guess at what kind of site it is, as
+# in the Mastodon rules below: anyone can have a host that matches. When a
+# rule is for one owner's sites, give the end of the name (".example.com").
+# A user name in a link ("https://name@host/") is ignored, so it can't pass
+# for the host.
+#
+# regex sees the whole link as one text, so tie it down: start with
+# '^https://' and use [^/]+ for a varying part of the host, never .*
+#
+# As well as what to match, a rule has exactly one of:
 #   target = "id"          open there
 #   ask = ["id", "id"]     ask, offering only these (ask = true: everything)
 # With ask, suggest = "id" preselects one, so Enter opens it.

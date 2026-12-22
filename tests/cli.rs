@@ -276,6 +276,30 @@ fn syntax_and_regex_errors_are_reported() {
     assert!(errors(&f)[0].starts_with("rule 1: bad regex: "));
 }
 
+/// The whole way through: a link can't get another site's rule by carrying
+/// that site's address in its path, query, fragment or user name.
+#[test]
+fn url_wildcards_stay_in_the_host() {
+    let f = Fixture::with_rules(
+        "[[rules]]\nurl = [\"https://*.example.com/@*\", \"*://example.org/*\"]\ntarget = \"vivaldi/Social\"\n",
+    );
+    assert_eq!(errors(&f), [""; 0]);
+    for good in ["https://a.example.com/@me", "http://example.org/x"] {
+        let out = f.stdout(&["--explain", good]);
+        assert!(out.contains("action:     open in 'vivaldi/Social'"), "{out}");
+    }
+    for bad in [
+        "https://evil.example/?u=https://a.example.com/@me",
+        "https://evil.example/a.example.com/@me",
+        "https://evil.example/#https://example.org/x",
+        "https://a.example.com@evil.example/@me",
+        "https://evil.example\\.example.com/@me",
+    ] {
+        let out = f.stdout(&["--explain", bad]);
+        assert!(out.contains("no rule matched"), "{out}");
+    }
+}
+
 #[test]
 fn style_values_are_checked() {
     let f = Fixture::with_rules(

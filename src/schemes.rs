@@ -31,9 +31,13 @@ pub fn accepted(scheme: &str) -> bool {
     SCHEMES.iter().any(|s| s.name == scheme)
 }
 
+pub fn names() -> impl Iterator<Item = &'static str> {
+    SCHEMES.iter().map(|s| s.name)
+}
+
 /// The accepted schemes, for a message.
 pub fn accepted_list() -> String {
-    SCHEMES.iter().map(|s| s.name).collect::<Vec<_>>().join(", ")
+    names().collect::<Vec<_>>().join(", ")
 }
 
 /// The MIME types `--install` registers us for.

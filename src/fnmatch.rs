@@ -1,4 +1,5 @@
-//! Shell-style globs: `*` matches anything (including `/`), `?`
+//! Shell-style globs: `*` matches anything in the text it is given
+//! (including `/`: `src/urlpattern.rs` keeps link parts apart), `?`
 //! one character, `[...]` a class (`[!...]` negated, `a-z` ranges). An
 //! unclosed `[` is literal and there are no escapes. Case-sensitive: callers
 //! lowercase both sides for case-blind matching.

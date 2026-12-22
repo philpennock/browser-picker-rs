@@ -266,6 +266,40 @@ host = "k.example"
 target = "vivaldi/Personal"
 "#
         .into(),
+        r#"
+[[rules]]
+url = "*j.example*"
+target = "vivaldi/Work"
+[[rules]]
+note = "one bad pattern in a list"
+url = ["https://j.example/*", "https://k.example"]
+target = "vivaldi/Work"
+[[rules]]
+url = "ftp://j.example/*"
+target = "vivaldi/Work"
+[[rules]]
+url = "https://user:pw@j.example/*"
+target = "vivaldi/Work"
+[[rules]]
+url = "https:///x"
+target = "vivaldi/Work"
+[[rules]]
+url = "https://j.example:https/*"
+target = "vivaldi/Work"
+[[rules]]
+url = "https://j.example?a=b/*"
+target = "vivaldi/Work"
+[[rules]]
+url = "https://[!/]j.example/*"
+target = "vivaldi/Work"
+[[rules]]
+url = "https://bücher.example/*"
+target = "vivaldi/Work"
+[[rules]]
+url = "https://k.example/*"
+target = "vivaldi/Personal"
+"#
+        .into(),
     ];
     for (i, c) in bad_configs.iter().enumerate() {
         t.note(&format!("bad config {}", i + 1));

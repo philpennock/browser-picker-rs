@@ -143,6 +143,27 @@ Ideas not yet taken up:
 To read `xdg-open`'s source without installing it:
 `apt-get download xdg-utils && dpkg-deb -x xdg-utils_*.deb DIR`.
 
+### A link can't borrow another site's rule
+
+A rule can open a link without asking, so a page must not be able to
+choose which rule its links match. Links are compared by their parsed
+parts, never as one string:
+
+- `url` patterns are split into scheme, host, port and path when the
+  config loads (`src/urlpattern.rs`), and each is matched alone. The query
+  and fragment count as path: whoever writes one writes the others, and
+  `?` was already a wildcard.
+- The host comes from a real parse, after dropping `user:password@`. A
+  pattern with a user name is an error, since it could never match.
+- A pattern without a port means the default port. Another port on the
+  same host can be another service, so it has to be asked for (`:8443`,
+  `:*`).
+- A pattern that can't be split is a config error, so the picker says so
+  and asks, instead of guessing.
+
+`regex` still sees the whole link; that is what it's for. The example
+config says how to anchor one.
+
 ### Accessibility
 
 Accessibility is important to this project. What the picker already

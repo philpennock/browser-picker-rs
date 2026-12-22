@@ -1,13 +1,33 @@
 //! Matching: unwrapping redirectors, normalising, rules, and the decision.
 
-use url::{Host, Url};
+use url::{Host, Position, Url};
 
 use crate::browsers::REDIRECTORS;
 use crate::config::{Config, Rule, Unwrap};
 use crate::fnmatch::fnmatchcase;
 
-/// (URL as rules see it, bare lowercase host).
-///
+/// A link as rules see it: the text, and the parts `url` and `host` match.
+#[derive(Debug, Default)]
+pub struct Link {
+    pub text: String,
+    /// Empty for a string that isn't a URL.
+    pub scheme: String,
+    /// Lowercase, an IPv6 address without its brackets. Empty if there's none.
+    pub host: String,
+    /// In digits, the scheme's default if the link gives none. Empty for
+    /// schemes without ports.
+    pub port: String,
+    pub port_is_default: bool,
+    path_at: usize,
+}
+
+impl Link {
+    /// Everything after the host and port, query and fragment included.
+    pub fn path(&self) -> &str {
+        &self.text[self.path_at..]
+    }
+}
+
 /// Lowercases scheme and host, converts the host to its ASCII (IDNA) form,
 /// drops any user:password@ part and default ports. The host comes from a
 /// real parse, so `https://github.com@evil.example/` has host `evil.example`.
@@ -18,9 +38,12 @@ use crate::fnmatch::fnmatchcase;
 /// `\` as `/` in http(s) URLs. A string it can't parse is not a link
 /// (see `main::split_urls`), so this only sees parseable URLs; anything else
 /// is returned as is, with no host.
-pub fn normalise(url: &str) -> (String, String) {
+pub fn normalise(url: &str) -> Link {
     let Ok(mut u) = Url::parse(url) else {
-        return (url.to_string(), String::new());
+        return Link {
+            text: url.to_string(),
+            ..Link::default()
+        };
     };
     let _ = u.set_password(None);
     let _ = u.set_username("");
@@ -30,7 +53,14 @@ pub fn normalise(url: &str) -> (String, String) {
         Some(Host::Ipv6(a)) => a.to_string(),
         None => String::new(),
     };
-    (u.into(), host)
+    Link {
+        scheme: u.scheme().to_string(),
+        host,
+        port: u.port_or_known_default().map_or(String::new(), |p| p.to_string()),
+        port_is_default: u.port().is_none(),
+        path_at: u[..Position::BeforePath].len(),
+        text: u.into(),
+    }
 }
 
 /// The real destination of a link wrapped by a known redirector, up to
@@ -70,20 +100,7 @@ pub fn unwrap(url: &str, depth: usize) -> String {
     url
 }
 
-fn glob(s: &str, pat: &str, case_sensitive: bool) -> bool {
-    let (s, pat) = if case_sensitive {
-        (s.to_string(), pat.to_string())
-    } else {
-        (s.to_lowercase(), pat.to_lowercase())
-    };
-    if fnmatchcase(&s, &pat) {
-        return true;
-    }
-    // ".../org/*" also matches ".../org" itself.
-    pat.strip_suffix("/*").is_some_and(|p| fnmatchcase(&s, p))
-}
-
-fn host_matches(host: &str, pat: &str) -> bool {
+pub fn host_matches(host: &str, pat: &str) -> bool {
     let pat = pat.to_lowercase();
     if let Some(domain) = pat.strip_prefix('.') {
         // ".example.com": the domain and any subdomain
@@ -92,14 +109,14 @@ fn host_matches(host: &str, pat: &str) -> bool {
     fnmatchcase(host, &pat)
 }
 
-pub fn rule_matches(r: &Rule, norm: &str, host: &str) -> bool {
-    if !r.url.is_empty() && !r.url.iter().any(|p| glob(norm, p, r.case_sensitive)) {
+pub fn rule_matches(r: &Rule, link: &Link) -> bool {
+    if !r.url.is_empty() && !r.url.iter().any(|p| p.matches(link, r.case_sensitive)) {
         return false;
     }
-    if !r.host.is_empty() && !r.host.iter().any(|p| host_matches(host, p)) {
+    if !r.host.is_empty() && !r.host.iter().any(|p| host_matches(&link.host, p)) {
         return false;
     }
-    if !r.regex.is_empty() && !r.regex.iter().any(|rx| rx.is_match(norm)) {
+    if !r.regex.is_empty() && !r.regex.iter().any(|rx| rx.is_match(&link.text)) {
         return false;
     }
     true
@@ -133,9 +150,9 @@ pub fn decide(url: &str, cfg: &Config) -> Decision {
     } else {
         unwrap(url, 3)
     };
-    let (norm, host) = normalise(&match_url);
+    let link = normalise(&match_url);
     for r in &cfg.rules {
-        if rule_matches(r, &norm, &host) {
+        if rule_matches(r, &link) {
             let reason = if r.note.is_empty() {
                 format!("rule {}", r.n)
             } else {
@@ -183,7 +200,10 @@ mod tests {
 
     #[test]
     fn normalising() {
-        let n = |u: &str| normalise(u);
+        let n = |u: &str| {
+            let l = normalise(u);
+            (l.text, l.host)
+        };
         assert_eq!(
             n("https://WWW.Example-Corp.COM:443/"),
             (
@@ -262,22 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn globs_and_hosts() {
-        assert!(glob(
-            "https://github.com/ExampleCorp",
-            "https://github.com/examplecorp/*",
-            false
-        ));
-        assert!(!glob(
-            "https://github.com/ExampleCorpElse/x",
-            "https://github.com/ExampleCorp/*",
-            false
-        ));
-        assert!(!glob(
-            "https://github.com/examplecorp/x",
-            "https://github.com/ExampleCorp/*",
-            true
-        ));
+    fn hosts() {
         assert!(host_matches("example-corp.com", ".example-corp.com"));
         assert!(host_matches("www.example-corp.com", ".Example-corp.com"));
         assert!(!host_matches(

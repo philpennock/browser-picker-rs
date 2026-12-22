@@ -108,7 +108,8 @@ src/activation.rs  Wayland activation tokens, on FLTK's connection
 src/dbus.rs        just enough D-Bus to read the desktop's appearance
 src/launch.rs      starting the browser, the log, clipboard, --install, --edit
 src/schemes.rs     the link schemes: which are accepted, which registered
-src/fnmatch.rs     shell-style globs for url and host patterns
+src/urlpattern.rs  url patterns, split into scheme, host, port and path
+src/fnmatch.rs     shell-style globs, for each of those parts and more
 src/quote.rs       quoting for output and error messages
 src/colour.rs      colour parsing; src/x11_colours.rs is the name table
 src/trace.rs       BROWSER_PICKER_TRACE timings

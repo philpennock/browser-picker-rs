@@ -490,3 +490,56 @@ action:     open in 'vivaldi/Personal'
 command:    vivaldi --profile-directory=Default -- https://k.example/
 note:       config has errors, so the picker would be shown instead
 
+### bad config 12
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: rule 1: bad url pattern: '*j.example*' must be scheme://host/path, as in 'https://*.example.com/*' (to match text anywhere in a link, use regex)
+  config error: rule 2 (one bad pattern in a list): bad url pattern: 'https://k.example' needs a / after the host, as in 'https://example.com/*'
+  config error: rule 3: bad url pattern: scheme 'ftp' matches none of http, https, file
+  config error: rule 4: bad url pattern: leave out the user name before '@' in front of 'j.example': links are matched without theirs
+  config error: rule 5: bad url pattern: 'https:///x' has no host
+  config error: rule 6: bad url pattern: port 'https' isn't a number or a wildcard
+  config error: rule 7: bad url pattern: host 'j.example?a=b' can't contain '='
+  config error: rule 8: bad url pattern: host '[!' has an unclosed '['
+  config error: rule 9: bad url pattern: host 'bücher.example': write a name with 'ü' in its xn-- form, which --explain shows as 'normalised'
+targets:
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+  skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: rule 1: bad url pattern: '*j.example*' must be scheme://host/path, as in 'https://*.example.com/*' (to match text anywhere in a link, use regex)
+config error: rule 2 (one bad pattern in a list): bad url pattern: 'https://k.example' needs a / after the host, as in 'https://example.com/*'
+config error: rule 3: bad url pattern: scheme 'ftp' matches none of http, https, file
+config error: rule 4: bad url pattern: leave out the user name before '@' in front of 'j.example': links are matched without theirs
+config error: rule 5: bad url pattern: 'https:///x' has no host
+config error: rule 6: bad url pattern: port 'https' isn't a number or a wildcard
+config error: rule 7: bad url pattern: host 'j.example?a=b' can't contain '='
+config error: rule 8: bad url pattern: host '[!' has an unclosed '['
+config error: rule 9: bad url pattern: host 'bücher.example': write a name with 'ü' in its xn-- form, which --explain shows as 'normalised'
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   rule 10
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://k.example/
+note:       config has errors, so the picker would be shown instead
+

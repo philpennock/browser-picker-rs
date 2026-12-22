@@ -82,7 +82,7 @@ target = "vivaldi/Banking"
 # No note: the reason shown is just "rule 8". Every matcher kind must match.
 [[rules]]
 host = "intranet.example"
-url = "*/admin/*"
+url = "*://*/admin/*"
 ask = true
 suggest = "vivaldi/Consulting"
 

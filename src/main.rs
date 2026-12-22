@@ -39,6 +39,7 @@ mod picker;
 mod quote;
 mod schemes;
 mod trace;
+mod urlpattern;
 mod x11_colours;
 
 use std::os::unix::ffi::OsStrExt;
@@ -325,7 +326,7 @@ fn cmd_explain(urls: &[String], bad: &[(String, String)], targets: &Targets, cfg
             println!("unwrapped:  {}", printable(&d.match_url));
         }
         if !u.is_empty() {
-            println!("normalised: {}", printable(&normalise(&d.match_url).0));
+            println!("normalised: {}", printable(&normalise(&d.match_url).text));
         }
         println!("decision:   {}", printable(&d.reason));
         if let Some(target) = &d.target {

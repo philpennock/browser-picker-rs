@@ -142,6 +142,12 @@ bg = "#10B981"
 key = "w"
 ```
 
+A `url` pattern is `scheme://host/path`, and `*` never crosses from one of
+those parts into the next: `https://*.example.com/*` can't match
+`https://evil.example/?u=https://www.example.com/`. A pattern without all
+three parts is reported as a mistake; to match text anywhere in a link, use
+`regex`.
+
 Targets are `browser/profile name`. To see what it found, and what it
 would do with a link:
 
