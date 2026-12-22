@@ -411,16 +411,21 @@ pub fn cmd_install() -> i32 {
             println!("skipped (not installed): {}", shell_join(c));
             return;
         }
-        let status = match Command::new(c[0]).args(&c[1..]).stdin(Stdio::null()).output() {
-            Ok(o) if o.status.success() => "ok".to_string(),
-            Ok(o) => format!(
-                "failed ({}) {}",
-                o.status.code().unwrap_or(-1),
+        // Say so first: xdg-settings can take seconds, and silence looks
+        // like a hang. Rust's stdout flushes at each newline, even to a pipe.
+        println!("running: {}", shell_join(c));
+        let start = Instant::now();
+        let result = Command::new(c[0]).args(&c[1..]).stdin(Stdio::null()).output();
+        let secs = start.elapsed().as_secs_f64();
+        match result {
+            Ok(o) if o.status.success() => println!("  ok ({secs:.1} s)"),
+            Ok(o) => println!(
+                "  failed ({}, {secs:.1} s): {}",
+                o.status,
                 String::from_utf8_lossy(&o.stderr).trim()
             ),
-            Err(e) => format!("failed ({e})"),
-        };
-        println!("{status}: {}", shell_join(c));
+            Err(e) => println!("  failed: {e}"),
+        }
     };
     run(&["xdg-settings", "set", "default-web-browser", name]);
     let mut xdg_mime = vec!["xdg-mime", "default", name];
