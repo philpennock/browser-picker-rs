@@ -861,8 +861,17 @@ mod tests {
     /// off, which `dumpable_only_while_the_portal_is_asked` watches.
     static ASKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+        ASKING.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn ask(bus: &Bus) -> Looks {
-        let _one = ASKING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = one_at_a_time();
+        ask_locked(bus)
+    }
+
+    /// For a test that already holds `one_at_a_time`.
+    fn ask_locked(bus: &Bus) -> Looks {
         desktop_looks(connect(&bus.address).unwrap(), Duration::from_secs(5))
     }
 
@@ -909,6 +918,8 @@ mod tests {
         // The portal identifies callers through /proc/<pid>/root, which a
         // non-dumpable process hides from it unless it runs as root.
         let Some(bus) = Bus::start() else { return };
+        // Until the last check: another test's ask would turn the flag on.
+        let _one = one_at_a_time();
         // SAFETY: prctl with plain integer arguments.
         let dumpable = || unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
         unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
@@ -922,7 +933,7 @@ mod tests {
             }
             None
         });
-        ask(&bus);
+        ask_locked(&bus);
         portal.join().unwrap();
         assert_eq!(
             DUMPABLE_WHEN_ASKED.load(std::sync::atomic::Ordering::SeqCst),
