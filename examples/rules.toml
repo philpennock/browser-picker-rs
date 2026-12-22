@@ -86,6 +86,46 @@ note = "Social media"
 host = [".x.com", ".bsky.app", ".reddit.com", ".facebook.com"]
 target = "vivaldi/Social"
 
+# Mastodon has thousands of servers, so these three rules recognise its links
+# by shape, surest first. A profile is https://SERVER/@name, and a post adds a
+# long number. Where a rule has both host and regex, both must match.
+#
+# The host patterns come from the 285 servers that joinmastodon.org listed in
+# December 2026 (https://api.joinmastodon.org/servers), as shares of that list:
+#   .social     34%      mastodon.*  13%      social.*  5%
+#   mstdn.*      3%      toot.*       3%      masto.*   2%
+# Together, 57%. The rest have names that no pattern would catch: add the ones
+# you meet to the first rule, as with the last three hosts there.
+
+# Certain: the host is named after Mastodon, or is a server we know. Open it.
+[[rules]]
+note = "Mastodon: sure of the host"
+host = [
+  "mastodon.*", "mstdn.*", "masto.*",
+  "hachyderm.io", "infosec.exchange", "mathstodon.xyz",
+]
+regex = '^https://[^/]+/@[^/]'
+target = "vivaldi/Social"
+
+# Certain: a post, whatever the host. Post numbers have had 18 digits since
+# 2018, and the other big sites with /@name links (YouTube, TikTok, Threads,
+# Medium) don't put a bare number after the name.
+[[rules]]
+note = "Mastodon: post link, any host"
+regex = '^https://[^/]+/@[^/]+/1\d{17}(?:[/?#]|$)'
+target = "vivaldi/Social"
+
+# Likely: "social" and "toot" are ordinary words, so some other kind of site
+# could have such a host and /@name links too. So ask, with Social preselected:
+# Enter accepts it, any other button overrules it. If it turns out to be right
+# every time, replace the ask and suggest lines with target = "vivaldi/Social".
+[[rules]]
+note = "Mastodon: probably, from the host"
+host = [".social", "social.*", "toot.*"]
+regex = '^https://[^/]+/@[^/]'
+ask = true
+suggest = "vivaldi/Social"
+
 [[rules]]
 note = "Google Docs: could be either"
 host = "docs.google.com"

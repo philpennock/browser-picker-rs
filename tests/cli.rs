@@ -899,6 +899,53 @@ fn the_example_rules_are_valid() {
     assert!(stdout.contains("vivaldi/Work"), "{stdout}");
 }
 
+/// The Mastodon rules in the example lean on their order: a sure host or a
+/// post link opens at once, and only what's left asks.
+#[test]
+fn the_example_mastodon_rules_open_or_ask() {
+    let example = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/rules.toml"));
+    let f = Fixture::with_rules(example);
+    let sure = "Mastodon: sure of the host => open in 'vivaldi/Social'";
+    let post = "Mastodon: post link, any host => open in 'vivaldi/Social'";
+    let likely = "Mastodon: probably, from the host => ask, 'vivaldi/Social' preselected";
+    let none = "no rule matched => ask";
+    let cases = [
+        ("https://mastodon.social/@someone", sure),
+        ("https://mastodon.example/@someone", sure),
+        ("https://hachyderm.io/@someone/115700000000000001", sure),
+        ("https://fedi.example/@someone/115700000000000001", post),
+        (
+            "https://fedi.example/@a@other.example/115700000000000001?x=1",
+            post,
+        ),
+        // The host alone would ask, but a post number settles it.
+        ("https://social.example/@someone/115700000000000001", post),
+        ("https://myname.social/@someone", likely),
+        ("https://social.example/@someone", likely),
+        ("https://toot.example/@someone", likely),
+        // Not a profile or a post.
+        ("https://mastodon.social/about", none),
+        ("https://social.example/", none),
+        ("https://fedi.example/@someone", none),
+        // Other sites' /@name links, and a number of the wrong length.
+        ("https://www.youtube.com/@someone", none),
+        ("https://www.tiktok.com/@someone/video/7300000000000000001", none),
+        ("https://medium.com/@someone/10-things-1234567890ab", none),
+        ("https://fedi.example/@someone/1157000000000000012", none),
+        // A Mastodon link inside another site's link.
+        ("https://evil.example/?u=https://myname.social/@someone", none),
+    ];
+    for (url, want) in cases {
+        let got = decision(&f, url);
+        // The rule's number isn't the point, and changes as rules are added.
+        let got = match got.strip_prefix("rule ").and_then(|r| r.split_once(": ")) {
+            Some((_, rest)) => rest,
+            None => &got,
+        };
+        assert_eq!(got, want, "{url}");
+    }
+}
+
 /// `--version` carries the build stamp this test was compiled with, so a
 /// stale binary (one built with another stamp, or packaged over the real
 /// one) fails here instead of quietly running old code everywhere else.
