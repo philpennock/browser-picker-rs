@@ -54,11 +54,7 @@ jobs:
           BROWSER_PICKER_SWAY_TESTS=1 cargo test --locked
       - name: Window tests on X11, the fallback
         run: |
-          Xvfb :99 -screen 0 1280x800x24 &
-          sleep 1
-          DISPLAY=:99 openbox &
-          sleep 1
-          BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --locked --test gui -- --test-threads=1
+          tools/with-xvfb.sh cargo test --locked --test gui -- --test-threads=1
       - name: The crate as published builds
         run: cargo package --locked
 
@@ -83,8 +79,4 @@ jobs:
         # strace needs CAP_SYS_PTRACE: see the default job's tests.
         run: |
           sudo setcap cap_sys_ptrace+ep "$(command -v strace)"
-          Xvfb :99 -screen 0 1280x800x24 &
-          sleep 1
-          DISPLAY=:99 openbox &
-          sleep 1
-          BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --locked $FEATURES --test gui -- --test-threads=1
+          tools/with-xvfb.sh cargo test --locked $FEATURES --test gui -- --test-threads=1

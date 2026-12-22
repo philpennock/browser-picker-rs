@@ -37,6 +37,7 @@ mod matching;
 mod order;
 mod picker;
 mod quote;
+mod schemes;
 mod trace;
 mod x11_colours;
 
@@ -49,8 +50,6 @@ use crate::launch::{Log, TokenEnv, config_path, launch};
 use crate::matching::{Decision, decide, normalise};
 use crate::order::{picker_order, style_for};
 use crate::quote::{printable, repr, repr_list, shell_join, str_value};
-
-const ALLOWED_SCHEMES: &[&str] = &["http", "https", "file"];
 
 // ---- Command line ---------------------------------------------------------------
 
@@ -252,8 +251,8 @@ fn split_urls(args: &[String]) -> (Vec<String>, Vec<(String, String)>) {
         {
             a = file_uri(&p);
         }
-        if !ALLOWED_SCHEMES.contains(&raw_scheme(&a).as_str()) {
-            bad.push((a, format!("not one of {}", ALLOWED_SCHEMES.join(", "))));
+        if !schemes::accepted(&raw_scheme(&a)) {
+            bad.push((a, format!("not one of {}", schemes::accepted_list())));
         } else if url::Url::parse(&a).is_err() {
             bad.push((a, "not a valid link".into()));
         } else {

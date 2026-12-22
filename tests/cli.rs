@@ -753,6 +753,62 @@ fn install_writes_desktop_entry() {
     );
 }
 
+/// `xdg-settings set default-web-browser` also registers `about` and
+/// `unknown`, which we refuse, in mimeapps.list and in our desktop entry.
+#[test]
+fn install_undoes_what_xdg_settings_adds() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    // Shell builtins only: the PATH here has nothing else.
+    let fake = f.bin().join("xdg-settings");
+    std::fs::write(
+        &fake,
+        r#"#!/bin/sh
+printf '%s\n' '[Default Applications]' 'x-scheme-handler/mailto=mail.desktop' \
+  "text/html=$3" "x-scheme-handler/http=$3" "x-scheme-handler/https=$3" \
+  "x-scheme-handler/about=$3" "x-scheme-handler/unknown=$3" > "$HOME/dotfiles.list"
+printf '%s\n' '[Desktop Entry]' \
+  'MimeType=x-scheme-handler/unknown;x-scheme-handler/about;x-scheme-handler/http;' \
+  > "$HOME/.local/share/applications/$3"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // A symlink, as people keep it with their dotfiles: it must stay one.
+    let list = f.home().join(".config/mimeapps.list");
+    std::fs::write(f.home().join("dotfiles.list"), "").unwrap();
+    std::os::unix::fs::symlink("../dotfiles.list", &list).unwrap();
+
+    let out = f.run(&["--install"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains("ok: xdg-settings set default-web-browser"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("mimeapps.list: x-scheme-handler/about, x-scheme-handler/unknown\n"),
+        "{stdout}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&list).unwrap(),
+        "[Default Applications]\n\
+         x-scheme-handler/mailto=mail.desktop\n\
+         text/html=browser-picker.desktop\n\
+         x-scheme-handler/http=browser-picker.desktop\n\
+         x-scheme-handler/https=browser-picker.desktop\n"
+    );
+    assert!(list.is_symlink(), "mimeapps.list was replaced");
+    let entry =
+        std::fs::read_to_string(f.home().join(".local/share/applications/browser-picker.desktop")).unwrap();
+    assert!(
+        entry.contains(
+            "\nMimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;application/xhtml+xml;\n"
+        ),
+        "{entry}"
+    );
+}
+
 // ---- The build ---------------------------------------------------------------
 
 #[test]

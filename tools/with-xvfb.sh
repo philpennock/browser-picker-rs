@@ -17,7 +17,7 @@ if [ -n "${BROWSER_PICKER_GUI_DISPLAY:-}" ]; then
 fi
 
 missing=""
-for t in Xvfb openbox xdotool; do
+for t in Xvfb openbox xdotool xprop; do
 	command -v "$t" >/dev/null || missing="$missing $t"
 done
 if [ -n "$missing" ]; then
@@ -48,7 +48,17 @@ done
 [ -e "/tmp/.X11-unix/X$n" ] || { echo "with-xvfb: Xvfb $d didn't start" >&2; exit 1; }
 DISPLAY=$d openbox >/dev/null 2>&1 &
 pids+=($!)
-sleep 1
+# The socket appears before the server answers, and on a busy machine that
+# can take seconds. A window mapped while openbox is still starting may
+# never show, so wait until openbox has announced itself.
+ready=""
+for _ in $(seq 100); do
+	case "$(timeout 5 xprop -display "$d" -root _NET_SUPPORTING_WM_CHECK 2>/dev/null)" in
+	*"window id # 0x"*) ready=1; break ;;
+	esac
+	sleep 0.1
+done
+[ -n "$ready" ] || { echo "with-xvfb: openbox didn't start on $d" >&2; exit 1; }
 
 echo "with-xvfb: running on $d" >&2
 export DISPLAY=$d BROWSER_PICKER_GUI_DISPLAY=$d
