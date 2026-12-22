@@ -84,8 +84,10 @@ the binary you run, so run the installed one:
 ~/.cargo/bin/browser-picker --install
 ```
 
-It runs `xdg-settings` and `xdg-mime` for you, and says what it did. To
-undo it, choose another default browser in your desktop's settings.
+It runs `xdg-settings`, `xdg-mime` and `update-desktop-database` for you,
+naming each command before it runs and saying how it went and how long it
+took. The first can take several seconds. To undo the install, choose
+another default browser in your desktop's settings.
 
 To update later, run the same `cargo install` command again (after a
 `git pull` in the copy of the repository).

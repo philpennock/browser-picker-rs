@@ -783,7 +783,7 @@ printf '%s\n' '[Desktop Entry]' \
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(
-        stdout.contains("ok: xdg-settings set default-web-browser"),
+        stdout.contains("running: xdg-settings set default-web-browser browser-picker.desktop\n  ok ("),
         "{stdout}"
     );
     assert!(
@@ -806,6 +806,59 @@ printf '%s\n' '[Desktop Entry]' \
             "\nMimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;application/xhtml+xml;\n"
         ),
         "{entry}"
+    );
+}
+
+/// xdg-settings can take seconds: each command is named before it runs, so
+/// a wait doesn't look like a hang, and a failure says why.
+#[test]
+fn install_names_each_command_before_running_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    // Each fake copies what --install had printed by the time it started.
+    // Shell builtins only: the PATH here has nothing else.
+    for (tool, end) in [
+        ("xdg-settings", "exit 0"),
+        ("xdg-mime", "echo 'no luck' >&2; exit 3"),
+    ] {
+        let fake = f.bin().join(tool);
+        let script = format!(
+            "#!/bin/sh\nwhile read -r l; do printf '%s\\n' \"$l\"; done \
+             < \"$TESTDIR/stdout\" > \"$TESTDIR/seen-{tool}\"\n{end}\n"
+        );
+        std::fs::write(&fake, script).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let stdout = f.root().join("stdout");
+    let status = std::process::Command::new(common::BIN)
+        .env_clear()
+        .env("HOME", f.home())
+        .env("PATH", f.bin())
+        .env("TESTDIR", f.root())
+        .arg("--install")
+        .stdout(std::fs::File::create(&stdout).unwrap())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(0));
+    for (tool, command) in [
+        (
+            "xdg-settings",
+            "running: xdg-settings set default-web-browser browser-picker.desktop",
+        ),
+        (
+            "xdg-mime",
+            "running: xdg-mime default browser-picker.desktop x-scheme-handler/http",
+        ),
+    ] {
+        let seen = std::fs::read_to_string(f.root().join(format!("seen-{tool}"))).unwrap();
+        let last = seen.lines().last().unwrap_or_default();
+        assert!(last.starts_with(command), "{tool} started after only:\n{seen}");
+    }
+    let all = std::fs::read_to_string(&stdout).unwrap();
+    assert!(
+        all.lines()
+            .any(|l| l.starts_with("  failed (exit status: 3, ") && l.ends_with(" s): no luck")),
+        "{all}"
     );
 }
 
