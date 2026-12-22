@@ -12,6 +12,7 @@ use crate::browsers::LOG_MAX_BYTES;
 use crate::config::Config;
 use crate::discover::{Target, expand_user, home, self_exe, which};
 use crate::quote::{repr, shell_join, shell_quote};
+use crate::schemes;
 
 /// `$VAR`, or `~/<default>` when it's unset or empty (XDG spec).
 pub fn xdg(var: &str, default: &str) -> PathBuf {
@@ -312,7 +313,7 @@ Icon=web-browser
 Terminal=false
 NoDisplay=true
 Categories=Network;WebBrowser;
-MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;application/xhtml+xml;
+MimeType={types};
 ";
 
 fn is_executable(p: &Path) -> bool {
@@ -348,6 +349,30 @@ fn desktop_exec_arg(s: &str) -> Option<String> {
     Some(q.replace('\\', "\\\\"))
 }
 
+/// Takes us out of `file` (a mimeapps.list) as the handler for schemes we
+/// refuse. Returns the MIME types removed; no such file is nothing to do.
+fn unregister_refused(file: &Path, app: &str) -> std::io::Result<Vec<String>> {
+    // Followed to the real file, so a symlinked one stays a symlink.
+    let file = match file.canonicalize() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        r => r?,
+    };
+    let (text, removed) = schemes::without_refused(&std::fs::read_to_string(&file)?, app);
+    if !removed.is_empty() {
+        // Replaced in one step: it holds every other default application too.
+        let mut tmp = file.clone().into_os_string();
+        tmp.push(format!(".browser-picker-{}", std::process::id()));
+        let replaced = std::fs::write(&tmp, text)
+            .and_then(|()| std::fs::set_permissions(&tmp, file.metadata()?.permissions()))
+            .and_then(|()| std::fs::rename(&tmp, &file));
+        if replaced.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        replaced?;
+    }
+    Ok(removed)
+}
+
 pub fn cmd_install() -> i32 {
     let me = self_exe().unwrap_or_else(|| PathBuf::from("browser-picker"));
     let me_s = me.to_string_lossy().into_owned();
@@ -363,32 +388,28 @@ pub fn cmd_install() -> i32 {
     };
     let dir = apps_dir();
     let desktop = dir.join("browser-picker.desktop");
-    let written = std::fs::create_dir_all(&dir)
-        .and_then(|()| std::fs::write(&desktop, DESKTOP_ENTRY.replace("{exec}", &exe)));
-    if let Err(e) = written {
-        eprintln!("browser-picker: cannot write {}: {e}", desktop.display());
+    let types = schemes::registered_types();
+    // {exec} last: the path could hold anything.
+    let entry = DESKTOP_ENTRY
+        .replace("{types}", &types.join(";"))
+        .replace("{exec}", &exe);
+    let write_entry = || {
+        let r = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&desktop, &entry));
+        if let Err(e) = &r {
+            eprintln!("browser-picker: cannot write {}: {e}", desktop.display());
+        }
+        r.is_ok()
+    };
+    if !write_entry() {
         return 1;
     }
     println!("wrote {}", desktop.display());
     let name = "browser-picker.desktop";
     let dir_s = dir.to_string_lossy().into_owned();
-    let cmds: [Vec<&str>; 3] = [
-        vec!["update-desktop-database", &dir_s],
-        vec!["xdg-settings", "set", "default-web-browser", name],
-        vec![
-            "xdg-mime",
-            "default",
-            name,
-            "x-scheme-handler/http",
-            "x-scheme-handler/https",
-            "text/html",
-            "application/xhtml+xml",
-        ],
-    ];
-    for c in cmds {
+    let run = |c: &[&str]| {
         if which(c[0]).is_none() {
-            println!("skipped (not installed): {}", shell_join(&c));
-            continue;
+            println!("skipped (not installed): {}", shell_join(c));
+            return;
         }
         let status = match Command::new(c[0]).args(&c[1..]).stdin(Stdio::null()).output() {
             Ok(o) if o.status.success() => "ok".to_string(),
@@ -399,8 +420,31 @@ pub fn cmd_install() -> i32 {
             ),
             Err(e) => format!("failed ({e})"),
         };
-        println!("{status}: {}", shell_join(&c));
+        println!("{status}: {}", shell_join(c));
+    };
+    run(&["xdg-settings", "set", "default-web-browser", name]);
+    let mut xdg_mime = vec!["xdg-mime", "default", name];
+    xdg_mime.extend(types.iter().map(String::as_str));
+    run(&xdg_mime);
+
+    // xdg-settings also registers us for schemes we refuse, both in our
+    // desktop entry and in mimeapps.list: put both right, before
+    // update-desktop-database caches the entry.
+    if !write_entry() {
+        return 1;
     }
+    let lists = [
+        xdg("XDG_CONFIG_HOME", ".config").join("mimeapps.list"),
+        dir.join("mimeapps.list"), // where older xdg-utils wrote
+    ];
+    for list in lists {
+        match unregister_refused(&list, name) {
+            Ok(removed) if removed.is_empty() => {}
+            Ok(removed) => println!("removed from {}: {}", list.display(), removed.join(", ")),
+            Err(e) => println!("warning: cannot tidy {}: {e}", list.display()),
+        }
+    }
+    run(&["update-desktop-database", &dir_s]);
     if let Some(b) = std::env::var_os("BROWSER").filter(|b| !b.is_empty()) {
         println!(
             "note: $BROWSER is set to {}; some programs use it instead of the desktop default.",
