@@ -92,9 +92,8 @@ Links carry sign-in tokens, password-reset codes and the like. So:
   the portal's refusal; check as another user. `main.rs` parses `argv::args()`, not
   `std::env::args()`.
 - The picker window shows links without their query string, fragment or
-  password (`hide_secrets` in
-  `src/picker/text.rs`), so a screen share or screenshot
-  doesn't catch a token. Ctrl+L toggles the whole link. Copying and
+  password (`hide_secrets` in `src/picker/text.rs`), so a screen share or
+  screenshot doesn't catch a token. Ctrl+L toggles the whole link. Copying and
   launching use the whole link.
 - In normal mode with a display, when the picker is going to ask, it forks
   just before showing the window and the parent exits at once
@@ -152,10 +151,43 @@ tidying it would break that. `matching::Received` keeps the link as given
 beside the text we parse; `main::open_url` picks what's opened, and Ctrl+C
 copies the same. `tests/cli.rs` and `tests/gui.rs` pin it.
 
-Changing a link takes the user's say-so. Today that is only
-`unwrap = "open"`, which opens the address inside a known wrapper, in its
-parsed form. An argument that is a file's path, not a link, becomes a
+Changing a link takes the user's say-so. `unwrap = "open"` opens the
+address inside a known wrapper, in its parsed form. The picker's clean-ups
+are the other way (next section). An argument that is a file's path, not a link, becomes a
 `file://` link.
+
+### Cleaning up takes a key press
+
+`src/cleanup.rs` finds what's wrong with a link and mends it;
+`src/picker/state.rs` offers that. The choices behind it:
+
+- **Nothing is remembered.** A clean-up is for the links on screen. A
+  setting would be a standing exception to the rule above.
+- **A malformed link needs Ctrl+Enter** to open untouched, a different key
+  from the usual ones, so that habit can't do it. A rule doesn't open one
+  either: `main::run` asks instead, with the rule's browser suggested. A
+  per-host exception can be added if one is ever needed.
+- **Whitespace isn't malformed**, except spaces beside a line break inside
+  the link: the maintainer's decision, as it's common in copied links.
+  Tested 2026-12 by command line with Vivaldi 8.3, Chromium, Brave 1.101,
+  Opera 142 and Firefox 162: all trim the ends and drop tabs and line
+  breaks inside, but turn the spaces beside a line break into `%20`, which
+  is the wrong address. (Chromium's address bar drops those as well, but
+  that's for pasted text only.)
+- **Bad bytes become `%XX`**, which keeps their value: a server that uses
+  Latin-1 paths gets what it expects. Chromium replaces such bytes with
+  U+FFFD itself (checked 2026-12), so untouched they never arrive.
+  Replacing them here, as v0.1.1 did, is offered but not recommended.
+- **Tracking tags are never part of the one-key clean-up.** They aren't
+  damage, and some sites may use them. `browsers::TRACKING` is short and
+  keeps to names with no other use, so that it needs little upkeep.
+- **A clean-up can't change where a link leads.** A unit test tries every
+  combination, with awkward bytes at every position, and compares the
+  scheme, host and port.
+- **The zero-width joiners aren't "invisible characters"**: Persian,
+  several Indic scripts and emoji need them.
+- What the picker says about a problem names bytes, characters and tag
+  names, and never quotes the link, whose query may be hidden.
 
 ### A link can't borrow another site's rule
 
@@ -186,7 +218,9 @@ Accessibility is important to this project. What the picker already
 does:
 
 - Everything works from the keyboard: number keys, a letter per target,
-  arrows and Enter, Page Up/Down and Home/End, Escape, Ctrl+C, Ctrl+L.
+  arrows and Enter, Page Up/Down and Home/End, Escape, Ctrl+C, Ctrl+L,
+  and Ctrl+K, Ctrl+I and Ctrl+Enter for clean-ups, each of which also has
+  a button that names its key.
   A list taller than the screen's work area scrolls, by keyboard or
   wheel, and keeps the selected row in view.
 - Text the picker draws keeps to glyphs that common desktop fonts all
@@ -195,6 +229,10 @@ does:
 - Every text colour keeps at least 4.5:1 contrast with its background
   (WCAG AA), including colours set in the config; under the desktop's
   high-contrast setting that rises to 7:1 (AAA), with rows outlined.
+- Nothing rests on colour alone. A warning is bold, framed and starts with
+  "Warning:"; a recommended clean-up says so beside its gold rim. Both
+  colours were also checked as people with red or green colour blindness
+  see them (simulated): the warning keeps 4.5:1, the rim 3:1.
 - It follows the desktop's dark-mode and high-contrast settings.
 
 We have looked for ways to do better and not yet found an economical

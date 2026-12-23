@@ -84,7 +84,7 @@ Under Wayland, each test in a headless sway of its own, typing with
 BROWSER_PICKER_SWAY_TESTS=1 cargo test --test wayland
 ```
 
-They cover keys, clicks, pointer motion, both palettes, activation tokens
+They cover keys, clicks, pointer motion, cleaning up a malformed link, both palettes, activation tokens
 across workspaces, descriptors not leaking into the browser or clipboard
 tool, nothing being opened after start-up, and the link staying off the
 process list while the picker waits.
@@ -102,10 +102,12 @@ src/browsers.rs    the browsers, link wrappers and other built-in tables
 src/discover.rs    targets from Local State, profiles.ini and $PATH
 src/config.rs      rules.toml loading and checking (collects every error)
 src/matching.rs    unwrapping, normalising, rule matching
+src/cleanup.rs     what's wrong with a link, and the clean-ups for it
 src/order.rs       picker order, hiding, styles
 src/picker.rs      the window (with src/picker/, the only code that uses FLTK)
-src/picker/        its parts: look (palettes, desktop settings), display,
-                   icons, text, rows, wl (activation tokens)
+src/picker/        its parts: state (what's shown, keys and clicks), look
+                   (palettes, desktop settings), display, icons, text,
+                   rows, wl (activation tokens)
 src/activation.rs  Wayland activation tokens, on FLTK's connection
 src/dbus.rs        just enough D-Bus to read the desktop's appearance
 src/launch.rs      starting the browser, the log, clipboard, --install, --edit

@@ -135,6 +135,17 @@ pub static REDIRECTORS: &[Redirector] = &[
     Redirector { host: "www.youtube.com", path: "/redirect", params: &["q"] },
 ];
 
+/// Query parameters that only say where a click came from, offered for
+/// removal in the picker (never removed unasked). In lowercase; a trailing
+/// `*` matches any ending. Keep to names no site uses for anything else:
+/// Firefox's own list (fbclid to vero_id), then the ad networks' click ids.
+#[rustfmt::skip]
+pub static TRACKING: &[&str] = &[
+    "utm_*",
+    "fbclid", "mc_eid", "mkt_tok", "oly_anon_id", "oly_enc_id", "__s", "_hsenc", "vero_id",
+    "gclid", "dclid", "gbraid", "wbraid", "msclkid", "ttclid", "twclid", "yclid", "igshid",
+];
+
 /// Icon size in pixels, square.
 pub const ICON_SIZE: i32 = 24;
 /// Button colour when no style gives one.

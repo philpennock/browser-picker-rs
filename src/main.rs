@@ -27,6 +27,7 @@ compile_error!(
 mod activation;
 mod argv;
 mod browsers;
+mod cleanup;
 mod colour;
 mod config;
 mod dbus;
@@ -351,6 +352,8 @@ fn cmd_explain(urls: &[Received], bad: &[(String, String)], targets: &Targets, c
             }
             if !cfg.errors.is_empty() {
                 println!("note:       config has errors, so the picker would be shown instead");
+            } else if cleanup::malformed(&open) {
+                println!("note:       the link is malformed, so the picker would be shown instead");
             }
         } else {
             let limit = d
@@ -419,7 +422,7 @@ fn run() -> i32 {
     } else {
         urls.iter().map(|u| decide(&u.text, &cfg)).collect()
     };
-    let open_urls: Vec<OsString> = decisions
+    let mut open_urls: Vec<OsString> = decisions
         .iter()
         .zip(&urls)
         .map(|(d, u)| open_url(&cfg, d, u))
@@ -438,6 +441,10 @@ fn run() -> i32 {
     }
     let mut errors = cfg.errors.clone();
     errors.extend(bad.iter().map(|(b, _)| format!("ignored (not a web link): {b}")));
+    if first.target.is_some() && cleanup::malformed(&open_urls) {
+        // Ask, with the browser it would have opened in selected.
+        first.suggest = first.target.take();
+    }
     trace::mark("decided");
 
     let mut token = TokenEnv::Inherit;
@@ -454,6 +461,7 @@ fn run() -> i32 {
             }
             let args = picker::PickerArgs {
                 urls: &urls,
+                open: &open_urls,
                 targets: &targets,
                 cfg: &cfg,
                 dec: &first,
@@ -461,11 +469,16 @@ fn run() -> i32 {
             };
             match picker::run_picker(&args) {
                 Ok(c) => {
+                    let mut how = "picked";
                     let chosen = c.map(|p| {
                         token = p.token;
+                        if let Some(links) = p.cleaned {
+                            open_urls = links;
+                            how = "picked, link cleaned up";
+                        }
                         p.id
                     });
-                    (chosen, "picked".to_string())
+                    (chosen, how.to_string())
                 }
                 Err(e) => {
                     // No display, or the toolkit failed: don't lose the click.

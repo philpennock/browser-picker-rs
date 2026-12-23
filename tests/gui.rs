@@ -13,6 +13,8 @@
 mod common;
 use common::Fixture;
 
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStringExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -42,17 +44,28 @@ struct Picker {
 }
 
 impl Picker {
-    fn open(f: &Fixture, display: &str, args: &[&str]) -> Picker {
+    fn open<S: AsRef<OsStr>>(f: &Fixture, display: &str, args: &[S]) -> Picker {
         Self::open_with_pointer(f, display, args, (640, 200))
     }
 
-    fn open_with_pointer(f: &Fixture, display: &str, args: &[&str], pointer: (i32, i32)) -> Picker {
+    fn open_with_pointer<S: AsRef<OsStr>>(
+        f: &Fixture,
+        display: &str,
+        args: &[S],
+        pointer: (i32, i32),
+    ) -> Picker {
         Self::open_via(f, display, args, pointer, Command::new(common::BIN))
     }
 
     /// The picker started by `cmd` (the binary, or a wrapper that runs it
     /// with `args`).
-    fn open_via(f: &Fixture, display: &str, args: &[&str], pointer: (i32, i32), mut cmd: Command) -> Picker {
+    fn open_via<S: AsRef<OsStr>>(
+        f: &Fixture,
+        display: &str,
+        args: &[S],
+        pointer: (i32, i32),
+        mut cmd: Command,
+    ) -> Picker {
         xdotool(
             display,
             &["mousemove", &pointer.0.to_string(), &pointer.1.to_string()],
@@ -106,6 +119,19 @@ impl Picker {
 
     fn key(&self, k: &str) {
         xdotool(&self.display, &["key", "--clearmodifiers", k]);
+    }
+
+    /// Clicks at `x`, `y` in the client area.
+    fn click(&self, x: i32, y: i32) {
+        let g = self.geometry();
+        let (x, y) = ((g.0 + x).to_string(), (g.1 + y).to_string());
+        xdotool(&self.display, &["mousemove", &x, &y, "click", "1"]);
+    }
+
+    /// Whether it's still waiting a while after a key or click.
+    fn waiting(&mut self) -> bool {
+        std::thread::sleep(Duration::from_millis(300));
+        self.child.try_wait().unwrap().is_none()
     }
 
     /// The client area's root x, y, width and height. (xwininfo, because
@@ -432,8 +458,16 @@ fn ctrl_c_copies_and_closes() {
 fn nothing_is_acquired_after_start_up() {
     let Some(d) = display() else { return };
     // Pick a row (browser launched, log written), then copy (a clipboard
-    // tool run), each under strace.
-    for (what, keys) in [("pick", &["2"][..]), ("copy", &["ctrl+c"][..])] {
+    // tool run), each under strace. Then everything there is to see about a
+    // malformed link: its text mustn't need a font that isn't loaded yet.
+    let tour = [
+        "1", "ctrl+l", "ctrl+i", "1", "2", "Down", "space", "ctrl+i", "ctrl+k", "ctrl+k", "2",
+    ];
+    for (what, link, keys) in [
+        ("pick", UNMATCHED.into(), &["2"][..]),
+        ("copy", UNMATCHED.into(), &["ctrl+c"][..]),
+        ("clean up", malformed(), &tour[..]),
+    ] {
         let f = Fixture::new();
         common::fake_clipboard_tool(&f, "xclip");
         let log = f.root().join("strace");
@@ -441,7 +475,7 @@ fn nothing_is_acquired_after_start_up() {
             return;
         };
         cmd.arg(common::BIN);
-        let p = Picker::open_via(&f, &d, &["--ask", UNMATCHED], (640, 200), cmd);
+        let p = Picker::open_via(&f, &d, &["--ask".into(), link], (640, 200), cmd);
         // Hover over the window, so redraws happen too.
         let (x, y, w, h) = p.geometry();
         xdotool(
@@ -619,6 +653,270 @@ fn browser_gets_no_stray_descriptors() {
         .parse()
         .unwrap();
     assert_ne!(sid, picker_pid, "should be in a session of its own");
+}
+
+// ---- Clean-ups ----------------------------------------------------------------
+
+/// A bad byte in the address, another in the query, a space at the end.
+const MALFORMED: &[u8] = b"https://example.org/caf\xe9?q=\xff&utm_source=x ";
+
+fn malformed() -> OsString {
+    OsString::from_vec(MALFORMED.to_vec())
+}
+
+#[test]
+fn a_malformed_link_opens_untouched_only_on_ctrl_enter() {
+    let Some(d) = display() else { return };
+    // The ordinary ways to open it don't, but do select.
+    for keys in [&["1"][..], &["w"], &["Return"], &["2", "2", "Return", "Up"]] {
+        let f = Fixture::new();
+        f.record_arg();
+        let mut p = Picker::open(&f, &d, &[malformed()]);
+        for k in keys {
+            p.key(k);
+        }
+        assert!(p.waiting(), "{keys:?} opened a malformed link");
+        p.key("ctrl+Return");
+        assert_eq!(p.wait(), 0);
+        assert_eq!(f.arg().as_deref(), Some(MALFORMED), "{keys:?}");
+    }
+
+    // It opens in the row chosen before.
+    let f = Fixture::new();
+    let mut p = Picker::open(&f, &d, &[malformed()]);
+    p.key("2");
+    assert!(p.waiting());
+    p.key("ctrl+Return");
+    assert_eq!(p.wait(), 0);
+    let line = &f.launched(1)[0];
+    assert!(line.starts_with("--profile-directory=Profile 2 -- "), "{line}");
+}
+
+#[test]
+fn a_rule_does_not_open_a_malformed_link_without_asking() {
+    let Some(d) = display() else { return };
+    const LINK: &[u8] = b"https://www.reddit.com/caf\xe9";
+    // The rule's browser is selected, so confirming or cleaning up is all
+    // there is to do. The ordinary key doesn't open it.
+    for (keys, want) in [
+        (["Return", "ctrl+Return"], LINK),
+        (["ctrl+k", "Return"], b"https://www.reddit.com/caf%E9"),
+    ] {
+        let f = Fixture::new();
+        f.record_arg();
+        let mut p = Picker::open(&f, &d, &[OsString::from_vec(LINK.to_vec())]);
+        p.key(keys[0]);
+        assert!(p.waiting(), "{keys:?}: opened on the first key");
+        p.key(keys[1]);
+        assert_eq!(p.wait(), 0);
+        assert_eq!(f.arg().as_deref(), Some(want), "{keys:?}");
+        assert!(f.log().contains("'vivaldi/Social' (picked"), "{}", f.log());
+    }
+}
+
+#[test]
+fn clean_ups_change_what_is_opened() {
+    let Some(d) = display() else { return };
+    let tidy = "https://example.org/caf%E9?q=%FF&utm_source=x";
+    let replaced = "https://example.org/caf\u{fffd}?q=\u{fffd}";
+    // The list is: escape, replace, trim, tracking tags.
+    let cases: [(&[&str], &str); 5] = [
+        (&["ctrl+k", "1"], tidy),
+        (&["ctrl+i", "1", "3", "Return", "1"], tidy),
+        // Escape goes back from the list, rather than cancelling. Escaping
+        // and replacing exclude each other.
+        (&["ctrl+i", "1", "2", "3", "4", "Escape", "Return"], replaced),
+        (
+            &[
+                "ctrl+i", "Down", "space", "End", "space", "Up", "space", "ctrl+i", "w",
+            ],
+            replaced,
+        ),
+        // The choice survives being switched off and on.
+        (
+            &["ctrl+i", "2", "3", "4", "Return", "ctrl+k", "ctrl+k", "1"],
+            replaced,
+        ),
+    ];
+    for (keys, want) in cases {
+        let f = Fixture::new();
+        f.record_arg();
+        let p = Picker::open(&f, &d, &[malformed()]);
+        for k in keys {
+            p.key(k);
+        }
+        assert_eq!(p.wait(), 0, "{keys:?}");
+        assert_eq!(
+            f.arg().map(|a| String::from_utf8(a).unwrap()).as_deref(),
+            Some(want),
+            "{keys:?}"
+        );
+        assert!(f.log().contains("(picked, link cleaned up) ["), "{}", f.log());
+    }
+
+    // Undone, or only half cleaned, it's malformed again.
+    for keys in [&["ctrl+k", "ctrl+k", "1"][..], &["ctrl+i", "3", "Return", "1"]] {
+        let f = Fixture::new();
+        let mut p = Picker::open(&f, &d, &[malformed()]);
+        for k in keys {
+            p.key(k);
+        }
+        assert!(p.waiting(), "{keys:?} opened a malformed link");
+        p.key("Escape");
+        assert_eq!(p.wait(), 1);
+    }
+}
+
+#[test]
+fn a_sound_link_with_tracking_tags_opens_as_it_is() {
+    let Some(d) = display() else { return };
+    let link = "https://example.org/a?utm_source=x&id=1";
+    for (keys, want) in [
+        (&["1"][..], link),
+        // The one-key clean-up leaves the tags: that has to be ticked.
+        (&["ctrl+k", "1"], link),
+        (&["ctrl+i", "1", "Return", "1"], "https://example.org/a?id=1"),
+    ] {
+        let f = Fixture::new();
+        f.record_arg();
+        let p = Picker::open(&f, &d, &[link]);
+        for k in keys {
+            p.key(k);
+        }
+        assert_eq!(p.wait(), 0);
+        assert_eq!(f.arg().unwrap(), want.as_bytes(), "{keys:?}");
+    }
+}
+
+/// The window's pixels, to find things in it by their colour: where they are
+/// depends on the font.
+struct Shot {
+    width: usize,
+    pixels: Vec<[u8; 3]>,
+}
+
+impl Shot {
+    fn take(p: &Picker) -> Shot {
+        // Let the last key or click be drawn.
+        std::thread::sleep(Duration::from_millis(200));
+        let out = Command::new("import")
+            .env("DISPLAY", &p.display)
+            .args(["-window", &p.window, "-depth", "8", "rgb:-"])
+            .output()
+            .expect("import (ImageMagick)");
+        Shot {
+            width: p.geometry().2 as usize,
+            pixels: out.stdout.as_chunks().0.to_vec(),
+        }
+    }
+
+    /// The left end, y and length of each horizontal line of `colour` at
+    /// least `min` long, from the top.
+    fn lines(&self, colour: [u8; 3], min: usize) -> Vec<(i32, i32, i32)> {
+        let mut found = Vec::new();
+        for (y, row) in self.pixels.chunks_exact(self.width).enumerate() {
+            let mut x = 0;
+            for run in row.chunk_by(|a, b| a == b) {
+                if run[0] == colour && run.len() >= min {
+                    found.push((x, y as i32, run.len() as i32));
+                }
+                x += run.len() as i32;
+            }
+        }
+        found
+    }
+
+    /// The middle of each button, in order. (Each has a top and a bottom.)
+    fn buttons(&self) -> Vec<(i32, i32)> {
+        let edges = self.lines([0x59, 0x59, 0x59], 60);
+        let bottom = |&(x, y, w): &(i32, i32, i32)| {
+            let below = |e: &&(i32, i32, i32)| (e.0, e.2) == (x, w) && (10..40).contains(&(e.1 - y));
+            edges.iter().find(below).map(|e| (x + w / 2, (y + e.1) / 2))
+        };
+        edges.iter().filter_map(bottom).collect()
+    }
+
+    /// The middle of the selected row, from its frame.
+    fn selected_row(&self) -> (i32, i32) {
+        let frame = self.lines([0x20, 0x20, 0x20], 200);
+        let (first, last) = (frame.first().unwrap(), frame.last().unwrap());
+        (first.0 + first.2 / 2, (first.1 + last.1) / 2)
+    }
+}
+
+#[test]
+fn clean_up_buttons_work_with_the_mouse() {
+    let Some(d) = display() else { return };
+    let open = || {
+        let f = Fixture::new();
+        f.record_arg();
+        let p = Picker::open(&f, &d, &[malformed()]);
+        (f, p)
+    };
+    let (f, mut p) = open();
+    let row = Shot::take(&p).selected_row();
+    p.click(row.0, row.1);
+    assert!(p.waiting(), "a click opened a malformed link");
+    // The warning has grown by a line that says so.
+    let shot = Shot::take(&p);
+    assert!(shot.selected_row().1 > row.1, "it didn't say why");
+    let buttons = shot.buttons();
+    assert_eq!(buttons.len(), 3, "clean up, look closer, open: {buttons:?}");
+    p.click(buttons[0].0, buttons[0].1);
+    let row = Shot::take(&p).selected_row();
+    p.click(row.0, row.1);
+    assert_eq!(p.wait(), 0);
+    assert_eq!(f.arg().unwrap(), b"https://example.org/caf%E9?q=%FF&utm_source=x");
+
+    let (f, p) = open();
+    let open_as_it_is = Shot::take(&p).buttons()[2];
+    p.click(open_as_it_is.0, open_as_it_is.1);
+    assert_eq!(p.wait(), 0);
+    assert_eq!(f.arg().as_deref(), Some(MALFORMED));
+
+    // A click on the warning's text opens the list; Escape only closes that.
+    let (_f, mut p) = open();
+    let (x, top, _) = Shot::take(&p).lines([0xa0, 0x00, 0x1c], 200)[0];
+    p.click(x + 30, top + 12);
+    p.key("Escape");
+    assert!(p.waiting(), "the list of clean-ups wasn't open");
+    p.key("Escape");
+    assert_eq!(p.wait(), 1);
+}
+
+#[test]
+fn a_cleaned_up_link_is_what_ctrl_c_copies() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    common::fake_clipboard_tool(&f, "xclip");
+    let p = Picker::open(&f, &d, &[malformed()]);
+    p.key("ctrl+k");
+    p.key("ctrl+c");
+    assert_eq!(p.wait(), 1);
+    common::check_copied(&f, "https://example.org/caf%E9?q=%FF&utm_source=x");
+}
+
+#[test]
+fn the_window_stays_on_the_screen_as_it_grows() {
+    // On a display without a window manager: openbox would put it right.
+    if display().is_none() {
+        return;
+    }
+    let x = Xvfb::start();
+    let d = x.display.clone();
+    let screen = xdotool(&d, &["getdisplaygeometry"]);
+    let sh: i32 = screen.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let f = Fixture::with_rules("[[rules]]\nhost = \"example.org\"\nask = [\"vivaldi/Work\"]\n");
+    let p = Picker::open_with_pointer(&f, &d, &[malformed()], (640, sh - 5));
+    let before = p.geometry();
+    p.key("ctrl+i");
+    std::thread::sleep(Duration::from_millis(300));
+    let after = p.geometry();
+    assert!(after.3 > before.3 + 50, "it grew: {before:?} {after:?}");
+    assert!(after.1 + after.3 <= sh, "off the bottom: {after:?} on {sh}");
+    p.key("Escape");
+    p.key("Escape");
+    assert_eq!(p.wait(), 1);
 }
 
 // ---- A window manager that's slow to map windows ------------------------------

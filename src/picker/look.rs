@@ -24,6 +24,8 @@ pub struct Palette {
     /// The reason and the hint.
     pub text_grey: Rgb,
     pub error: Rgb,
+    /// The rim of a recommended clean-up: 3:1 or more on `window` and `row`.
+    pub gold: Rgb,
     /// Rows without a `bg` style.
     pub row: Rgb,
     pub selected: Rgb,
@@ -40,7 +42,8 @@ pub const LIGHT: Palette = Palette {
     text: (0, 0, 0),
     url_grey: (0x50, 0x50, 0x50),
     text_grey: (0x59, 0x59, 0x59),
-    error: (0xb0, 0x00, 0x20),
+    error: (0xa0, 0x00, 0x1c),
+    gold: (0x8a, 0x5a, 0x00),
     row: DEFAULT_BG,
     selected: SELECTED_BORDER,
     outline: None,
@@ -54,6 +57,7 @@ pub const DARK: Palette = Palette {
     url_grey: (0xa8, 0xa8, 0xa8),
     text_grey: (0x9c, 0x9c, 0x9c),
     error: (0xff, 0x7b, 0x72),
+    gold: (0xff, 0xc8, 0x3d),
     row: (0x3a, 0x3a, 0x3a),
     selected: (0xe8, 0xe8, 0xe8),
     outline: None,
@@ -68,6 +72,7 @@ pub const HIGH_LIGHT: Palette = Palette {
     url_grey: (0x33, 0x33, 0x33),
     text_grey: (0x33, 0x33, 0x33),
     error: (0xa0, 0x00, 0x00),
+    gold: (0x7a, 0x50, 0x00),
     row: (0xff, 0xff, 0xff),
     selected: (0, 0, 0),
     outline: Some((0, 0, 0)),
@@ -80,6 +85,7 @@ pub const HIGH_DARK: Palette = Palette {
     url_grey: (0xd6, 0xd6, 0xd6),
     text_grey: (0xd6, 0xd6, 0xd6),
     error: (0xff, 0x80, 0x80),
+    gold: (0xff, 0xd7, 0x00),
     row: (0, 0, 0),
     selected: (0xff, 0xff, 0xff),
     outline: Some((0xff, 0xff, 0xff)),
@@ -280,6 +286,12 @@ pub fn apply_text_scale(backend: Backend, looks: Option<Looks>) {
     ));
 }
 
+/// Half way between two colours.
+pub fn blend(a: Rgb, b: Rgb) -> Rgb {
+    let mid = |a: u8, b: u8| a.midpoint(b);
+    (mid(a.0, b.0), mid(a.1, b.1), mid(a.2, b.2))
+}
+
 pub fn col(c: Rgb) -> Color {
     Color::from_rgb(c.0, c.1, c.2)
 }
@@ -299,6 +311,9 @@ mod tests {
             ] {
                 let r = colour::ratio(c, pal.window);
                 assert!(r >= min, "{name}: {r:.2}:1 on {:?}", pal.window);
+            }
+            for beside in [pal.window, pal.row] {
+                assert!(colour::ratio(pal.gold, beside) >= 3.0, "gold rim on {beside:?}");
             }
             assert!(colour::ratio(colour::contrast(pal.row), pal.row) >= min);
         }

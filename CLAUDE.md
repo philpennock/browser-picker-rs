@@ -33,7 +33,9 @@ found it, and raise needed cleanup unasked.
   links are recorded; it stays off by default and is for debugging.
 - **Links reach the browser exactly as received**, byte for byte. Parse,
   unwrap and tidy copies for rules and display; never open the copy. The
-  only exceptions are ones the user asked for, such as `unwrap = "open"`.
+  only exceptions are ones the user asked for: `unwrap = "open"`, and
+  the clean-ups they choose in the picker (`src/cleanup.rs`). A malformed
+  link is never opened without asking, even by a rule.
 - **Public-release hygiene.** Examples, fixtures, tests and commit messages
   use only the neutral names in [docs/MAINTAINING.md](docs/MAINTAINING.md#hygiene).
   Never add real people, organisations, email addresses, or hints about

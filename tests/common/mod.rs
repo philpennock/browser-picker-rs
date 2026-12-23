@@ -5,6 +5,7 @@
 
 #![allow(dead_code)]
 
+use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -84,7 +85,7 @@ impl Fixture {
         c
     }
 
-    pub fn run(&self, args: &[&str]) -> Output {
+    pub fn run<S: AsRef<OsStr>>(&self, args: &[S]) -> Output {
         self.command(BIN).args(args).output().unwrap()
     }
 
@@ -125,26 +126,36 @@ impl Fixture {
         }
     }
 
-    /// Opens `link` and returns the last argument the browser got, exactly.
-    pub fn opened(&self, link: &std::ffi::OsStr) -> Vec<u8> {
-        let arg = self.root().join("arg");
-        let _ = std::fs::remove_file(&arg);
+    /// Makes the fake browser record its last argument exactly, for `arg`.
+    pub fn record_arg(&self) {
         // A nul marks the end, so half a write isn't taken for the whole.
         std::fs::write(
             self.bin().join("vivaldi"),
             "#!/bin/sh\nfor a; do :; done\nprintf '%s\\0' \"$a\" > \"$TESTDIR/arg\"\n",
         )
         .unwrap();
-        let out = self.command(BIN).arg(link).output().unwrap();
+    }
+
+    /// What `record_arg` recorded, waiting briefly for it.
+    pub fn arg(&self) -> Option<Vec<u8>> {
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
-            let mut got = std::fs::read(&arg).unwrap_or_default();
+            let mut got = std::fs::read(self.root().join("arg")).unwrap_or_default();
             if got.pop() == Some(0) {
-                return got;
+                return Some(got);
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        panic!("no browser started: {}", String::from_utf8_lossy(&out.stderr));
+        None
+    }
+
+    /// Opens `link` and returns the last argument the browser got, exactly.
+    pub fn opened(&self, link: &OsStr) -> Vec<u8> {
+        let _ = std::fs::remove_file(self.root().join("arg"));
+        self.record_arg();
+        let out = self.command(BIN).arg(link).output().unwrap();
+        self.arg()
+            .unwrap_or_else(|| panic!("no browser started: {}", String::from_utf8_lossy(&out.stderr)))
     }
 
     pub fn stdout(&self, args: &[&str]) -> String {
@@ -157,7 +168,8 @@ impl Fixture {
         let path = self.root().join("launched");
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let raw = std::fs::read(&path).unwrap_or_default();
+            let text = String::from_utf8_lossy(&raw);
             let lines: Vec<String> = text.lines().map(String::from).collect();
             if lines.len() >= expect_lines || Instant::now() > deadline {
                 return lines;

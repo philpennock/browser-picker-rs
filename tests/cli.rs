@@ -446,7 +446,7 @@ fn rule_match_opens_directly() {
 fn no_link_opens_new_tab_url() {
     // No display: the picker can't open, so the first target is used.
     let f = Fixture::new();
-    let out = f.run(&[]);
+    let out = f.run::<&str>(&[]);
     assert_eq!(out.status.code(), Some(0));
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -462,7 +462,7 @@ fn no_link_opens_new_tab_url() {
 #[test]
 fn no_link_asks_even_with_a_fallback_target() {
     let f = Fixture::with_rules(&rules_with(&[("fallback", "\"vivaldi/Banking\"")]));
-    let err = String::from_utf8_lossy(&f.run(&[]).stderr).into_owned();
+    let err = String::from_utf8_lossy(&f.run::<&str>(&[]).stderr).into_owned();
     assert!(err.contains("picker failed"), "{err}");
     // ...but a link with no rule goes straight to the fallback.
     let out = f.run(&["https://example.org/"]);
@@ -494,6 +494,65 @@ fn config_errors_force_the_picker() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("picker failed"), "{err}");
     assert!(f.log().contains("(picker failed"));
+}
+
+#[test]
+fn a_malformed_link_is_asked_about_even_if_a_rule_matches() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let asked = |rules: Option<&str>, links: &[&[u8]]| {
+        let f = rules.map_or_else(Fixture::new, Fixture::with_rules);
+        let args: Vec<&OsStr> = links.iter().map(|l| OsStr::from_bytes(l)).collect();
+        let err = String::from_utf8_lossy(&f.run(&args).stderr).into_owned();
+        assert!(!err.contains("reddit"), "a link on stderr: {err}");
+        f.launched(1);
+        // The rule's browser is still the suggestion.
+        assert!(
+            !err.contains("picker failed") || err.contains("used 'vivaldi/Social'"),
+            "{err}"
+        );
+        err.contains("picker failed")
+    };
+    let sound = b"https://www.reddit.com/r/rust";
+    for bad in [
+        &b"\xe9"[..],
+        b"\x1b",
+        b"\x7f",
+        b"\n   ",
+        "\u{202e}".as_bytes(),
+        "\u{200b}".as_bytes(),
+    ] {
+        let link = [sound, bad, b"x"].concat();
+        assert!(asked(None, &[&link]), "{}", link.escape_ascii());
+        assert!(
+            asked(Some("fallback = \"vivaldi/Social\"\n"), &[&link]),
+            "{}",
+            link.escape_ascii()
+        );
+        assert!(asked(None, &[sound, &link]), "{}", link.escape_ascii());
+    }
+    // Other whitespace isn't damage.
+    for fine in [
+        &b""[..],
+        b" ",
+        b" \r\n\t",
+        b"/a b",
+        b"/a\r\nb",
+        b"/a\tb",
+        "/\u{a0}b".as_bytes(),
+    ] {
+        let link = [b"\n ", &sound[..], fine].concat();
+        assert!(!asked(None, &[&link]), "{}", link.escape_ascii());
+    }
+
+    let f = Fixture::new();
+    let out = f.stdout(&["--explain", "https://www.reddit.com/\u{202e}"]);
+    assert!(
+        out.contains("note:       the link is malformed, so the picker would be shown instead"),
+        "{out}"
+    );
+    let out = f.stdout(&["--explain", "https://www.reddit.com/\nx y"]);
+    assert!(!out.contains("note:"), "{out}");
 }
 
 #[test]

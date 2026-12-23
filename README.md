@@ -17,6 +17,8 @@ and answers to one key press.
 - **Keyboard first:** number keys, a letter per profile, arrows and Enter,
   Page Up/Down and Home/End in a long list, Escape to cancel, Ctrl+C to
   copy the link instead, Ctrl+L to show the part of it that's hidden.
+- **Spots a broken link** (bad characters, a line break from a wrapped
+  copy), and [cleans it up](#cleaning-up-a-link) if you ask.
 - **Sees through redirect wrappers** (Google, Outlook Safe Links, Slack,
   Facebook, YouTube), so rules match where the link really goes.
 - **Fits the desktop:** native Wayland or X11, follows dark mode and high
@@ -197,6 +199,36 @@ A style's `bg` colours that row in every appearance. Its `fg` is used
 where it reads on that `bg`; otherwise the row gets black or white text,
 whichever reads better, so one `fg` serves light, dark and high contrast.
 
+### Cleaning up a link
+
+Links reach the browser exactly as they arrived, unless you say otherwise.
+The picker says when there's something to clean up:
+
+- **Ctrl+K** switches the link between as received and cleaned up. The
+  picker shows the result before anything is opened. It mends bytes that
+  aren't UTF-8, joins the link up at line breaks, removes control and
+  invisible characters, and trims the ends.
+- **Ctrl+I** says what's wrong and where, and lists the clean-ups one by
+  one. Those Ctrl+K would make have a gold rim and say "Recommended".
+  Two more are only ever made if you tick them: removing tracking tags
+  (`utm_source`, `fbclid` and so on; the list is in
+  [`src/browsers.rs`](src/browsers.rs)), and replacing bad bytes with
+  U+FFFD, the "unknown character" mark, as v0.1.1 did.
+
+A malformed link (one with bytes that aren't UTF-8, control or invisible
+characters, or a line break with spaces beside it) gets a red warning, and the usual keys and clicks don't open
+it: clean it up, or press **Ctrl+Enter** to open it as it is in the selected
+browser. Every key here has a button too. This goes for links that match a
+rule as well: instead of opening one, `browser-picker` asks, with the
+rule's browser selected.
+
+Other spaces, tabs and line breaks never cause a warning or stop a rule:
+browsers trim them at the ends, and skip tabs and line breaks inside a link.
+But they keep the spaces beside a line break (as `%20`), so a link that was
+wrapped and indented would open the wrong address.
+
+Nothing is remembered for the next link.
+
 ### Wayland focus and workspaces
 
 Under Wayland a window only takes the focus, or comes forward from another
@@ -235,7 +267,8 @@ treats them carefully:
   a link, and `--explain` escapes control characters, so a crafted link can't
   rewrite your terminal.
 - **Your links aren't edited.** The browser gets each one exactly as it
-  arrived; only `unwrap = "open"` in your rules changes that.
+  arrived, unless you [clean it up](#cleaning-up-a-link) in the picker or
+  set `unwrap = "open"` in your rules.
 - **A link is only ever a link.** Each is parsed the way browsers parse
   them; anything but http, https and file links is refused, and none can
   start with `-`, so a link can't turn into a browser option. The desktop

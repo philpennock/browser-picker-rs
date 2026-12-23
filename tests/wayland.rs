@@ -20,7 +20,9 @@ use common::Fixture;
 #[path = "../src/activation.rs"]
 mod activation;
 
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -142,6 +144,18 @@ impl Sway {
         self.wtype(&["-k", k]);
     }
 
+    /// Presses each key in turn, `ctrl+` before it for Ctrl. Each in a wtype
+    /// of its own: wtype numbers its keys 9, 10, 11 and on, and FLTK takes 10
+    /// to 19 for the digits' row whatever they type.
+    fn keys(&self, keys: &[&str]) {
+        for k in keys {
+            match k.strip_prefix("ctrl+") {
+                Some(k) => self.wtype(&["-M", "ctrl", "-k", k, "-m", "ctrl"]),
+                None => self.key(k),
+            }
+        }
+    }
+
     fn wtype(&self, args: &[&str]) {
         let ok = self
             .command("wtype")
@@ -153,17 +167,23 @@ impl Sway {
     }
 
     fn picker(&self, f: &Fixture, env: &[(&str, &str)]) -> Child {
-        self.picker_via(f, env, self.command(common::BIN))
+        self.picker_via(
+            f,
+            env,
+            self.command(common::BIN),
+            "https://example.org/page".as_ref(),
+        )
     }
 
     /// The picker, run by `c` (the program itself, or a wrapper such as
     /// strace with the program as its last argument).
-    fn picker_via(&self, f: &Fixture, env: &[(&str, &str)], mut c: Command) -> Child {
+    fn picker_via(&self, f: &Fixture, env: &[(&str, &str)], mut c: Command, link: &OsStr) -> Child {
         c.env("HOME", f.home())
             .env("PATH", format!("{}:/usr/bin:/bin", f.bin().display()))
             .env("TESTDIR", f.root())
             .env("BROWSER_PICKER_FOREGROUND", "1")
-            .args(["--ask", "https://example.org/page"])
+            .arg("--ask")
+            .arg(link)
             .stdout(Stdio::null());
         for (k, v) in env {
             c.env(k, v);
@@ -285,9 +305,11 @@ fn escape_cancels_on_wayland() {
 fn nothing_is_acquired_after_start_up_on_wayland() {
     // As tests/gui.rs checks on X11. Wayland differs after start-up: the
     // activation token is asked for, and keymaps arrive as descriptors.
-    for (what, keys) in [
-        ("pick", &["-k", "2"][..]),
-        ("copy", &["-M", "ctrl", "-k", "c", "-m", "ctrl"][..]),
+    let page = OsStr::new("https://example.org/page");
+    for (what, link, keys) in [
+        ("pick", page, &["2"][..]),
+        ("copy", page, &["ctrl+c"][..]),
+        ("clean up", OsStr::from_bytes(MALFORMED), &TOUR[..]),
     ] {
         let Some(sway) = Sway::start() else { return };
         let f = Fixture::new();
@@ -302,8 +324,8 @@ fn nothing_is_acquired_after_start_up_on_wayland() {
             c.args(cmd.get_args());
             c
         };
-        let picker = sway.picker_via(&f, &[], cmd);
-        sway.wtype(keys);
+        let picker = sway.picker_via(&f, &[], cmd, link);
+        sway.keys(keys);
         let code = wait_exit(picker);
         assert!(code == 0 || code == 1, "{what}: exit {code}");
         if what == "copy" {
@@ -316,6 +338,31 @@ fn nothing_is_acquired_after_start_up_on_wayland() {
             "{what}: acquired after start-up:\n{}",
             late.join("\n")
         );
+    }
+}
+
+const MALFORMED: &[u8] = b"https://example.org/caf\xe9?q=\xff";
+
+/// Tries to open a malformed link, shows it whole, ticks both ways to mend
+/// it, goes back, switches that off and on, and opens it.
+const TOUR: [&str; 9] = [
+    "1", "ctrl+l", "ctrl+i", "1", "2", "Return", "ctrl+k", "ctrl+k", "2",
+];
+
+#[test]
+fn malformed_link_is_confirmed_or_cleaned_up_on_wayland() {
+    for (keys, want) in [
+        (&["1", "ctrl+Return"][..], MALFORMED),
+        (&["ctrl+k", "1"], b"https://example.org/caf%E9?q=%FF"),
+        (&TOUR, "https://example.org/caf\u{fffd}?q=\u{fffd}".as_bytes()),
+    ] {
+        let Some(sway) = Sway::start() else { return };
+        let f = Fixture::new();
+        f.record_arg();
+        let picker = sway.picker_via(&f, &[], sway.command(common::BIN), OsStr::from_bytes(MALFORMED));
+        sway.keys(keys);
+        assert_eq!(wait_exit(picker), 0, "{keys:?}");
+        assert_eq!(f.arg().as_deref(), Some(want), "{keys:?}");
     }
 }
 

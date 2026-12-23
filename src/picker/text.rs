@@ -1,10 +1,14 @@
 //! Text in the picker: fonts, wrapping, and links without their secrets.
 
+use std::ops::Range;
+
 use fltk::draw;
 use fltk::enums::Font;
 
 use super::look::col;
+use crate::cleanup::invisible;
 use crate::colour::Rgb;
+use crate::quote::printable;
 
 pub const FONT: Font = Font::Helvetica;
 pub const BOLD: Font = Font::HelveticaBold;
@@ -24,30 +28,59 @@ pub fn short(s: &str, n: usize) -> String {
     }
 }
 
-/// A link as the picker shows it until asked: without a password, query or
+/// A link without what the picker hides until asked: its password, query and
 /// fragment, any of which can carry a token, so none ends up on a shared
-/// screen or in a screenshot. `None` if there's nothing to hide. Works on the
-/// parsed form, in which `?` and `#` mark the query and fragment, and the
-/// last `@` before the path ends the user information: links arrive written
-/// in other ways (`https:\\me:pw@host/`), and what's opened stays as it was.
-pub fn hide_secrets(url: &str) -> Option<String> {
-    let url = url::Url::parse(url).map_or_else(|_| url.to_string(), String::from);
-    let mut out = url.clone();
-    if let Some(cut) = out.find(['?', '#']) {
+/// screen or in a screenshot. `None` if there's nothing to hide.
+///
+/// Works on the link as written, not a parsed copy, so that what's odd about
+/// it still shows. It reads it as a browser would, though: `\` is a slash,
+/// and slashes after the scheme are optional (`https:\\me:pw@host/`).
+pub fn hide_secrets(link: &[u8]) -> Option<Vec<u8>> {
+    let mut out = link.to_vec();
+    if let Some(cut) = link.iter().position(|b| b"?#".contains(b)) {
         out.truncate(cut + 1);
-        out.push('…');
+        out.extend("…".as_bytes());
     }
-    if let Some(start) = out.find("://").map(|i| i + 3) {
-        let end = out[start..]
-            .find(['/', '?', '#'])
-            .map_or(out.len(), |i| start + i);
-        if let Some(at) = out[start..end].rfind('@').map(|i| start + i)
-            && let Some(colon) = out[start..at].find(':').map(|i| start + i)
+    let find = |r: Range<usize>, set: &[u8]| link[r].iter().position(|b| set.contains(b));
+    if let Some(colon) = find(0..link.len(), b":") {
+        let scheme = &link[link.iter().take_while(|&&b| b <= b' ').count()..colon];
+        let slashes = link[colon + 1..]
+            .iter()
+            .take_while(|b| b"/\\\t\r\n".contains(b))
+            .count();
+        let start = colon + 1 + slashes;
+        let end = find(start..link.len(), b"/\\?#").map_or(link.len(), |i| start + i);
+        // Only http(s) links have user information: a file's path may well
+        // hold a colon and an `@`.
+        if (scheme.eq_ignore_ascii_case(b"http") || scheme.eq_ignore_ascii_case(b"https"))
+            && let Some(at) = link[start..end].iter().rposition(|&b| b == b'@')
+            && let Some(pw) = find(start..start + at, b":")
         {
-            out.replace_range(colon + 1..at, "…");
+            out.splice(start + pw + 1..start + at, "…".bytes());
         }
     }
-    (out != url).then_some(out)
+    (out != link).then_some(out)
+}
+
+/// A link as text to draw, with whatever can't be seen or isn't text
+/// spelled out: `\xe9` for a byte that isn't UTF-8, `\u202e` for an
+/// invisible character.
+pub fn shown(link: &[u8]) -> String {
+    let mut out = String::with_capacity(link.len());
+    for chunk in link.utf8_chunks() {
+        for c in printable(chunk.valid()).chars() {
+            // U+FFFD as well: few fonts have it.
+            if invisible(c) || c == '\u{fffd}' {
+                out += &format!("\\u{:04x}", c as u32);
+            } else {
+                out.push(c);
+            }
+        }
+        for b in chunk.invalid() {
+            out += &format!("\\x{b:02x}");
+        }
+    }
+    out
 }
 
 /// Wraps like a Tk label with `-wraplength`: at spaces where possible,
@@ -161,9 +194,15 @@ mod tests {
             // However it's written, a browser sees a password here.
             (
                 r"https:\\me:hunter2@example.org/p",
-                Some("https://me:…@example.org/p"),
+                Some(r"https:\\me:…@example.org/p"),
             ),
-            ("https:me:hunter2@example.org", Some("https://me:…@example.org/")),
+            ("https:me:hunter2@example.org", Some("https:me:…@example.org")),
+            (
+                " HTTP:/\\\t/me:a@b:c@example.org",
+                Some(" HTTP:/\\\t/me:…@example.org"),
+            ),
+            ("https://example.org\\a:b@c", None),
+            ("file:///tmp/a:b@c", None),
             ("https://me@example.org/", None),
             ("https://Example.org:443/a/../b", None),
             (
@@ -172,7 +211,21 @@ mod tests {
             ),
             ("file:///tmp/x.html", None),
         ] {
-            assert_eq!(hide_secrets(url).as_deref(), shown, "{url}");
+            let hidden = hide_secrets(url.as_bytes()).map(|h| String::from_utf8(h).unwrap());
+            assert_eq!(hidden.as_deref(), shown, "{url}");
+            // We see a password exactly where a browser would.
+            let password = url::Url::parse(url).unwrap().password().is_some();
+            assert_eq!(hidden.is_some_and(|h| h.contains(":…@")), password, "{url}");
         }
+    }
+
+    #[test]
+    fn what_cannot_be_seen_is_spelled_out() {
+        assert_eq!(shown("https://example.org/é".as_bytes()), "https://example.org/é");
+        assert_eq!(shown(b"/caf\xe9\n\t"), r"/caf\xe9\n\t");
+        assert_eq!(
+            shown("a\u{202e}b\u{200b}\u{fffd}".as_bytes()),
+            r"a\u202eb\u200b\ufffd"
+        );
     }
 }

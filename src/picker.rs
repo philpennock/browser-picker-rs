@@ -3,176 +3,57 @@
 //! display connection.
 //!
 //! The whole window is one custom-drawn widget: text lines, then one
-//! coloured bar per target, then a hint. Keyboard and mouse are handled at
-//! the window level.
+//! coloured bar per target, then a hint. `state` holds what it shows and
+//! what each key and click does; this file sets it up and runs it.
 
 mod display;
 mod icons;
 mod look;
 mod rows;
+mod state;
 mod text;
 mod wl;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::{OsString, c_ulong};
+use std::ffi::{OsStr, OsString, c_ulong};
 use std::os::unix::ffi::OsStrExt;
 use std::rc::Rc;
 use std::time::Instant;
 
-use fltk::enums::{Event, Key, Shortcut};
+use fltk::app;
+use fltk::enums::Event;
 use fltk::image::SharedImage;
 use fltk::prelude::*;
 use fltk::window::Window;
-use fltk::{app, draw};
 
+use crate::cleanup::Cleaner;
 use crate::colour;
 use crate::config::Config;
 use crate::discover::Targets;
 use crate::launch::{ClipboardTool, TokenEnv, clipboard_tools, copy_external};
 use crate::matching::{Decision, Received};
 use crate::order::{picker_order, style_for};
-use crate::quote::printable;
 use crate::trace;
 use display::{Backend, FOCUS_TRIES, init_display, x11_raise_and_focus, x11_set_on_top};
 use icons::load_icon;
 use look::{
-    Knobs, apply_text_scale, ask_desktop, choose_palette, choose_palette_from, col, desktop_answer, row_fg,
+    Knobs, Palette, apply_text_scale, ask_desktop, choose_palette, choose_palette_from, col, desktop_answer,
+    row_fg,
 };
-use rows::{ROW_GAP, ROW_H, ROW_PITCH, Row};
-use text::{FONT, FONT_SIZE, MONO, MONO_SIZE, TextBlock, WRAP, hide_secrets, short};
+use rows::Row;
+use state::{Outcome, State, Words};
 use wl::Wl;
 #[cfg(feature = "wayland")]
 use wl::wayland_activation;
 
-const PAD_X: i32 = 12; // window edge to content
-const PAD_Y: i32 = 10;
-
-// Text the picker draws itself keeps to Latin-1 and a few common
-// punctuation marks (see `fits_common_fonts`): the Xft build draws each
-// string in one font, with no fallback, so a glyph the desktop's font
-// lacks shows as a box. Ubuntu and Noto Sans have no arrows, for one.
-const HINT: &str = "1–9 / letter: open  ·  Up/Down, Enter  ·  Ctrl+C: copy link  ·  Esc: cancel";
-const HINT_SCROLL: &str = "\nPage Up/Down, Home/End: move through the list";
-const HINT_HIDDEN: &str = "\nCtrl+L: show or hide the whole link";
-const MATCHED_AS: &str = "-> ";
-const WARNING: &str = "Warning: ";
-const NO_LINK: &str = "(no link: just open the browser)";
-const NO_BROWSERS: &str = "No browsers found. Check BROWSERS in src/browsers.rs.";
 /// Kept free below the screen's work area for the window's title bar.
 const TITLE_ROOM: i32 = 48;
-const COPIED_NOTE: &str = "Copied, but the clipboard only keeps it while this window is open (install wl-copy, xclip or xsel to fix).";
-
-// ---- Window -------------------------------------------------------------------
-
-struct State {
-    rows: Vec<Row>,
-    sel: usize,
-    result: Option<Picked>,
-    keymap: HashMap<String, usize>,
-    above: Vec<TextBlock>,
-    empty_note: Option<TextBlock>,
-    hint: TextBlock,
-    width: i32,
-    /// The list of rows: where it starts, how much of it shows, and how
-    /// far it's scrolled. It scrolls when the window would be taller than
-    /// `max_h`.
-    list_top: i32,
-    view_h: i32,
-    scroll: i32,
-    max_h: i32,
-    last_pointer: Option<(i32, i32)>,
-    /// Lines of `above` showing a link: its index, hidden and whole text.
-    links: Vec<(usize, String, String)>,
-    revealed: bool,
-}
-
-impl State {
-    /// Ctrl+L: swaps the link lines between hidden and whole, moving
-    /// everything below them. Returns the window size it needs.
-    fn toggle_links(&mut self) -> (i32, i32) {
-        self.revealed = !self.revealed;
-        for (i, hidden, whole) in self.links.clone() {
-            let text = if self.revealed { whole } else { hidden };
-            let b = &self.above[i];
-            let new = TextBlock::new(&text, b.font, b.size, b.colour, b.y);
-            let dy = new.height() - b.height();
-            self.above[i] = new;
-            for b in &mut self.above[i + 1..] {
-                b.y += dy;
-            }
-            self.list_top += dy;
-        }
-        let need = self.above.iter().map(TextBlock::width).max().unwrap_or(0) + 2 * PAD_X;
-        self.width = self.width.max(need);
-        (self.width, self.layout())
-    }
-
-    /// Places the list and what's below it, showing only as many rows as
-    /// fit in `max_h`. Returns the window height.
-    fn layout(&mut self) -> i32 {
-        let full = self.rows.len() as i32 * ROW_PITCH;
-        let note_h = self.empty_note.as_ref().map_or(0, |b| 12 + b.height());
-        let room = self.max_h - self.list_top - note_h - 8 - self.hint.height() - PAD_Y;
-        self.view_h = if full <= room {
-            full
-        } else {
-            ((room / ROW_PITCH).max(1) * ROW_PITCH).min(full)
-        };
-        self.keep_selection_visible();
-        let mut y = self.list_top + self.view_h;
-        if let Some(b) = &mut self.empty_note {
-            b.y = y + 6;
-            y += note_h;
-        }
-        y += 8;
-        self.hint.y = y;
-        y + self.hint.height() + PAD_Y
-    }
-
-    fn scrolls(&self) -> bool {
-        self.view_h < self.rows.len() as i32 * ROW_PITCH
-    }
-
-    fn scroll_to(&mut self, scroll: i32) {
-        let max = (self.rows.len() as i32 * ROW_PITCH - self.view_h).max(0);
-        self.scroll = scroll.clamp(0, max);
-    }
-
-    fn keep_selection_visible(&mut self) {
-        let top = self.sel as i32 * ROW_PITCH;
-        if top < self.scroll {
-            self.scroll_to(top);
-        } else if top + ROW_PITCH > self.scroll + self.view_h {
-            self.scroll_to(top + ROW_PITCH - self.view_h);
-        } else {
-            self.scroll_to(self.scroll);
-        }
-    }
-
-    /// Rows that fit in the list, less one so a page move keeps one row
-    /// in view.
-    fn page(&self) -> usize {
-        (self.view_h / ROW_PITCH - 1).max(1) as usize
-    }
-
-    fn row_y(&self, i: usize) -> i32 {
-        self.list_top - self.scroll + i as i32 * ROW_PITCH + ROW_GAP
-    }
-
-    fn row_at(&self, x: i32, y: i32) -> Option<usize> {
-        if x < PAD_X || x >= self.width - PAD_X || y < self.list_top || y >= self.list_top + self.view_h {
-            return None;
-        }
-        let off = y - self.list_top + self.scroll;
-        let i = (off / ROW_PITCH) as usize;
-        let within = off % ROW_PITCH;
-        (i < self.rows.len() && (ROW_GAP..ROW_GAP + ROW_H).contains(&within)).then_some(i)
-    }
-}
 
 pub struct PickerArgs<'a> {
     pub urls: &'a [Received],
+    /// What each of `urls` opens as: itself, unless the config unwraps it.
+    pub open: &'a [OsString],
     pub targets: &'a Targets,
     pub cfg: &'a Config,
     pub dec: &'a Decision,
@@ -183,82 +64,20 @@ pub struct PickerArgs<'a> {
 pub struct Picked {
     pub id: String,
     pub token: TokenEnv,
+    /// The links as the user had them cleaned up, if they did.
+    pub cleaned: Option<Vec<OsString>>,
 }
 
-/// Shows the picker and returns the choice, or `None` if it was cancelled.
-/// `Err` if the window couldn't be shown at all.
-pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
-    let asked = Instant::now();
-    let knobs = Knobs::from_env();
-    let desktop = ask_desktop(&knobs);
-    let backend = init_display()?;
-    let looks = knobs.over(desktop_answer(&desktop, asked));
-    let pal = match knobs.appearance {
-        Some(ap) => choose_palette_from(ap, "BROWSER_PICKER_APPEARANCE", looks),
-        None => choose_palette(a.cfg.appearance, looks),
-    };
-    apply_text_scale(backend, looks);
-    let (urls, dec) = (a.urls, a.dec);
-    let ids = picker_order(a.cfg, a.targets, dec.choices.as_deref());
-
-    // Text above the rows.
-    let mut y = PAD_Y;
-    let mut above = Vec::new();
-    let more = if urls.len() > 1 {
-        format!("   (+{} more)", urls.len() - 1)
-    } else {
-        String::new()
-    };
-    let mut links = Vec::new();
-    let mut push = |text: &str, font, size, colour, gap_before: i32, gap_after: i32| {
-        y += gap_before;
-        let b = TextBlock::new(text, font, size, colour, y);
-        y += b.height() + gap_after;
-        above.push(b);
-        above.len() - 1
-    };
-    // Link lines start hidden (see hide_secrets); Ctrl+L shows them whole.
-    let mut push_link = |whole: String, hidden: Option<String>, colour| {
-        let whole = short(&whole, 300);
-        let hidden = hidden.map(|h| short(&h, 300));
-        let i = push(hidden.as_ref().unwrap_or(&whole), MONO, MONO_SIZE, colour, 0, 0);
-        if let Some(h) = hidden {
-            links.push((i, h, whole));
-        }
-    };
-    match urls.first() {
-        Some(u) => push_link(
-            format!("{}{more}", printable(&u.text)),
-            hide_secrets(&u.text).map(|h| h + &more),
-            pal.text,
-        ),
-        None => push_link(NO_LINK.into(), None, pal.text),
-    }
-    if urls.first().is_some_and(|u| u.text != dec.match_url) {
-        let hidden = hide_secrets(&dec.match_url).map(|h| format!("{MATCHED_AS}{h}"));
-        push_link(format!("{MATCHED_AS}{}", dec.match_url), hidden, pal.url_grey);
-    }
-    push(&dec.reason, FONT, FONT_SIZE, pal.text_grey, 2, 6);
-    for e in a.errors {
-        push(&format!("{WARNING}{e}"), FONT, FONT_SIZE, pal.error, 0, 0);
-    }
-    trace::mark("text laid out");
-
-    // Rows.
-    let list_top = y;
+/// One row per target, in order, with the styles from the config.
+fn build_rows(a: &PickerArgs, pal: &Palette) -> Vec<Row> {
     let mut rows = Vec::new();
-    let mut keymap = HashMap::new();
     let mut icon_cache: HashMap<String, Option<SharedImage>> = HashMap::new();
-    for (i, tid) in ids.iter().enumerate() {
-        let Some(t) = a.targets.get(tid) else { continue };
+    for tid in picker_order(a.cfg, a.targets, a.dec.choices.as_deref()) {
+        let Some(t) = a.targets.get(&tid) else { continue };
         let st = style_for(a.cfg, t);
         let s = |k: &str| st.get(k).and_then(|v| v.as_str());
         let bg = s("bg").and_then(colour::parse).unwrap_or(pal.row);
-        let fg = row_fg(s("fg").and_then(colour::parse), bg, &pal);
-        let key = s("key").map(str::to_lowercase);
-        if let Some(k) = &key {
-            keymap.insert(k.clone(), i);
-        }
+        let fg = row_fg(s("fg").and_then(colour::parse), bg, pal);
         let browser_icon = st.get("browser_icon").and_then(|v| v.as_bool()).unwrap_or(true);
         let mut specs = Vec::new();
         if !t.icon.is_empty() && browser_icon {
@@ -277,36 +96,43 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
             })
             .collect();
         rows.push(Row {
-            id: tid.clone(),
-            number: if i < 9 { (i + 1).to_string() } else { String::new() },
+            number: rows::number(rows.len()),
             label: s("label").map(str::to_string).unwrap_or_else(|| t.label.clone()),
-            key,
+            key: s("key").map(str::to_lowercase),
+            id: tid,
             icons,
             bg,
             fg,
         });
     }
-    trace::mark("rows built (icons loaded)");
+    rows
+}
 
-    let empty_note = rows
-        .is_empty()
-        .then(|| TextBlock::new(NO_BROWSERS, FONT, FONT_SIZE, pal.error, 0));
-    let hidden = if links.is_empty() { "" } else { HINT_HIDDEN };
-    let hint_text = |scrolls: bool| {
-        let scroll = if scrolls { HINT_SCROLL } else { "" };
-        format!("{HINT}{scroll}{hidden}")
+/// Gives the window the size the state asks for, which can draw it at once:
+/// don't hold the state borrowed. On X11 it also moves up if it
+/// would now reach below the work area (`bottom`); under Wayland that's the
+/// compositor's business.
+fn fit(win: &mut Window, (w, h): (i32, i32), bottom: Option<i32>) {
+    let y = bottom.map_or(win.y(), |b| win.y().min((b - h).max(0)));
+    win.resize(win.x(), y, w, h);
+}
+
+/// Shows the picker and returns the choice, or `None` if it was cancelled.
+/// `Err` if the window couldn't be shown at all.
+pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
+    let asked = Instant::now();
+    let knobs = Knobs::from_env();
+    let desktop = ask_desktop(&knobs);
+    let backend = init_display()?;
+    let looks = knobs.over(desktop_answer(&desktop, asked));
+    let pal = match knobs.appearance {
+        Some(ap) => choose_palette_from(ap, "BROWSER_PICKER_APPEARANCE", looks),
+        None => choose_palette(a.cfg.appearance, looks),
     };
-    let hint = TextBlock::new(&hint_text(false), FONT, FONT_SIZE, pal.text_grey, 0);
+    apply_text_scale(backend, looks);
 
-    let content_w = above
-        .iter()
-        .chain(empty_note.iter())
-        .chain(std::iter::once(&hint))
-        .map(TextBlock::width)
-        .chain(rows.iter().map(Row::natural_width))
-        .max()
-        .unwrap_or(WRAP);
-    let width = content_w + 2 * PAD_X;
+    let rows = build_rows(a, &pal);
+    trace::mark("rows built (icons loaded)");
 
     // Placement: pointer near the top centre, clamped to its screen's work
     // area (less any panels), which also caps the height.
@@ -317,45 +143,22 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
     };
     let pointer = px >= 0 && py >= 0;
     let (sx, sy, sw, sh) = app::screen_work_area(if pointer { app::screen_num(px, py) } else { 0 });
+    // No cap if the work area is unknown.
+    let known = sh > TITLE_ROOM;
+    let max_h = if known { sh - TITLE_ROOM } else { i32::MAX };
+    let bottom = (known && backend == Backend::X11).then_some(sy + sh);
 
-    let sel = dec
-        .suggest
-        .as_ref()
-        .and_then(|s| rows.iter().position(|r| &r.id == s))
-        .unwrap_or(0);
-    let state = Rc::new(RefCell::new(State {
+    let state = State::new(
+        pal,
+        Words::new(a),
+        Cleaner::new(a.open.to_vec()),
         rows,
-        sel,
-        result: None,
-        keymap,
-        above,
-        empty_note,
-        hint,
-        width,
-        list_top,
-        view_h: 0,
-        scroll: 0,
-        // No cap if the work area is unknown.
-        max_h: if sh > TITLE_ROOM {
-            sh - TITLE_ROOM
-        } else {
-            i32::MAX
-        },
-        last_pointer: None,
-        links,
-        revealed: false,
-    }));
-
-    let height = {
-        let mut st = state.borrow_mut();
-        let h = st.layout();
-        if st.scrolls() {
-            st.hint = TextBlock::new(&hint_text(true), FONT, FONT_SIZE, pal.text_grey, 0);
-            st.layout()
-        } else {
-            h
-        }
-    };
+        a.dec.suggest.as_deref(),
+        max_h,
+    );
+    let (width, height) = state.size();
+    trace::mark("text laid out");
+    let state = Rc::new(RefCell::new(state));
     let (x, y) = if pointer {
         (
             (px - width / 2).max(sx).min((sx + sw - width).max(sx)),
@@ -373,44 +176,16 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
 
     {
         let state = state.clone();
-        win.draw(move |w| {
-            let st = state.borrow();
-            draw::draw_rect_fill(0, 0, w.w(), w.h(), col(pal.window));
-            for b in &st.above {
-                b.draw(PAD_X);
-            }
-            draw::push_clip(0, st.list_top, w.w(), st.view_h);
-            for (i, r) in st.rows.iter().enumerate() {
-                let y = st.row_y(i);
-                if y + ROW_H > st.list_top && y < st.list_top + st.view_h {
-                    r.draw(PAD_X, y, st.width - 2 * PAD_X, i == st.sel, &pal);
-                }
-            }
-            draw::pop_clip();
-            if st.scrolls() {
-                // A plain scroll bar in the right margin, to show where the
-                // view is in the list.
-                let full = st.rows.len() as i32 * ROW_PITCH;
-                let x = st.width - PAD_X + 4;
-                draw::draw_rect_fill(x, st.list_top, 4, st.view_h, col(pal.row));
-                let thumb_y = st.list_top + st.view_h * st.scroll / full;
-                let thumb_h = (st.view_h * st.view_h / full).max(8);
-                draw::draw_rect_fill(x, thumb_y, 4, thumb_h, col(pal.text_grey));
-            }
-            if let Some(b) = &st.empty_note {
-                b.draw(PAD_X);
-            }
-            st.hint.draw(PAD_X);
-        });
+        win.draw(move |w| state.borrow().draw(w.w(), w.h()));
     }
 
-    // As received, like what the browser gets.
-    let given: Vec<OsString> = urls.iter().map(|u| u.given.clone()).collect();
-    let urls_text = given.join(std::ffi::OsStr::new("\n"));
+    let result: Rc<RefCell<Option<Picked>>> = Rc::default();
+    let given: Vec<OsString> = a.urls.iter().map(|u| u.given.clone()).collect();
     let wl = Rc::new(RefCell::new(Wl::default()));
     let clipboard: Rc<RefCell<Vec<ClipboardTool>>> = Rc::default();
     {
         let state = state.clone();
+        let result = result.clone();
         let wl = wl.clone();
         let clipboard = clipboard.clone();
         win.handle(move |w, ev| {
@@ -418,149 +193,75 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
             if let Some(a) = wl.borrow().activation {
                 a.pump();
             }
-            let choose = |w: &mut Window, i: usize| {
-                // Before hiding: the token is for this window's key or click.
-                trace::mark("picked");
-                let token = wl.borrow().token_for(w);
-                trace::mark("activation token");
-                let mut st = state.borrow_mut();
-                st.result = Some(Picked {
-                    id: st.rows[i].id.clone(),
-                    token,
-                });
-                drop(st);
-                w.hide();
-            };
-            match ev {
-                Event::Focus | Event::Unfocus => true,
+            let mut st = state.borrow_mut();
+            let outcome = match ev {
+                Event::Focus | Event::Unfocus => Outcome::Nothing,
                 Event::KeyDown | Event::Shortcut => {
-                    let key = app::event_key();
-                    let mods = app::event_state();
-                    let ctrl = mods.contains(Shortcut::Ctrl);
-                    let other_mod = ctrl || mods.contains(Shortcut::Alt) || mods.contains(Shortcut::Meta);
-                    let n = state.borrow().rows.len();
-                    let select = |w: &mut Window, f: &dyn Fn(&State) -> usize| {
-                        if n > 0 {
-                            let mut st = state.borrow_mut();
-                            st.sel = f(&st);
-                            st.keep_selection_visible();
-                            drop(st);
-                            w.redraw();
-                        }
-                    };
-                    // Up and Down wrap round; the page keys stop at the ends.
-                    let mv = |w: &mut Window, d: isize| {
-                        select(w, &|st| (st.sel as isize + d).rem_euclid(n as isize) as usize)
-                    };
-                    if ctrl && key == Key::from_char('c') {
-                        if !urls_text.is_empty() {
-                            if copy_external(&clipboard.borrow(), urls_text.as_bytes()) {
-                                w.hide();
-                            } else {
-                                app::copy(&urls_text.to_string_lossy());
-                                let mut st = state.borrow_mut();
-                                st.hint = TextBlock::new(COPIED_NOTE, FONT, FONT_SIZE, pal.text_grey, 0);
-                                let need = st.layout();
-                                drop(st);
-                                if need > w.h() {
-                                    let width = w.w();
-                                    w.set_size(width, need);
-                                }
-                                w.redraw();
-                            }
-                        }
-                        return true;
-                    }
-                    if ctrl && key == Key::from_char('l') {
-                        let mut st = state.borrow_mut();
-                        if !st.links.is_empty() {
-                            let (width, height) = st.toggle_links();
-                            drop(st);
-                            w.set_size(width, height);
-                            w.redraw();
-                        }
-                        return true;
-                    }
-                    if key == Key::Escape {
-                        w.hide();
-                    } else if key == Key::Enter || key == Key::KPEnter {
-                        if n > 0 {
-                            let i = state.borrow().sel;
-                            choose(w, i);
-                        }
-                    } else if key == Key::Down || (key == Key::Tab && !mods.contains(Shortcut::Shift)) {
-                        mv(w, 1);
-                    } else if key == Key::Up || key == Key::Tab {
-                        mv(w, -1);
-                    } else if key == Key::PageDown {
-                        select(w, &|st| (st.sel + st.page()).min(n - 1));
-                    } else if key == Key::PageUp {
-                        select(w, &|st| st.sel.saturating_sub(st.page()));
-                    } else if key == Key::Home {
-                        select(w, &|_| 0);
-                    } else if key == Key::End {
-                        select(w, &|_| n - 1);
-                    } else if other_mod {
-                        return false;
-                    } else {
-                        let text = app::event_text();
-                        let mut cs = text.chars();
-                        let (Some(c), None) = (cs.next(), cs.next()) else {
-                            return false;
-                        };
-                        let digit = c.to_digit(10).filter(|d| (1..=9).contains(d));
-                        let letter = state.borrow().keymap.get(&c.to_lowercase().to_string()).copied();
-                        match (digit, letter) {
-                            (Some(d), _) if d as usize <= n => choose(w, d as usize - 1),
-                            (None, Some(i)) => choose(w, i),
-                            _ => return false,
-                        }
-                    }
-                    true
+                    st.key(app::event_key(), app::event_state(), &app::event_text())
                 }
                 Event::Enter | Event::Move | Event::Drag => {
-                    // Select on pointer *motion* only: the first position
-                    // seen is where the pointer already was when the window
-                    // opened, and must not replace the suggested target.
-                    let pos = app::event_coords();
-                    let root = (app::event_x_root(), app::event_y_root());
-                    let mut st = state.borrow_mut();
-                    let first = st.last_pointer.is_none();
-                    let moved = st.last_pointer != Some(root);
-                    st.last_pointer = Some(root);
-                    if !first
-                        && moved
-                        && let Some(i) = st.row_at(pos.0, pos.1)
-                        && i != st.sel
-                    {
-                        st.sel = i;
+                    st.pointer(app::event_coords(), (app::event_x_root(), app::event_y_root()))
+                }
+                Event::MouseWheel => st.wheel(app::event_dy_value()),
+                Event::Push if app::event_mouse_button() == app::MouseButton::Left => {
+                    st.click(app::event_coords())
+                }
+                Event::Push => Outcome::Nothing,
+                _ => Outcome::NotOurs,
+            };
+            match outcome {
+                Outcome::NotOurs => return false,
+                Outcome::Nothing => {}
+                Outcome::Redraw => {
+                    drop(st);
+                    w.redraw();
+                }
+                Outcome::Resize => {
+                    let size = st.size();
+                    drop(st);
+                    fit(w, size, bottom);
+                    w.redraw();
+                }
+                Outcome::Cancel => {
+                    drop(st);
+                    w.hide();
+                }
+                Outcome::Open(i) => {
+                    // Before hiding: the token is for this window's key or click.
+                    trace::mark("picked");
+                    let token = wl.borrow().token_for(w);
+                    trace::mark("activation token");
+                    *result.borrow_mut() = Some(Picked {
+                        id: st.target(i).to_string(),
+                        token,
+                        cleaned: st.cleaned_links(),
+                    });
+                    drop(st);
+                    w.hide();
+                }
+                Outcome::Copy => {
+                    // As received, or as cleaned up: what's shown.
+                    let text = st
+                        .cleaned_links()
+                        .unwrap_or_else(|| given.clone())
+                        .join(OsStr::new("\n"));
+                    if text.is_empty() {
+                        return true;
+                    }
+                    if copy_external(&clipboard.borrow(), text.as_bytes()) {
                         drop(st);
+                        w.hide();
+                    } else {
+                        app::copy(&text.to_string_lossy());
+                        st.note_copied();
+                        let size = st.size();
+                        drop(st);
+                        fit(w, size, bottom);
                         w.redraw();
                     }
-                    true
                 }
-                Event::MouseWheel => {
-                    let mut st = state.borrow_mut();
-                    if st.scrolls() {
-                        let to = st.scroll + app::event_dy_value() * ROW_PITCH;
-                        st.scroll_to(to);
-                        drop(st);
-                        w.redraw();
-                    }
-                    true
-                }
-                Event::Push => {
-                    if app::event_mouse_button() == app::MouseButton::Left {
-                        let (x, y) = app::event_coords();
-                        let hit = state.borrow().row_at(x, y);
-                        if let Some(i) = hit {
-                            choose(w, i);
-                        }
-                    }
-                    true
-                }
-                _ => false,
             }
+            true
         });
     }
     win.set_callback(|w| w.hide()); // window close button
@@ -592,8 +293,8 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
     trace::mark("ready");
 
     while win.shown() && app::wait() {}
-    let result = state.borrow_mut().result.take();
-    Ok(result)
+    let picked = result.borrow_mut().take();
+    Ok(picked)
 }
 
 /// Prints `summary`, and shows it with `detail` in a dialog if there's a
@@ -610,33 +311,4 @@ pub fn gui_error(summary: &str, detail: &str) {
     }
     fltk::dialog::message_title_default("browser-picker");
     fltk::dialog::alert_default(&text.replace('@', "@@"));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Every one of these is in Ubuntu, Noto Sans, Cantarell, DejaVu Sans,
-    /// Liberation Sans and Inter, and their mono faces. Arrows (↑↓→) and
-    /// ⚠ aren't: the Xft build has no fallback font, so they drew as boxes.
-    fn fits_common_fonts(s: &str) -> bool {
-        s.chars().all(|c| c <= '\u{ff}' || "–—…".contains(c))
-    }
-
-    #[test]
-    fn picker_text_avoids_glyphs_common_fonts_lack() {
-        for s in [
-            HINT,
-            HINT_SCROLL,
-            HINT_HIDDEN,
-            COPIED_NOTE,
-            MATCHED_AS,
-            WARNING,
-            NO_BROWSERS,
-            NO_LINK,
-        ] {
-            assert!(fits_common_fonts(s), "{s:?} has a glyph that common fonts lack");
-        }
-        assert!(!fits_common_fonts("↑↓ Enter"));
-    }
 }
