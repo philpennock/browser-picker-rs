@@ -249,6 +249,12 @@ tasks:
     cmd: |-2
       echo "current: $(tools/version.sh current)"
       echo "next release: $(tools/version.sh next {{.BUMP}})"
+      tools/readme-images.sh check
+
+  readme:images:
+    desc: retake the README's pictures of the picker, light and dark (docs/release.md)
+    deps: [build:release:wayland]
+    cmd: tools/readme-images.sh take {{.WAYLAND_DIR}}/release/browser-picker
 
   release:preflight:
     desc: 'checks before tagging: clean tree on main, hygiene over all history, quick checks, package dry run'
@@ -264,7 +270,8 @@ tasks:
       - task: hygiene
       - task: check
       - task: package:check
-      # Repeat the hygiene warning, which the checks above scroll away.
+      # Reminders go last, where the checks above can't scroll them away.
+      - tools/readme-images.sh check
       - cmd: |-2
           tools/hygiene-scan.sh --have-terms ||
             echo "release: REMINDER: the hygiene scan checked nothing (no terms list); HYGIENE_STRICT=1 makes that fatal" >&2
