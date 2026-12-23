@@ -34,11 +34,12 @@ pub struct Palette {
     pub min_contrast: f64,
 }
 
+/// Every text colour keeps at least 4.5:1 contrast on `window`.
 pub const LIGHT: Palette = Palette {
     window: (0xd9, 0xd9, 0xd9), // Tk's default background
     text: (0, 0, 0),
-    url_grey: (0x66, 0x66, 0x66),  // gray40
-    text_grey: (0x73, 0x73, 0x73), // gray45
+    url_grey: (0x50, 0x50, 0x50),
+    text_grey: (0x59, 0x59, 0x59),
     error: (0xb0, 0x00, 0x20),
     row: DEFAULT_BG,
     selected: SELECTED_BORDER,
@@ -46,7 +47,7 @@ pub const LIGHT: Palette = Palette {
     min_contrast: 4.5, // WCAG AA
 };
 
-/// Every text colour keeps at least 4.5:1 contrast on `window`.
+/// As `LIGHT`: at least 4.5:1.
 pub const DARK: Palette = Palette {
     window: (0x24, 0x24, 0x24),
     text: (0xf2, 0xf2, 0xf2),
@@ -289,7 +290,7 @@ mod tests {
 
     #[test]
     fn palette_text_is_readable() {
-        for (pal, min) in [(DARK, 4.5), (HIGH_LIGHT, 7.0), (HIGH_DARK, 7.0)] {
+        for (pal, min) in [(LIGHT, 4.5), (DARK, 4.5), (HIGH_LIGHT, 7.0), (HIGH_DARK, 7.0)] {
             for (name, c) in [
                 ("text", pal.text),
                 ("url_grey", pal.url_grey),
