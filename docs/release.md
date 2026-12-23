@@ -122,7 +122,8 @@ It draws invented profiles on a private display, so nothing of yours is in
 the pictures, then shrinks them with `oxipng -o max`
 (`cargo install --locked oxipng`). The browsers' icons come from the ones
 installed on your machine, as packages or snaps; for any that aren't, it
-downloads their package once (95 to 160 MB each). crates.io shows the images from
+downloads their package once (95 to 160 MB each) and keeps the icons in
+`~/.cache/browser-picker/readme-icons`. crates.io shows the images from
 `main`, so a fix after a release still reaches its page.
 
 Agents: when the maintainer is about to release, run

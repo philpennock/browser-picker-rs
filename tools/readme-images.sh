@@ -13,7 +13,9 @@
 # browsers' own icons, which aren't ours to keep in this repository. They
 # come from the browsers installed here; for each one that isn't, its Debian
 # package is downloaded (95 to 160 MB) and only the icons kept, in
-# target/readme-images/downloads, for later runs.
+# ~/.cache/browser-picker/readme-icons (or under $XDG_CACHE_HOME), so that
+# `cargo clean` or a new clone doesn't mean downloading them again. Delete
+# that directory to fetch newer ones.
 # Needs Xvfb, openbox, xdotool, xprop, ImageMagick and oxipng, and to
 # download, curl and dpkg-deb.
 set -euo pipefail
@@ -21,7 +23,11 @@ set -euo pipefail
 top=$(git rev-parse --show-toplevel)
 cd "$top"
 images=(docs/picker-light.png docs/picker-dark.png)
-downloads=$top/target/readme-images/downloads
+case ${XDG_CACHE_HOME:-} in
+/*) cache=$XDG_CACHE_HOME ;;
+*) cache=$HOME/.cache ;; # the XDG spec says to ignore a relative path
+esac
+downloads=$cache/browser-picker/readme-icons
 
 check() {
 	local taken changes
@@ -71,18 +77,21 @@ get_icons() {
 		done
 	done
 	if copy_icons "$icon" "$downloads/$icon" "$pattern" "$theme"; then
-		echo "$icon: icons downloaded earlier" >&2
+		echo "$icon: icons downloaded earlier, from $downloads/$icon" >&2
 		return
 	fi
 	echo "$icon: not installed here, downloading its package for the icons" >&2
 	file=$(newest_deb "$repo/$index" "$package")
 	[ -n "$file" ] || { echo "readme-images: no $package in $repo" >&2; return 1; }
 	curl -fsS -o "$work/$icon.deb" "$repo/$file"
-	mkdir -p "$downloads/$icon"
+	mkdir "$work/$icon"
 	dpkg-deb --fsys-tarfile "$work/$icon.deb" |
-		tar -x -C "$downloads/$icon" --wildcards "./${pattern//SIZE/*}"
-	copy_icons "$icon" "$downloads/$icon" "$pattern" "$theme" ||
+		tar -x -C "$work/$icon" --wildcards "./${pattern//SIZE/*}"
+	copy_icons "$icon" "$work/$icon" "$pattern" "$theme" ||
 		{ echo "readme-images: no usable icon in $package" >&2; return 1; }
+	# Only now, so that a failed download never leaves a half-filled cache.
+	mkdir -p "$downloads"
+	cp -R "$work/$icon" "$downloads/"
 }
 
 get_all_icons() {
