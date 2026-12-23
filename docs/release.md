@@ -52,11 +52,14 @@ suffix (such as `0.2.1-dev`), so a development build says so in
 
 1. On an up-to-date `main` with a clean tree, already pushed and with CI
    green (the push in step 2 runs no CI), see which version a release
-   would get, then make it:
+   would get:
 
    ```bash
    task version:show
    ```
+
+   If that prints a reminder about the README images, see
+   [README images](#readme-images) before going on. Then:
 
    ```bash
    task release:commits-and-tag
@@ -100,6 +103,33 @@ suffix (such as `0.2.1-dev`), so a development build says so in
 
 3. Approve the `release` deployment in the Actions tab. The workflow checks
    the tag matches `Cargo.toml`, runs the tests, and publishes.
+
+### README images
+
+The README shows the picker in [`picker-light.png`](picker-light.png) and
+[`picker-dark.png`](picker-dark.png). `task version:show`, and
+`task release:preflight` at its end, list the commits that touched the
+picker's code since those were last committed. That is only a reminder:
+if none of them changed how the picker looks (colours, contrast, hint
+text, layout), carry on. If one did, retake both, look at them, and get
+them onto `main` before the release:
+
+```bash
+task readme:images
+```
+
+It draws invented profiles on a private display, so nothing of yours is in
+the pictures, then shrinks them with `oxipng -o max`
+(`cargo install --locked oxipng`). The browsers' icons come from the ones
+installed on your machine, as packages or snaps; for any that aren't, it
+downloads their package once (95 to 160 MB each). crates.io shows the images from
+`main`, so a fix after a release still reaches its page.
+
+Agents: when the maintainer is about to release, run
+`tools/readme-images.sh check` and pass on what it says before giving the
+release commands.
+
+### Looking before tagging
 
 A version on crates.io can be yanked, but never replaced or deleted, so
 look before tagging (`task release:preflight` runs these and more):
