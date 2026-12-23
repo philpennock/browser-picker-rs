@@ -105,19 +105,6 @@ pub fn str_value(v: &Value) -> String {
     }
 }
 
-/// Whether a TOML value counts as true: non-empty, non-zero or `true`.
-pub fn truthy(v: &Value) -> bool {
-    match v {
-        Value::String(s) => !s.is_empty(),
-        Value::Integer(i) => *i != 0,
-        Value::Float(f) => *f != 0.0,
-        Value::Boolean(b) => *b,
-        Value::Datetime(_) => true,
-        Value::Array(a) => !a.is_empty(),
-        Value::Table(t) => !t.is_empty(),
-    }
-}
-
 /// `shlex.quote`.
 pub fn shell_quote(s: &str) -> String {
     if s.is_empty() {

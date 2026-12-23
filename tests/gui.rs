@@ -177,6 +177,19 @@ fn enter_opens_the_suggestion_in_a_limited_picker() {
     assert!(f.log().contains("'vivaldi/Work' (picked)"));
 }
 
+/// Written oddly on purpose: what's opened and copied is the link as received.
+const ODD: &str = r"https:\\Example.ORG:443/a/../b?x";
+
+#[test]
+fn a_picked_link_is_opened_exactly_as_received() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    let p = Picker::open(&f, &d, &[ODD]);
+    p.key("1");
+    assert_eq!(p.wait(), 0);
+    assert_eq!(f.launched(1), [format!("--profile-directory=Profile 1 -- {ODD}")]);
+}
+
 #[test]
 fn letter_key_opens_its_target() {
     let Some(d) = display() else { return };
@@ -400,7 +413,7 @@ fn ctrl_c_copies_and_closes() {
         return;
     }
     let f = Fixture::new();
-    let p = Picker::open(&f, &d, &[UNMATCHED, "https://example.org/two"]);
+    let p = Picker::open(&f, &d, &[ODD, "https://example.org/two"]);
     xdotool(&d, &["key", "ctrl+c"]);
     assert_eq!(p.wait(), 1);
     assert!(f.launched(0).is_empty());
@@ -411,7 +424,7 @@ fn ctrl_c_copies_and_closes() {
         .unwrap();
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        format!("{UNMATCHED}\nhttps://example.org/two")
+        format!("{ODD}\nhttps://example.org/two")
     );
 }
 

@@ -337,6 +337,15 @@ fn appearance_is_checked() {
     );
 }
 
+#[test]
+fn quoted_false_does_not_turn_the_log_on() {
+    let f = Fixture::with_rules("log = \"false\"\nfallback = \"vivaldi/Work\"\n");
+    assert_eq!(errors(&f), ["log: must be true or false, not 'false'"]);
+    let out = f.run(&["https://example.org/"]);
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("decision log"));
+    assert!(!f.log_path().exists());
+}
+
 // ---- Launching -------------------------------------------------------------
 
 #[test]
@@ -530,6 +539,47 @@ fn several_links() {
     let f = Fixture::new();
     let out = f.run(&["https://github.com/example-oss/a", "https://x.com/b"]);
     assert!(String::from_utf8_lossy(&out.stderr).contains("used 'vivaldi/Work'"));
+}
+
+/// The browser gets each link byte for byte as we did, whether a rule opens it
+/// or the picker would: someone may be showing what a server does with a
+/// mixed-case host. (tests/gui.rs checks a pick in the window.)
+#[test]
+fn links_are_opened_exactly_as_received() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let links: &[&[u8]] = &[
+        b"https://GitHub.COM/x",
+        b"HTTPS://example.org",
+        b"https://example.org:443/",
+        b"https://example.org/a/../b/./c",
+        b"https:\\\\me:pw@Example.org\\p?x",
+        b"https:example.org",
+        b"  https://example.org/a b\tc\n",
+        "https://b\u{fc}cher.example/\u{fc}?\u{fc}#\u{fc}".as_bytes(),
+        b"https://example.org/%7e%7E?",
+        b"https://me:@example.org/#",
+        b"https://example.org/not-utf8-\xff",
+        b"https://www.google.com/url?q=https%3A%2F%2FExample.org%3A443",
+        b"file:///tmp/../etc/hosts",
+    ];
+    // Opened by the fallback, and by the picker that can't open.
+    for rules in ["fallback = \"vivaldi/Work\"\n", ""] {
+        for unwrap in ["", "unwrap = \"open\"\n"] {
+            let f = Fixture::with_rules(&format!("{rules}{unwrap}"));
+            for link in links {
+                if !unwrap.is_empty() && link.starts_with(b"https://www.google.com/url") {
+                    continue; // asked for: see unwrap_open_opens_the_destination
+                }
+                let got = f.opened(OsStr::from_bytes(link));
+                assert_eq!(
+                    got.escape_ascii().to_string(),
+                    link.escape_ascii().to_string(),
+                    "{rules:?} {unwrap:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

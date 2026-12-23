@@ -14,8 +14,8 @@ use crate::browsers::{BROWSERS, HIDE};
 use crate::colour;
 use crate::discover::Targets;
 use crate::order::resolve_hidden;
-use crate::quote::{repr, repr_value, str_value, truthy};
-use crate::urlpattern::UrlPattern;
+use crate::quote::{repr, repr_value, str_value};
+use crate::urlpattern::{UrlPattern, parse_host};
 
 #[derive(Debug)]
 pub struct Rule {
@@ -123,6 +123,19 @@ fn strlist(v: Option<&Value>, what: &str, errs: &mut Vec<String>) -> Option<Vec<
         ),
         Some(_) => {
             errs.push(format!("{what}: expected a string or a list of strings"));
+            None
+        }
+    }
+}
+
+/// `true` or `false`; missing is `false`. `None` (with an error) for anything
+/// else: `log = "false"` is a mistake, not a way to turn logging on.
+fn boolean(v: Option<&Value>, what: &str, errs: &mut Vec<String>) -> Option<bool> {
+    match v {
+        None => Some(false),
+        Some(Value::Boolean(b)) => Some(*b),
+        Some(v) => {
+            errs.push(format!("{what}: must be true or false, not {}", repr_value(v)));
             None
         }
     }
@@ -249,7 +262,7 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
         }
     }
     cfg.hide = strlist(data.get("hide"), "hide", errs).unwrap_or_default();
-    cfg.log = data.get("log").is_some_and(truthy);
+    cfg.log = boolean(data.get("log"), "log", errs).unwrap_or(false);
 
     let style = match data.get("style") {
         None => Table::new(),
@@ -348,7 +361,16 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
                 continue;
             }
         };
-        let cs = r.get("case_sensitive").is_some_and(truthy);
+        let host = match host.iter().map(|p| parse_host(p)).collect::<Result<Vec<_>, _>>() {
+            Ok(host) => host,
+            Err(e) => {
+                errs.push(format!("{where_}: bad host pattern: {e}"));
+                continue;
+            }
+        };
+        let Some(cs) = boolean(r.get("case_sensitive"), &format!("{where_} case_sensitive"), errs) else {
+            continue;
+        };
         let rx: Result<Vec<Regex>, _> = rx_src
             .iter()
             .map(|s| RegexBuilder::new(s).case_insensitive(!cs).build())

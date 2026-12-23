@@ -42,13 +42,14 @@ mod trace;
 mod urlpattern;
 mod x11_colours;
 
+use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use crate::config::{Config, Unwrap, load_config};
 use crate::discover::{Targets, discover_targets};
 use crate::launch::{Log, TokenEnv, config_path, launch};
-use crate::matching::{Decision, decide, normalise};
+use crate::matching::{Decision, Received, decide, normalise};
 use crate::order::{picker_order, style_for};
 use crate::quote::{printable, repr, repr_list, shell_join, str_value};
 
@@ -67,7 +68,7 @@ enum Mode {
 struct Args {
     mode: Mode,
     config: PathBuf,
-    urls: Vec<String>,
+    urls: Vec<OsString>,
 }
 
 fn usage() -> String {
@@ -153,7 +154,7 @@ fn parse_args() -> Result<Args, i32> {
                 }
             }
             Value(v) => {
-                urls.push(v.to_string_lossy().into_owned());
+                urls.push(v);
                 continue;
             }
             other => return Err(arg_error(&other.unexpected().to_string())),
@@ -241,23 +242,23 @@ fn file_uri(p: &Path) -> String {
 }
 
 /// Links to open, and rejected arguments with the reason.
-fn split_urls(args: &[String]) -> (Vec<String>, Vec<(String, String)>) {
+fn split_urls(args: &[OsString]) -> (Vec<Received>, Vec<(String, String)>) {
     let mut good = Vec::new();
     let mut bad = Vec::new();
     for a in args {
-        let mut a = a.clone();
-        if raw_scheme(&a).is_empty()
+        let mut link = Received::new(a.clone());
+        if raw_scheme(&link.text).is_empty()
             && !a.is_empty()
-            && let Ok(p) = Path::new(&a).canonicalize()
+            && let Ok(p) = Path::new(a).canonicalize()
         {
-            a = file_uri(&p);
+            link = Received::new(file_uri(&p).into());
         }
-        if !schemes::accepted(&raw_scheme(&a)) {
-            bad.push((a, format!("not one of {}", schemes::accepted_list())));
-        } else if url::Url::parse(&a).is_err() {
-            bad.push((a, "not a valid link".into()));
+        if !schemes::accepted(&raw_scheme(&link.text)) {
+            bad.push((link.text, format!("not one of {}", schemes::accepted_list())));
+        } else if url::Url::parse(&link.text).is_err() {
+            bad.push((link.text, "not a valid link".into()));
         } else {
-            good.push(a);
+            good.push(link);
         }
     }
     (good, bad)
@@ -295,24 +296,33 @@ fn cmd_list(targets: &Targets, skipped: &[String], cfg: &Config) -> i32 {
     0
 }
 
-fn open_url(cfg: &Config, d: &Decision, url: &str) -> String {
-    if cfg.unwrap == Unwrap::Open {
-        d.match_url.clone()
+/// What the browser is given: the link exactly as received, byte for byte.
+/// Only `unwrap = "open"` in the config changes that, and only for a link
+/// that is a known wrapper.
+fn open_url(cfg: &Config, d: &Decision, link: &Received) -> OsString {
+    if cfg.unwrap == Unwrap::Open && d.match_url != link.text {
+        d.match_url.clone().into()
     } else {
-        url.to_string()
+        link.given.clone()
     }
 }
 
-fn cmd_explain(urls: &[String], bad: &[(String, String)], targets: &Targets, cfg: &Config) -> i32 {
+/// Arguments as text, for messages and the log.
+fn lossy(args: &[OsString]) -> Vec<String> {
+    args.iter().map(|a| a.to_string_lossy().into_owned()).collect()
+}
+
+fn cmd_explain(urls: &[Received], bad: &[(String, String)], targets: &Targets, cfg: &Config) -> i32 {
     for e in &cfg.errors {
         println!("config error: {e}");
     }
     for (b, why) in bad {
         println!("rejected:   {} ({why})", printable(b));
     }
-    let none = [String::new()];
+    let none = [Received::new(OsString::new())];
     let urls = if urls.is_empty() { &none[..] } else { urls };
-    for u in urls {
+    for link in urls {
+        let u = &link.text;
         let d = decide(u, cfg);
         println!(
             "\nurl:        {}",
@@ -333,11 +343,11 @@ fn cmd_explain(urls: &[String], bad: &[(String, String)], targets: &Targets, cfg
             let open = if u.is_empty() {
                 vec![]
             } else {
-                vec![open_url(cfg, &d, u)]
+                vec![open_url(cfg, &d, link)]
             };
             println!("action:     open in {}", repr(target));
             if let Some(t) = targets.get(target) {
-                println!("command:    {}", shell_join(&t.command(&open)));
+                println!("command:    {}", shell_join(&lossy(&t.command(&open))));
             }
             if !cfg.errors.is_empty() {
                 println!("note:       config has errors, so the picker would be shown instead");
@@ -407,9 +417,9 @@ fn run() -> i32 {
     let decisions: Vec<Decision> = if urls.is_empty() {
         vec![decide("", &cfg)]
     } else {
-        urls.iter().map(|u| decide(u, &cfg)).collect()
+        urls.iter().map(|u| decide(&u.text, &cfg)).collect()
     };
-    let open_urls: Vec<String> = decisions
+    let open_urls: Vec<OsString> = decisions
         .iter()
         .zip(&urls)
         .map(|(d, u)| open_url(&cfg, d, u))
@@ -471,7 +481,7 @@ fn run() -> i32 {
     };
 
     let Some(chosen) = chosen else {
-        log.write(&format!("cancelled {}", repr_list(&open_urls)));
+        log.write(&format!("cancelled {}", repr_list(&lossy(&open_urls))));
         return 1;
     };
     let Some(t) = targets.get(&chosen) else {
@@ -482,7 +492,11 @@ fn run() -> i32 {
         return 1;
     }
     trace::mark("browser started");
-    log.write(&format!("{} ({how}) {}", repr(&chosen), repr_list(&open_urls)));
+    log.write(&format!(
+        "{} ({how}) {}",
+        repr(&chosen),
+        repr_list(&lossy(&open_urls))
+    ));
     0
 }
 

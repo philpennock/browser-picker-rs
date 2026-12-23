@@ -1,10 +1,31 @@
 //! Matching: unwrapping redirectors, normalising, rules, and the decision.
 
+use std::ffi::OsString;
+
 use url::{Host, Position, Url};
 
 use crate::browsers::REDIRECTORS;
 use crate::config::{Config, Rule, Unwrap};
 use crate::fnmatch::fnmatchcase;
+
+/// A link as it reached us. `given` is what the browser gets, never tidied:
+/// a mixed-case host or an odd path may be the point of the link. Anything we
+/// work out from it (rules, the picker's text) comes from `text`.
+#[derive(Debug, Clone)]
+pub struct Received {
+    pub given: OsString,
+    /// `given` as text, with anything that isn't UTF-8 replaced.
+    pub text: String,
+}
+
+impl Received {
+    pub fn new(given: OsString) -> Self {
+        Received {
+            text: given.to_string_lossy().into_owned(),
+            given,
+        }
+    }
+}
 
 /// A link as rules see it: the text, and the parts `url` and `host` match.
 #[derive(Debug, Default)]

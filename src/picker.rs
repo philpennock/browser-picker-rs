@@ -8,7 +8,8 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::{c_char, c_int, c_long, c_ulong, c_void};
+use std::ffi::{OsString, c_char, c_int, c_long, c_ulong, c_void};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -26,8 +27,9 @@ use crate::config::{Appearance, Config};
 use crate::dbus::Looks;
 use crate::discover::{Targets, expand_user};
 use crate::launch::{ClipboardTool, TokenEnv, clipboard_tools, copy_external};
-use crate::matching::Decision;
+use crate::matching::{Decision, Received};
 use crate::order::{picker_order, style_for};
+use crate::quote::printable;
 use crate::trace;
 
 // ---- Look -----------------------------------------------------------------
@@ -626,11 +628,13 @@ fn short(s: &str, n: usize) -> String {
 
 /// A link as the picker shows it until asked: without a password, query or
 /// fragment, any of which can carry a token, so none ends up on a shared
-/// screen or in a screenshot. `None` if there's nothing to hide. Links are
-/// parsed and re-serialised by now, so `?` and `#` mark the query and
-/// fragment, and the last `@` before the path ends the user information.
+/// screen or in a screenshot. `None` if there's nothing to hide. Works on the
+/// parsed form, in which `?` and `#` mark the query and fragment, and the
+/// last `@` before the path ends the user information: links arrive written
+/// in other ways (`https:\\me:pw@host/`), and what's opened stays as it was.
 fn hide_secrets(url: &str) -> Option<String> {
-    let mut out = url.to_string();
+    let url = url::Url::parse(url).map_or_else(|_| url.to_string(), String::from);
+    let mut out = url.clone();
     if let Some(cut) = out.find(['?', '#']) {
         out.truncate(cut + 1);
         out.push('…');
@@ -923,7 +927,7 @@ impl State {
 }
 
 pub struct PickerArgs<'a> {
-    pub urls: &'a [String],
+    pub urls: &'a [Received],
     pub targets: &'a Targets,
     pub cfg: &'a Config,
     pub dec: &'a Decision,
@@ -1030,10 +1034,14 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
         }
     };
     match urls.first() {
-        Some(u) => push_link(format!("{u}{more}"), hide_secrets(u).map(|h| h + &more), pal.text),
+        Some(u) => push_link(
+            format!("{}{more}", printable(&u.text)),
+            hide_secrets(&u.text).map(|h| h + &more),
+            pal.text,
+        ),
         None => push_link(NO_LINK.into(), None, pal.text),
     }
-    if urls.first().is_some_and(|u| *u != dec.match_url) {
+    if urls.first().is_some_and(|u| u.text != dec.match_url) {
         let hidden = hide_secrets(&dec.match_url).map(|h| format!("{MATCHED_AS}{h}"));
         push_link(format!("{MATCHED_AS}{}", dec.match_url), hidden, pal.url_grey);
     }
@@ -1203,7 +1211,9 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
         });
     }
 
-    let urls_text = urls.join("\n");
+    // As received, like what the browser gets.
+    let given: Vec<OsString> = urls.iter().map(|u| u.given.clone()).collect();
+    let urls_text = given.join(std::ffi::OsStr::new("\n"));
     let wl = Rc::new(RefCell::new(Wl::default()));
     let clipboard: Rc<RefCell<Vec<ClipboardTool>>> = Rc::default();
     {
@@ -1251,10 +1261,10 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
                     };
                     if ctrl && key == Key::from_char('c') {
                         if !urls_text.is_empty() {
-                            if copy_external(&clipboard.borrow(), &urls_text) {
+                            if copy_external(&clipboard.borrow(), urls_text.as_bytes()) {
                                 w.hide();
                             } else {
-                                app::copy(&urls_text);
+                                app::copy(&urls_text.to_string_lossy());
                                 let mut st = state.borrow_mut();
                                 st.hint = TextBlock::new(COPIED_NOTE, FONT, FONT_SIZE, pal.text_grey, 0);
                                 let need = st.layout();
@@ -1457,7 +1467,14 @@ mod tests {
                 "https://me:pw@example.org/?q=1",
                 Some("https://me:…@example.org/?…"),
             ),
+            // However it's written, a browser sees a password here.
+            (
+                r"https:\\me:hunter2@example.org/p",
+                Some("https://me:…@example.org/p"),
+            ),
+            ("https:me:hunter2@example.org", Some("https://me:…@example.org/")),
             ("https://me@example.org/", None),
+            ("https://Example.org:443/a/../b", None),
             (
                 "https://example.org/a@b:c?x=1",
                 Some("https://example.org/a@b:c?…"),

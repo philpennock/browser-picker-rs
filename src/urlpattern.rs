@@ -96,6 +96,50 @@ impl UrlPattern {
     }
 }
 
+/// A rule's `host` pattern, checked as strictly as the host in a `url` one,
+/// since one that never matches sends its links wherever `fallback` says.
+/// Returns it without the brackets of an IPv6 address.
+pub fn parse_host(pat: &str) -> Result<String, String> {
+    // Before anything that quotes the pattern: this could hold a password.
+    if pat.contains('@') {
+        return Err("leave out the user name and '@': links are matched without theirs".into());
+    }
+    if pat.contains('/') {
+        return Err(format!(
+            "{} must be a host alone, as in 'example.com' (to match more of a link, use url)",
+            repr(pat)
+        ));
+    }
+    let (host, port) = match split_port(pat) {
+        // Without brackets: a port, unless this could be an IPv6 address.
+        (host, Some(_)) if pat.starts_with(host) && could_be_v6(pat) => (pat, None),
+        split => split,
+    };
+    if port.is_some() {
+        return Err(format!(
+            "{} can't include a port (to match one, use url, as in 'http://localhost:3000/*')",
+            repr(pat)
+        ));
+    }
+    let host = host.to_lowercase();
+    check_host(&host)?;
+    Ok(host)
+}
+
+/// Whether some IPv6 address could match: hex digits and wildcards only, and
+/// two colons or a wildcard to stand for one. `*:3000` is meant as a port.
+fn could_be_v6(pat: &str) -> bool {
+    let chars_fit = pat
+        .chars()
+        .all(|c| c.is_ascii_hexdigit() || ":.*?[]!-".contains(c));
+    let several = pat.matches(':').count() > 1;
+    let ends_in_number = pat
+        .rsplit(':')
+        .next()
+        .is_some_and(|p| p.chars().all(|c| c.is_ascii_digit()));
+    chars_fit && (several || (pat.contains(['*', '?']) && !ends_in_number))
+}
+
 /// `host`, `host:port`, `[v6]` or `[v6]:port`. The brackets of an IPv6
 /// address (known by its colons) come off, as they do from a link's host;
 /// any others are a character class.
@@ -291,6 +335,46 @@ mod tests {
     fn a_string_that_is_no_link_never_matches() {
         check("*://*/*", &[], &["", "nonexistent-thing"]);
         check("*://*:*/*", &[], &["", "nonexistent-thing"]);
+    }
+
+    #[test]
+    fn host_patterns() {
+        for (pat, link) in [
+            ("Example.com", "https://example.com/"),
+            (".example.com", "https://www.example.com/"),
+            ("mastodon.*", "https://mastodon.example/"),
+            ("[ab].example", "https://a.example/"),
+            ("*", "https://a.example/"),
+            ("", "file:///etc/hosts"),
+            // IPv6, with or without brackets.
+            ("[::1]", "http://[::1]/"),
+            ("::1", "http://[::1]:8080/"),
+            ("fe80:*", "http://[fe80::1]/"),
+            ("2001:DB8::80", "http://[2001:db8::80]/"),
+        ] {
+            let p = parse_host(pat).unwrap_or_else(|e| panic!("{pat}: {e}"));
+            assert!(
+                host_matches(&normalise(link).host, &p),
+                "{pat} should match {link}"
+            );
+        }
+        for (pat, want) in [
+            ("https://example.com", "must be a host alone"),
+            ("example.com/x", "must be a host alone"),
+            ("localhost:3000", "can't include a port"),
+            ("localhost:*", "can't include a port"),
+            ("*:3000", "can't include a port"),
+            ("cafe:80", "can't include a port"),
+            ("[::1]:80", "can't include a port"),
+            ("bücher.example", "xn-- form"),
+            ("a b", "can't contain ' '"),
+            ("[ab", "unclosed '['"),
+        ] {
+            let e = parse_host(pat).expect_err(pat);
+            assert!(e.contains(want), "{pat}: {e}");
+        }
+        let e = parse_host("me:hunter2@x.example").unwrap_err();
+        assert!(e.contains("user name") && !e.contains("hunter2"), "{e}");
     }
 
     #[test]

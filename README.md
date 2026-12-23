@@ -146,7 +146,8 @@ A `url` pattern is `scheme://host/path`, and `*` never crosses from one of
 those parts into the next: `https://*.example.com/*` can't match
 `https://evil.example/?u=https://www.example.com/`. A pattern without all
 three parts is reported as a mistake; to match text anywhere in a link, use
-`regex`.
+`regex`. A `host` pattern is a host name alone, with no `https://`, path or
+port; anything else there is reported too.
 
 Targets are `browser/profile name`. To see what it found, and what it
 would do with a link:
@@ -233,6 +234,8 @@ treats them carefully:
 - **Links stay off the terminal.** Nothing it writes to stderr includes
   a link, and `--explain` escapes control characters, so a crafted link can't
   rewrite your terminal.
+- **Your links aren't edited.** The browser gets each one exactly as it
+  arrived; only `unwrap = "open"` in your rules changes that.
 - **A link is only ever a link.** Each is parsed the way browsers parse
   them; anything but http, https and file links is refused, and none can
   start with `-`, so a link can't turn into a browser option. The desktop

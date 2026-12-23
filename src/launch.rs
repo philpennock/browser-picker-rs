@@ -1,7 +1,9 @@
 //! Side effects: launching the browser, the decision log, the clipboard,
 //! `--install` and `--edit`.
 
+use std::ffi::OsString;
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -105,11 +107,12 @@ pub fn detach() {
     }
 }
 
-pub fn launch(t: &Target, urls: &[String], token: &TokenEnv) -> std::io::Result<()> {
-    // Links are parsed URLs by now, so none can start with `-`; checked
-    // anyway, as the browser would read one as an option.
-    if let Some(u) = urls.iter().find(|u| u.starts_with('-')) {
-        return Err(std::io::Error::other(format!("not a link: {}", repr(u))));
+pub fn launch(t: &Target, urls: &[OsString], token: &TokenEnv) -> std::io::Result<()> {
+    // Every link starts with its scheme (or a space or control character),
+    // so none can start with `-`; checked anyway, as the browser would read
+    // one as an option. The error goes to stderr, so it doesn't show the link.
+    if urls.iter().any(|u| u.as_bytes().starts_with(b"-")) {
+        return Err(std::io::Error::other("not a link: it starts with '-'"));
     }
     let argv = t.command(urls);
     // The path found at start-up, under the name the browser expects.
@@ -271,7 +274,7 @@ pub fn clipboard_tools() -> Vec<ClipboardTool> {
 
 /// Copies through the first of `tools` that works, so the text outlives
 /// this process.
-pub fn copy_external(tools: &[ClipboardTool], text: &str) -> bool {
+pub fn copy_external(tools: &[ClipboardTool], text: &[u8]) -> bool {
     for t in tools {
         let mut cmd = Command::new(&t.exe);
         cmd.args(t.args)
@@ -282,7 +285,7 @@ pub fn copy_external(tools: &[ClipboardTool], text: &str) -> bool {
         let child = cmd.spawn();
         let Ok(mut child) = child else { continue };
         if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(text.as_bytes());
+            let _ = stdin.write_all(text);
         }
         let deadline = Instant::now() + Duration::from_secs(3);
         let status = loop {

@@ -2,7 +2,7 @@
 //! `Local State`, Firefox's `profiles.ini` and `$PATH`.
 
 use std::collections::{BTreeMap, HashSet};
-use std::ffi::CString;
+use std::ffi::{CString, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
@@ -30,18 +30,18 @@ pub struct Target {
 }
 
 impl Target {
-    pub fn command(&self, urls: &[String]) -> Vec<String> {
-        let mut out = self.argv.clone();
+    pub fn command(&self, urls: &[OsString]) -> Vec<OsString> {
+        let mut out: Vec<OsString> = self.argv.iter().map(OsString::from).collect();
         let fallback;
         let urls = match (&self.new_tab_url, urls.is_empty()) {
             (Some(u), true) => {
-                fallback = [u.clone()];
+                fallback = [u.into()];
                 &fallback[..]
             }
             _ => urls,
         };
         if !urls.is_empty() {
-            out.extend(self.url_prefix.iter().cloned());
+            out.extend(self.url_prefix.iter().map(OsString::from));
             out.extend(urls.iter().cloned());
         }
         out

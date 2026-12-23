@@ -9,6 +9,9 @@ crate. The default build is native Wayland with an X11 fallback; the
 behind the rules below. Read it before changing start-up, launching,
 logging or anything that handles a link.
 
+**You own this code's long-term quality**: leave each area simpler than you
+found it, and raise needed cleanup unasked.
+
 ## Rules that are easy to break
 
 - **Start-up latency is the product.** Any change on the start-up path
@@ -28,6 +31,9 @@ logging or anything that handles a link.
 - **Links are secrets.** Never write a link to stderr, into a panic message,
   or into argv where avoidable. The log (`log = true`) is the one place
   links are recorded; it stays off by default and is for debugging.
+- **Links reach the browser exactly as received**, byte for byte. Parse,
+  unwrap and tidy copies for rules and display; never open the copy. The
+  only exceptions are ones the user asked for, such as `unwrap = "open"`.
 - **Public-release hygiene.** Examples, fixtures, tests and commit messages
   use only the neutral names in [docs/MAINTAINING.md](docs/MAINTAINING.md#hygiene).
   Never add real people, organisations, email addresses, or hints about

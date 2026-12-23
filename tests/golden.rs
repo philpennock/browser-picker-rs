@@ -207,6 +207,7 @@ fn config_errors() {
         rules_with(&[("order", "[\"vivaldi/Work\", 3]")]),
         rules_with(&[("order", "\"vivaldi/Nope\"")]),
         rules_with(&[("log", "\"no\"")]),
+        rules_with(&[("log", "0")]),
         format!("bogus = 1\nzzz = 2\n{}", common::FIXTURE_RULES),
         "style = 3\n".into(),
         "rules = {a = 1}\n".into(),
@@ -261,6 +262,27 @@ oops = true
 note = 7
 host = "j.example"
 ask = "vivaldi/Personal"
+[[rules]]
+host = "k.example"
+target = "vivaldi/Personal"
+"#
+        .into(),
+        r#"
+[[rules]]
+note = "with a scheme"
+host = "https://j.example"
+target = "vivaldi/Work"
+[[rules]]
+note = "one bad host in a list"
+host = ["j.example", "localhost:3000"]
+target = "vivaldi/Work"
+[[rules]]
+host = "user:pw@j.example"
+target = "vivaldi/Work"
+[[rules]]
+host = "j.example"
+case_sensitive = "false"
+target = "vivaldi/Work"
 [[rules]]
 host = "k.example"
 target = "vivaldi/Personal"

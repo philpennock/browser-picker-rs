@@ -125,6 +125,28 @@ impl Fixture {
         }
     }
 
+    /// Opens `link` and returns the last argument the browser got, exactly.
+    pub fn opened(&self, link: &std::ffi::OsStr) -> Vec<u8> {
+        let arg = self.root().join("arg");
+        let _ = std::fs::remove_file(&arg);
+        // A nul marks the end, so half a write isn't taken for the whole.
+        std::fs::write(
+            self.bin().join("vivaldi"),
+            "#!/bin/sh\nfor a; do :; done\nprintf '%s\\0' \"$a\" > \"$TESTDIR/arg\"\n",
+        )
+        .unwrap();
+        let out = self.command(BIN).arg(link).output().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let mut got = std::fs::read(&arg).unwrap_or_default();
+            if got.pop() == Some(0) {
+                return got;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("no browser started: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
     pub fn stdout(&self, args: &[&str]) -> String {
         String::from_utf8(self.run(args).stdout).unwrap()
     }

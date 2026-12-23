@@ -226,6 +226,7 @@ note:       config has errors, so the picker would be shown instead
 ### bad config 6
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: log: must be true or false, not 'no'
 targets:
   'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
                                    fg=black bg=#10B981 key=w
@@ -246,6 +247,7 @@ targets:
   skipped firefox: firefox not on $PATH
 
 $ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: log: must be true or false, not 'no'
 
 url:        https://example.org/
 normalised: https://example.org/
@@ -257,14 +259,61 @@ normalised: https://j.example/
 decision:   rule 11: One-letter hosts
 action:     open in 'vivaldi/Personal'
 command:    vivaldi --profile-directory=Default -- https://j.example/
+note:       config has errors, so the picker would be shown instead
 
 url:        https://k.example/
 normalised: https://k.example/
 decision:   rule 11: One-letter hosts
 action:     open in 'vivaldi/Personal'
 command:    vivaldi --profile-directory=Default -- https://k.example/
+note:       config has errors, so the picker would be shown instead
 
 ### bad config 7
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: log: must be true or false, not 0
+targets:
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   fg=black bg=#10B981 key=w
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+                                   fg=black bg=#0bd key=c
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+                                   fg=black icon=~/.local/share/icons/no-such-icon.png
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+                                   fg=black
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+                                   fg=black
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+                                   fg=white bg=firebrick label=Social media key=X browser_icon=False
+  skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: log: must be true or false, not 0
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://j.example/
+note:       config has errors, so the picker would be shown instead
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   rule 11: One-letter hosts
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://k.example/
+note:       config has errors, so the picker would be shown instead
+
+### bad config 8
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
   config error: unknown top-level key 'bogus'
@@ -311,7 +360,7 @@ action:     open in 'vivaldi/Personal'
 command:    vivaldi --profile-directory=Default -- https://k.example/
 note:       config has errors, so the picker would be shown instead
 
-### bad config 8
+### bad config 9
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
   config error: style: expected a table
@@ -346,7 +395,7 @@ normalised: https://k.example/
 decision:   no rule matched
 action:     ask
 
-### bad config 9
+### bad config 10
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
   config error: rules: expected [[rules]] tables
@@ -381,7 +430,7 @@ normalised: https://k.example/
 decision:   no rule matched
 action:     ask
 
-### bad config 10
+### bad config 11
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
   config error: rule 1: expected a table
@@ -418,7 +467,7 @@ normalised: https://k.example/
 decision:   no rule matched
 action:     ask
 
-### bad config 11
+### bad config 12
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
   config error: style: unknown target 'nosuch'
@@ -490,7 +539,50 @@ action:     open in 'vivaldi/Personal'
 command:    vivaldi --profile-directory=Default -- https://k.example/
 note:       config has errors, so the picker would be shown instead
 
-### bad config 12
+### bad config 13
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: rule 1 (with a scheme): bad host pattern: 'https://j.example' must be a host alone, as in 'example.com' (to match more of a link, use url)
+  config error: rule 2 (one bad host in a list): bad host pattern: 'localhost:3000' can't include a port (to match one, use url, as in 'http://localhost:3000/*')
+  config error: rule 3: bad host pattern: leave out the user name and '@': links are matched without theirs
+  config error: rule 4 case_sensitive: must be true or false, not 'false'
+targets:
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+  skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: rule 1 (with a scheme): bad host pattern: 'https://j.example' must be a host alone, as in 'example.com' (to match more of a link, use url)
+config error: rule 2 (one bad host in a list): bad host pattern: 'localhost:3000' can't include a port (to match one, use url, as in 'http://localhost:3000/*')
+config error: rule 3: bad host pattern: leave out the user name and '@': links are matched without theirs
+config error: rule 4 case_sensitive: must be true or false, not 'false'
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   rule 5
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://k.example/
+note:       config has errors, so the picker would be shown instead
+
+### bad config 14
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
   config error: rule 1: bad url pattern: '*j.example*' must be scheme://host/path, as in 'https://*.example.com/*' (to match text anywhere in a link, use regex)

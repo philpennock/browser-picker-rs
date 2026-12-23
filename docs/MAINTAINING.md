@@ -143,6 +143,19 @@ Ideas not yet taken up:
 To read `xdg-open`'s source without installing it:
 `apt-get download xdg-utils && dpkg-deb -x xdg-utils_*.deb DIR`.
 
+### Links pass through untouched
+
+The browser gets each link byte for byte as we did. A mixed-case host, an
+explicit `:443` or an odd path may be exactly what someone is showing, and
+tidying it would break that. `matching::Received` keeps the link as given
+beside the text we parse; `main::open_url` picks what's opened, and Ctrl+C
+copies the same. `tests/cli.rs` and `tests/gui.rs` pin it.
+
+Changing a link takes the user's say-so. Today that is only
+`unwrap = "open"`, which opens the address inside a known wrapper, in its
+parsed form. An argument that is a file's path, not a link, becomes a
+`file://` link.
+
 ### A link can't borrow another site's rule
 
 A rule can open a link without asking, so a page must not be able to
@@ -160,6 +173,8 @@ parts, never as one string:
   `:*`).
 - A pattern that can't be split is a config error, so the picker says so
   and asks, instead of guessing.
+- A `host` pattern that no host can match (one with a scheme, path or
+  port) is a config error too: left alone, its links would go to `fallback`.
 
 `regex` still sees the whole link; that is what it's for. The example
 config says how to anchor one.
