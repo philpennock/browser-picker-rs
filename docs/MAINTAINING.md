@@ -92,7 +92,8 @@ Links carry sign-in tokens, password-reset codes and the like. So:
   the portal's refusal; check as another user. `main.rs` parses `argv::args()`, not
   `std::env::args()`.
 - The picker window shows links without their query string, fragment or
-  password (`picker::hide_secrets`), so a screen share or screenshot
+  password (`hide_secrets` in
+  `src/picker/text.rs`), so a screen share or screenshot
   doesn't catch a token. Ctrl+L toggles the whole link. Copying and
   launching use the whole link.
 - In normal mode with a display, when the picker is going to ask, it forks

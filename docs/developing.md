@@ -103,7 +103,9 @@ src/discover.rs    targets from Local State, profiles.ini and $PATH
 src/config.rs      rules.toml loading and checking (collects every error)
 src/matching.rs    unwrapping, normalising, rule matching
 src/order.rs       picker order, hiding, styles
-src/picker.rs      the window (the only module that uses FLTK)
+src/picker.rs      the window (with src/picker/, the only code that uses FLTK)
+src/picker/        its parts: look (palettes, desktop settings), display,
+                   icons, text, rows, wl (activation tokens)
 src/activation.rs  Wayland activation tokens, on FLTK's connection
 src/dbus.rs        just enough D-Bus to read the desktop's appearance
 src/launch.rs      starting the browser, the log, clipboard, --install, --edit
