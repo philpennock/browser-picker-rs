@@ -279,7 +279,8 @@ tasks:
            ("Release vX.Y.Z"), unless they already have it;
         2. makes a signed tag vX.Y.Z (git tag -s, opening your editor for
            the message; SIGN=false for an unsigned annotated tag);
-        3. sets the next development version (X.Y.Z+1-dev) and commits.
+        3. sets the next development version (X.Y.Z+1-dev) and commits,
+           with [ci skip] in the body so that pushing main runs no CI.
       Nothing is pushed. The version: BUMP=patch|minor|major|X.Y.Z, or by
       default a -dev version without its suffix (the first release is
       Cargo.toml's version as it stands). `task version:show` previews it.
@@ -299,11 +300,14 @@ tasks:
       - git diff --quiet HEAD -- Cargo.toml Cargo.lock || git commit -q -o Cargo.toml Cargo.lock -m "Release v{{.RELEASE}}"
       - git tag {{.TAG_FLAGS}} -e -m "{{.REPO_URL}} Version {{.RELEASE}}" v{{.RELEASE}}
       - tools/version.sh write {{.DEV}}
-      - git commit -q -o Cargo.toml Cargo.lock -m "Start v{{.DEV}}"
+      # GitHub skips CI for the whole push of main when its last commit says
+      # so. Never put this in the release commit: it would stop the publish.
+      - git commit -q -o Cargo.toml Cargo.lock -m "Start v{{.DEV}}" -m "[ci skip]"
       - cmd: |-2
           git log --oneline -3
           echo
-          echo "Tagged v{{.RELEASE}}; nothing pushed. Check it, then push main and the tag yourself:"
+          echo "Tagged v{{.RELEASE}}; nothing pushed. Check it, then push main and the tag yourself, separately:"
           echo "  git show --stat v{{.RELEASE}}"
-          echo "  git push origin main v{{.RELEASE}}"
+          echo "  git push origin main"
+          echo "  git push origin v{{.RELEASE}}"
         silent: true

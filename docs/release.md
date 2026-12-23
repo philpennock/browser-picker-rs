@@ -50,7 +50,8 @@ Between releases, `Cargo.toml` carries the next version with a `-dev`
 suffix (such as `0.2.1-dev`), so a development build says so in
 `--version`.
 
-1. On an up-to-date `main` with a clean tree, see which version a release
+1. On an up-to-date `main` with a clean tree, already pushed and with CI
+   green (the push in step 2 runs no CI), see which version a release
    would get, then make it:
 
    ```bash
@@ -65,7 +66,8 @@ suffix (such as `0.2.1-dev`), so a development build says so in
    formatting, lints, tests, `cargo publish --dry-run`), then sets the
    version in `Cargo.toml` and `Cargo.lock` and commits, makes a signed
    tag `vX.Y.Z` (your editor opens on the tag message), and commits the
-   next `-dev` version. **It pushes nothing.** By default a `-dev`
+   next `-dev` version, with `[ci skip]` in that commit's body. **It
+   pushes nothing.** By default a `-dev`
    version releases without its suffix; add `BUMP=minor`, `BUMP=major` or
    `BUMP=1.2.3` to choose. `SIGN=false` makes an unsigned annotated tag.
    If this clone has no hygiene terms list, the scan checks nothing: it
@@ -76,16 +78,25 @@ suffix (such as `0.2.1-dev`), so a development build says so in
    `cargo update --workspace --offline` so `Cargo.lock` follows, commit,
    and `git tag -s v0.2.0 -m "github.com/philpennock/browser-picker-rs Version 0.2.0"`.
 
-2. Look it over, then push `main` and the tag (the task prints these
-   with the real version):
+2. Look it over, then push `main` and the tag, in separate pushes (the
+   task prints these with the real version):
 
    ```bash
    git show --stat v0.2.0
    ```
 
    ```bash
-   git push origin main v0.2.0
+   git push origin main
    ```
+
+   ```bash
+   git push origin v0.2.0
+   ```
+
+   The first push runs no CI, because its last commit says `[ci skip]`.
+   That covers every commit in the push, the release commit included. The
+   tag points at the release commit, which doesn't say it, so the second
+   push starts the release workflow, and that tests before it publishes.
 
 3. Approve the `release` deployment in the Actions tab. The workflow checks
    the tag matches `Cargo.toml`, runs the tests, and publishes.
