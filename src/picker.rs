@@ -55,6 +55,8 @@ pub struct PickerArgs<'a> {
     pub asked: &'a Asked,
     /// Where to look for links, as none came with the command.
     pub clipboard: Option<Selection>,
+    /// The window's name to the desktop: the desktop entry it belongs to.
+    pub app_id: &'static str,
     pub targets: &'a Targets,
     pub cfg: &'a Config,
 }
@@ -235,7 +237,7 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
     };
 
     let mut win = Window::new(x, y, width, height, "Open link with…");
-    win.set_xclass("browser-picker");
+    win.set_xclass(a.app_id);
     win.set_color(col(pal.window));
     win.make_resizable(false);
     win.end();

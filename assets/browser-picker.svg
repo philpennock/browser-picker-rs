@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Browser Picker</title>
+  <!-- One link in, one of two windows out. The tile carries its own
+       background, so it reads on light and dark docks. -->
+  <rect x="6" y="6" width="116" height="116" rx="26" fill="#2b66ad"/>
+  <path d="M18 64h10c15 0 6-26 23-26M28 64c15 0 6 26 23 26" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round"/>
+  <path d="M50 25l18 13-18 13zM50 77l18 13-18 13z" fill="#fff" stroke="#fff" stroke-width="3" stroke-linejoin="round"/>
+  <rect x="76" y="21" width="37" height="34" rx="6" fill="#fff"/>
+  <path d="M76 34v-7a6 6 0 0 1 6-6h25a6 6 0 0 1 6 6v7z" fill="#ffb224"/>
+  <rect x="76" y="73" width="37" height="34" rx="6" fill="#fff"/>
+  <path d="M76 86v-7a6 6 0 0 1 6-6h25a6 6 0 0 1 6 6v7z" fill="#5fd0c0"/>
+</svg>

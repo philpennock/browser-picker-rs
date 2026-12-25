@@ -210,7 +210,15 @@ impl Sway {
             c.env(k, v);
         }
         let child = c.spawn().unwrap();
-        self.wait_for_focus("browser-picker");
+        // Named after the desktop entry it belongs to, for docks.
+        let clipboard = args
+            .iter()
+            .any(|a| a.to_string_lossy().starts_with("--from-clipboard"));
+        self.wait_for_focus(if clipboard {
+            "browser-picker-clipboard"
+        } else {
+            "browser-picker"
+        });
         child
     }
 

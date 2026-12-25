@@ -213,6 +213,14 @@ are the other way (next section). An argument that is a file's path, not a link,
   on offer once it has the focus; GNOME turned down the protocols that
   don't need it. The reader's device has to exist before the window has
   the focus, or Mutter doesn't tell it.
+- **The launcher is a second desktop entry**, as docks won't pin a hidden
+  one. Its window is named after it (`launch::CLIPBOARD_APP_ID`), so a dock
+  shows them as one thing, and clicking again brings the window forward.
+  `--install` never pins it or sets a hotkey: those are the user's.
+- **Both entries give the icon by path**: by name, a desktop may not find a
+  new icon until its icon cache is rebuilt.
+- **"Edit Rules" is `xdg-open`, not `--edit`**: an entry's action can't ask
+  for a terminal, which `--edit`'s editor often needs.
 - The text comes through a pipe (Wayland) or a connection opened beforehand
   (X11), so nothing is opened after `ready`. Icons for every target are
   loaded first, as the link may call for any. One gap: a link in a

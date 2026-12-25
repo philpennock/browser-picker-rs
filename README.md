@@ -91,12 +91,20 @@ the binary you run, so run the installed one:
 
 It runs `xdg-settings`, `xdg-mime` and `update-desktop-database` for you,
 naming each command before it runs and saying how it went and how long it
-took. The first can take several seconds. To undo the install, choose
-another default browser in your desktop's settings.
+took. The first can take several seconds. It also adds an application,
+[Open Copied Link](#a-launcher-and-a-hotkey), which you can ignore.
+
+To undo the install, choose another default browser in your desktop's
+settings, then delete what it wrote:
+
+```bash
+rm ~/.local/share/applications/browser-picker{,-clipboard}.desktop
+rm ~/.local/share/icons/hicolor/scalable/apps/browser-picker.svg
+```
 
 To update later, run the same `cargo install` command again (after a
 `git pull` in the copy of the repository), then
-`~/.cargo/bin/browser-picker --install`, in case the desktop entry has
+`~/.cargo/bin/browser-picker --install`, in case the desktop entries have
 changed.
 
 ### Wayland and X11
@@ -220,6 +228,26 @@ but what isn't a link is never shown.
 
 Ctrl+C is only of use here once the link is cleaned up, or if it came
 from Primary.
+
+#### A launcher and a hotkey
+
+`browser-picker --install` adds an application called **Open Copied Link**
+that does this. To keep it in GNOME's dock, find it in the overview
+(press Super and type "copied"), right-click it and choose "Pin to Dash".
+Right-clicking it also offers "Open Selected Text", which starts with
+Primary, and "Edit Rules", which opens `rules.toml` in your desktop's text
+editor once you have [one](#configure).
+
+A hotkey needs the program's full path, which this prints:
+
+```bash
+echo ~/.cargo/bin/browser-picker --from-clipboard
+```
+
+In GNOME, go to Settings, Keyboard, "View and Customize Shortcuts",
+"Custom Shortcuts", and add one with that line as its command. Other
+desktops have something similar. Choose keys that nothing else uses, such
+as Super+Shift+O.
 
 ### Look
 

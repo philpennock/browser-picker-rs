@@ -306,6 +306,15 @@ pub fn copy_external(tools: &[ClipboardTool], text: &[u8]) -> bool {
     false
 }
 
+/// Our two desktop entries, by the name that windows carry too: that is how
+/// a dock matches a window to its launcher.
+pub const APP_ID: &str = "browser-picker";
+pub const CLIPBOARD_APP_ID: &str = "browser-picker-clipboard";
+
+const ICON: &[u8] = include_bytes!("../assets/browser-picker.svg");
+
+/// The link handler. Hidden, as opening it without a link does nothing.
+///
 /// `StartupNotify`: GLib-based launchers pass an activation token only to
 /// entries that have it. Without one, a browser that a rule picks may not
 /// come forward from another workspace.
@@ -315,12 +324,38 @@ Type=Application
 Name=Browser Picker
 Comment=Choose which browser profile opens a link
 Exec={exec} -- %U
-Icon=web-browser
+Icon={icon}
 Terminal=false
 StartupNotify=true
 NoDisplay=true
 Categories=Network;WebBrowser;
 MimeType={types};
+";
+
+/// The launcher people see. `%U` is for docks that take a dropped link.
+/// "Edit Rules" doesn't run `--edit`: that may be a terminal editor, and an
+/// entry's actions can't ask for a terminal of their own.
+const CLIPBOARD_ENTRY: &str = "\
+[Desktop Entry]
+Type=Application
+Name=Open Copied Link
+Comment=Choose which browser profile opens the link you copied
+Exec={exec} --from-clipboard -- %U
+Icon={icon}
+Terminal=false
+StartupNotify=true
+StartupWMClass=browser-picker-clipboard
+Categories=Network;
+Keywords=browser;clipboard;link;paste;url;
+Actions=primary;edit;
+
+[Desktop Action primary]
+Name=Open Selected Text
+Exec={exec} --from-clipboard=primary
+
+[Desktop Action edit]
+Name=Edit Rules
+Exec=xdg-open {rules}
 ";
 
 fn is_executable(p: &Path) -> bool {
@@ -356,6 +391,33 @@ fn desktop_exec_arg(s: &str) -> Option<String> {
     Some(q.replace('\\', "\\\\"))
 }
 
+/// Fills in an entry's `{name}`s in one pass, as a value could itself hold one.
+fn fill(entry: &str, values: &[(&str, &str)]) -> String {
+    let mut out = String::new();
+    let mut rest = entry;
+    while let Some((before, (name, after))) = rest
+        .split_once('{')
+        .and_then(|(b, a)| Some((b, a.split_once('}')?)))
+    {
+        out.push_str(before);
+        out.push_str(values.iter().find(|(n, _)| *n == name).map_or("", |(_, v)| v));
+        rest = after;
+    }
+    out + rest
+}
+
+/// Writes `data` to `file`, making its directory. Says so if it can't.
+fn write_file(file: &Path, data: &[u8]) -> bool {
+    let r = file
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(file, data));
+    if let Err(e) = &r {
+        eprintln!("browser-picker: cannot write {}: {e}", file.display());
+    }
+    r.is_ok()
+}
+
 /// Takes us out of `file` (a mimeapps.list) as the handler for schemes we
 /// refuse. Returns the MIME types removed; no such file is nothing to do.
 fn unregister_refused(file: &Path, app: &str) -> std::io::Result<Vec<String>> {
@@ -389,29 +451,43 @@ pub fn cmd_install() -> i32 {
             shell_quote(&me_s)
         );
     }
-    let Some(exe) = desktop_exec_arg(&me_s) else {
-        eprintln!("browser-picker: can't name {} in a desktop entry", repr(&me_s));
-        return 1;
-    };
     let dir = apps_dir();
-    let desktop = dir.join("browser-picker.desktop");
-    let types = schemes::registered_types();
-    // {exec} last: the path could hold anything.
-    let entry = DESKTOP_ENTRY
-        .replace("{types}", &types.join(";"))
-        .replace("{exec}", &exe);
-    let write_entry = || {
-        let r = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&desktop, &entry));
-        if let Err(e) = &r {
-            eprintln!("browser-picker: cannot write {}: {e}", desktop.display());
-        }
-        r.is_ok()
-    };
-    if !write_entry() {
+    let name = &format!("{APP_ID}.desktop");
+    let desktop = dir.join(name);
+    let launcher = dir.join(format!("{CLIPBOARD_APP_ID}.desktop"));
+    let icon = xdg("XDG_DATA_HOME", ".local/share").join("icons/hicolor/scalable/apps/browser-picker.svg");
+    let rules = config_path();
+    let paths = [&me, &rules, &icon].map(|p| p.to_string_lossy());
+    let [Some(exec), Some(rules), Some(_)] = paths.each_ref().map(|p| desktop_exec_arg(p)) else {
+        let odd = paths.iter().find(|p| desktop_exec_arg(p).is_none());
+        eprintln!(
+            "browser-picker: can't name {} in a desktop entry",
+            repr(odd.map_or("", |p| p))
+        );
         return 1;
+    };
+    let types = schemes::registered_types();
+    let joined = types.join(";");
+    // The icon by its path, not its name: found at once, whatever a desktop
+    // has cached of its icon directories. Not an Exec key, so less quoting.
+    let icon_value = paths[2].replace('\\', "\\\\");
+    let values = [
+        ("exec", exec.as_str()),
+        ("rules", &rules),
+        ("icon", &icon_value),
+        ("types", &joined),
+    ];
+    let entry = fill(DESKTOP_ENTRY, &values);
+    for (file, data) in [
+        (&icon, ICON),
+        (&desktop, entry.as_bytes()),
+        (&launcher, fill(CLIPBOARD_ENTRY, &values).as_bytes()),
+    ] {
+        if !write_file(file, data) {
+            return 1;
+        }
+        println!("wrote {}", file.display());
     }
-    println!("wrote {}", desktop.display());
-    let name = "browser-picker.desktop";
     let dir_s = dir.to_string_lossy().into_owned();
     let run = |c: &[&str]| {
         if which(c[0]).is_none() {
@@ -442,7 +518,7 @@ pub fn cmd_install() -> i32 {
     // xdg-settings also registers us for schemes we refuse, both in our
     // desktop entry and in mimeapps.list: put both right, before
     // update-desktop-database caches the entry.
-    if !write_entry() {
+    if !write_file(&desktop, entry.as_bytes()) {
         return 1;
     }
     let lists = [
@@ -561,5 +637,11 @@ mod tests {
         assert_eq!(desktop_exec_arg("/a$b/bp").unwrap(), r#""/a\\$b/bp""#);
         assert_eq!(desktop_exec_arg("/a\\b").unwrap(), r#""/a\\\\b""#);
         assert!(desktop_exec_arg("/a\nb").is_none());
+    }
+
+    #[test]
+    fn a_value_filled_in_is_not_filled_in_again() {
+        let values = [("a", "/x{b}y"), ("b", "B")];
+        assert_eq!(fill("1{a}2{b}3\n", &values), "1/x{b}y2B3\n");
     }
 }

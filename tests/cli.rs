@@ -888,6 +888,48 @@ fn install_writes_desktop_entry() {
     );
 }
 
+/// The launcher people see and pin, beside the hidden link handler.
+#[test]
+fn install_writes_a_launcher_for_the_clipboard() {
+    let f = Fixture::new();
+    // Each needs its own quoting: the first in Exec, the second everywhere.
+    let config = f.home().join("con fig");
+    let data = f.home().join("da\\ta");
+    let out = std::process::Command::new(common::BIN)
+        .env_clear()
+        .env("HOME", f.home())
+        .env("PATH", f.bin())
+        .env("XDG_CONFIG_HOME", &config)
+        .env("XDG_DATA_HOME", &data)
+        .arg("--install")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let read = |name: &str| std::fs::read_to_string(data.join("applications").join(name)).unwrap();
+    let entry = read("browser-picker-clipboard.desktop");
+    let bin = std::path::Path::new(common::BIN).canonicalize().unwrap();
+    let bin = bin.display();
+    let icon = data.join("icons/hicolor/scalable/apps/browser-picker.svg");
+    for line in [
+        format!("Exec={bin} --from-clipboard -- %U"),
+        format!("Exec={bin} --from-clipboard=primary"),
+        format!("Exec=xdg-open \"{}/browser-picker/rules.toml\"", config.display()),
+        format!("Icon={}", icon.display().to_string().replace('\\', "\\\\")),
+        "StartupNotify=true".into(),
+        "StartupWMClass=browser-picker-clipboard".into(),
+        "Actions=primary;edit;".into(),
+    ] {
+        assert!(entry.lines().any(|l| l == line), "no {line:?} in:\n{entry}");
+    }
+    // Shown, and never offered as a way to open links or files.
+    assert!(
+        !entry.contains("NoDisplay") && !entry.contains("MimeType"),
+        "{entry}"
+    );
+    assert!(read("browser-picker.desktop").contains("\nNoDisplay=true\n"));
+    assert!(std::fs::read_to_string(&icon).unwrap().starts_with("<svg "));
+}
+
 /// `xdg-settings set default-web-browser` also registers `about` and
 /// `unknown`, which we refuse, in mimeapps.list and in our desktop entry.
 #[test]

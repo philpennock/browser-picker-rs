@@ -440,6 +440,10 @@ fn run() -> i32 {
         Mode::FromClipboard(s) if asked.urls.is_empty() => Some(s),
         _ => None,
     };
+    let app_id = match a.mode {
+        Mode::FromClipboard(_) => launch::CLIPBOARD_APP_ID,
+        _ => launch::APP_ID,
+    };
     trace::mark("decided");
 
     let mut token = TokenEnv::Inherit;
@@ -458,6 +462,7 @@ fn run() -> i32 {
             let args = picker::PickerArgs {
                 asked: &asked,
                 clipboard,
+                app_id,
                 targets: &targets,
                 cfg: &cfg,
             };

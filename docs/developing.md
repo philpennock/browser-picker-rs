@@ -134,6 +134,7 @@ src/fnmatch.rs     shell-style globs, for each of those parts and more
 src/quote.rs       quoting for output and error messages
 src/colour.rs      colour parsing; src/x11_colours.rs is the name table
 src/trace.rs       BROWSER_PICKER_TRACE timings
+assets/            the icon, built into the program
 cmake/             FLTK build options (see .cargo/config.toml)
 ```
 

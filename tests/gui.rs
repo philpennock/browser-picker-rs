@@ -659,6 +659,25 @@ fn a_link_given_is_used_instead_of_the_clipboard() {
     assert_eq!(f.arg().as_deref(), Some(RULED.as_bytes()));
 }
 
+/// A dock matches a window to a desktop entry by this name.
+#[test]
+fn the_window_is_named_after_its_desktop_entry() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    for (args, want) in [
+        (&[UNMATCHED][..], "browser-picker"),
+        (&["--from-clipboard"], "browser-picker-clipboard"),
+        (&["--from-clipboard", UNMATCHED], "browser-picker-clipboard"),
+    ] {
+        let p = Picker::open(&f, &d, args);
+        let class = format!("^{want}$");
+        let found = xdotool(&d, &["search", "--onlyvisible", "--class", &class]);
+        assert!(found.lines().any(|w| w == p.window), "{args:?}: not {want}");
+        p.key("Escape");
+        assert_eq!(p.wait(), 1);
+    }
+}
+
 #[test]
 fn a_cleaned_up_copied_link_can_be_copied_back() {
     let Some(d) = display() else { return };
