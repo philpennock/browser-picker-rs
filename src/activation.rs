@@ -20,64 +20,10 @@
 //! keyboard and pointer itself: FLTK keeps the serial private.
 
 use std::cell::{Cell, RefCell};
-use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::{null, null_mut};
 
-#[repr(C)]
-pub struct WlInterface {
-    name: *const c_char,
-    version: c_int,
-    method_count: c_int,
-    methods: *const WlMessage,
-    event_count: c_int,
-    events: *const WlMessage,
-}
-
-#[repr(C)]
-pub struct WlMessage {
-    name: *const c_char,
-    signature: *const c_char,
-    types: *const *const WlInterface,
-}
-
-// SAFETY: immutable tables of pointers to other statics, as libwayland
-// expects; never written.
-unsafe impl Sync for WlInterface {}
-unsafe impl Sync for WlMessage {}
-
-#[repr(transparent)]
-struct Types<const N: usize>([*const WlInterface; N]);
-// SAFETY: as above.
-unsafe impl<const N: usize> Sync for Types<N> {}
-
-#[link(name = "wayland-client")]
-unsafe extern "C" {
-    static wl_registry_interface: WlInterface;
-    static wl_seat_interface: WlInterface;
-    static wl_surface_interface: WlInterface;
-    static wl_keyboard_interface: WlInterface;
-    static wl_pointer_interface: WlInterface;
-
-    fn wl_display_create_queue(d: *mut c_void) -> *mut c_void;
-    fn wl_display_roundtrip_queue(d: *mut c_void, q: *mut c_void) -> c_int;
-    fn wl_display_dispatch_queue_pending(d: *mut c_void, q: *mut c_void) -> c_int;
-    fn wl_display_flush(d: *mut c_void) -> c_int;
-    fn wl_proxy_create_wrapper(p: *mut c_void) -> *mut c_void;
-    fn wl_proxy_wrapper_destroy(p: *mut c_void);
-    fn wl_proxy_set_queue(p: *mut c_void, q: *mut c_void);
-    fn wl_proxy_get_version(p: *mut c_void) -> u32;
-    fn wl_proxy_add_listener(p: *mut c_void, listener: *const c_void, data: *mut c_void) -> c_int;
-    fn wl_proxy_marshal_flags(
-        p: *mut c_void,
-        opcode: u32,
-        interface: *const WlInterface,
-        version: u32,
-        flags: u32,
-        ...
-    ) -> *mut c_void;
-}
-
-const WL_MARSHAL_FLAG_DESTROY: u32 = 1;
+use crate::wayland::*;
 
 // ---- xdg-activation-v1, by hand -----------------------------------------------
 
@@ -164,20 +110,10 @@ const TOKEN_SET_SERIAL: u32 = 0;
 const TOKEN_SET_SURFACE: u32 = 2;
 const TOKEN_COMMIT: u32 = 3;
 const TOKEN_DESTROY: u32 = 4;
-const DISPLAY_GET_REGISTRY: u32 = 1;
-const REGISTRY_BIND: u32 = 0;
 const SEAT_GET_POINTER: u32 = 0;
 const SEAT_GET_KEYBOARD: u32 = 1;
 
 // ---- Listeners (version 1 of each interface: no later events arrive) ------------
-
-type P = *mut c_void;
-
-#[repr(C)]
-struct RegistryListener {
-    global: unsafe extern "C" fn(P, P, u32, *const c_char, u32),
-    global_remove: unsafe extern "C" fn(P, P, u32),
-}
 
 #[repr(C)]
 struct SeatListener {
@@ -217,22 +153,8 @@ unsafe extern "C" fn on_global(data: P, registry: P, name: u32, interface: *cons
     let st = state(data);
     // SAFETY: libwayland passes a valid C string.
     let iface = unsafe { CStr::from_ptr(interface) };
-    let bind = |i: *const WlInterface| {
-        // SAFETY: registry.bind with the interface's own name, version 1.
-        unsafe {
-            wl_proxy_marshal_flags(
-                registry,
-                REGISTRY_BIND,
-                i,
-                1,
-                0,
-                name,
-                (*i).name,
-                1u32,
-                null_mut::<c_void>(),
-            )
-        }
-    };
+    // SAFETY: the registry has just announced this global.
+    let bind = |i| unsafe { bind(registry, name, i) };
     if iface == c"xdg_activation_v1" && st.manager.get().is_null() && version >= 1 {
         st.manager.set(bind(&raw const ACTIVATION_INTERFACE));
     } else if iface == c"wl_seat" && st.seat.get().is_null() {
@@ -242,8 +164,6 @@ unsafe extern "C" fn on_global(data: P, registry: P, name: u32, interface: *cons
         unsafe { wl_proxy_add_listener(seat, (&raw const SEAT_LISTENER).cast(), data) };
     }
 }
-
-unsafe extern "C" fn on_global_remove(_: P, _: P, _: u32) {}
 
 unsafe extern "C" fn on_capabilities(data: P, seat: P, caps: u32) {
     let st = state(data);
@@ -364,18 +284,7 @@ impl Activation {
                 token: RefCell::new(None),
             }));
             let data = st as *const Activation as P;
-            let wrapper = wl_proxy_create_wrapper(display);
-            wl_proxy_set_queue(wrapper, queue);
-            let registry = wl_proxy_marshal_flags(
-                wrapper,
-                DISPLAY_GET_REGISTRY,
-                &raw const wl_registry_interface,
-                wl_proxy_get_version(wrapper),
-                0,
-                null_mut::<c_void>(),
-            );
-            wl_proxy_wrapper_destroy(wrapper);
-            wl_proxy_add_listener(registry, (&raw const REGISTRY_LISTENER).cast(), data);
+            listen_to_registry(display, queue, &REGISTRY_LISTENER, data);
             // Globals, then the seat's capabilities.
             for _ in 0..2 {
                 if wl_display_roundtrip_queue(display, queue) < 0 {

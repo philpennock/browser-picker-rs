@@ -189,6 +189,35 @@ are the other way (next section). An argument that is a file's path, not a link,
 - What the picker says about a problem names bytes, characters and tag
   names, and never quotes the link, whose query may be hidden.
 
+### The clipboard holds anything
+
+`--from-clipboard` (`src/clipboard.rs`) reads text nobody meant for us, so:
+
+- **It never opens a link by itself**, even one a rule matches: the
+  maintainer's decision, as the clipboard often holds the wrong thing.
+- **Nothing but a link is shown.** Other text may be a password, so the
+  picker only says what kind of thing it is, and a selection offered with
+  `x-kde-passwordManagerHint` isn't even read. (GNOME passes that type on:
+  checked in GNOME Shell 46, 2026-12.) For the same reason
+  `is_bare_address` is strict about what counts as a link without its
+  `https://`.
+- **It never goes from one clipboard to the other by itself**: that could
+  open a link nobody was thinking of.
+- **`https://` goes in front from the start**, the one clean-up that isn't
+  asked for: without it there's no link. It's only for clipboard text; an
+  argument without a scheme is refused, or is a file.
+- **We read it ourselves**, not through FLTK, which can't read PRIMARY
+  under Wayland, sets no limit on size or time, and changes line ends. The
+  limits are 128 KB (Linux's for one argument) and two seconds.
+- **Under Wayland the window must come first.** A client is only told what's
+  on offer once it has the focus; GNOME turned down the protocols that
+  don't need it. The reader's device has to exist before the window has
+  the focus, or Mutter doesn't tell it.
+- The text comes through a pipe (Wayland) or a connection opened beforehand
+  (X11), so nothing is opened after `ready`. Icons for every target are
+  loaded first, as the link may call for any. One gap: a link in a
+  script whose font isn't loaded yet makes Pango open the font.
+
 ### A link can't borrow another site's rule
 
 A rule can open a link without asking, so a page must not be able to
@@ -237,8 +266,8 @@ does:
 
 - Everything works from the keyboard: number keys, a letter per target,
   arrows and Enter, Page Up/Down and Home/End, Escape, Ctrl+C, Ctrl+L,
-  and Ctrl+K, Ctrl+I and Ctrl+Enter for clean-ups, each of which also has
-  a button that names its key.
+  Ctrl+V, and Ctrl+P, Ctrl+K, Ctrl+I and Ctrl+Enter, each of which also
+  has a button that names its key.
   A list taller than the screen's work area scrolls, by keyboard or
   wheel, and keeps the selected row in view.
 - Text the picker draws keeps to glyphs that common desktop fonts all
@@ -288,7 +317,7 @@ Agents: `.claude/skills/hygiene-scan/`.
 |---|---|---|
 | CLI, golden, unit | `cargo test` | nothing |
 | X11 window tests | `BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --test gui -- --test-threads=1`, on both builds | Xvfb + openbox, xdotool, x11-utils, xclip, ImageMagick, strace |
-| Wayland window tests | `BROWSER_PICKER_SWAY_TESTS=1 cargo test` | sway, wtype, strace |
+| Wayland window tests | `BROWSER_PICKER_SWAY_TESTS=1 cargo test` | sway, wtype, wl-clipboard, strace |
 
 The window suites skip, and report success, when their variable isn't
 set. Their strace checks need strace to read the picker's memory, which

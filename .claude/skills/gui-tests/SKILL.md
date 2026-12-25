@@ -12,7 +12,7 @@ and pass. Only a run with the variables below proves anything.
 
 X11: `Xvfb`, `openbox`, `xdotool`, `xprop`/`xwininfo` (x11-utils), `xclip`,
 ImageMagick `import`, `strace`.
-Wayland: `sway`, `wtype`, `strace`, plus the Pango and Wayland dev
+Wayland: `sway`, `wtype`, `wl-copy` (wl-clipboard), `strace`, plus the Pango and Wayland dev
 packages (see `.github/workflows/ci.yml` for the exact apt list).
 
 Check first with `command -v`. If a tool is missing, say so in your

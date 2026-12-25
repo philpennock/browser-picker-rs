@@ -1097,3 +1097,17 @@ fn version_carries_the_build_stamp() {
         assert_eq!(String::from_utf8_lossy(&out.stdout), want, "{flag}");
     }
 }
+
+#[test]
+fn from_clipboard_takes_the_name_of_one_and_needs_a_display() {
+    let f = Fixture::new();
+    for option in ["--from-clipboard", "--from-clipboard=primary", "--from=clipboard"] {
+        let out = f.run(&[option]);
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(1), "{option}: {err}");
+        assert!(err.contains("no reading the clipboard"), "{option}: {err}");
+    }
+    let out = f.run(&["--from-clipboard=secondary"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(f.launched(0).is_empty(), "opened a browser regardless");
+}

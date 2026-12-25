@@ -26,6 +26,24 @@ const SCHEMES: &[Scheme] = &[
 
 const HANDLER_PREFIX: &str = "x-scheme-handler/";
 
+/// The scheme as written (before parsing), lowercased; empty if none.
+pub fn raw(s: &str) -> String {
+    let s = s.trim_start_matches(|c: char| c <= ' ');
+    let Some(i) = s.find(':') else {
+        return String::new();
+    };
+    let head = &s[..i];
+    let ok = head.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && head
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+    if ok {
+        head.to_ascii_lowercase()
+    } else {
+        String::new()
+    }
+}
+
 /// Whether we open links with this (lowercase) scheme.
 pub fn accepted(scheme: &str) -> bool {
     SCHEMES.iter().any(|s| s.name == scheme)

@@ -12,10 +12,17 @@ use std::ops::Range;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 use crate::browsers::TRACKING;
+use crate::schemes;
+
+/// What a link copied without its scheme most likely had.
+pub const DEFAULT_SCHEME: &str = "https://";
 
 /// Something about a link that a clean-up could change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Problem {
+    /// No scheme at the start, so not something to open. Only a link from the
+    /// clipboard can lack one.
+    NoScheme,
     /// Bytes that aren't UTF-8.
     BadBytes,
     /// A line break with spaces beside it, inside the link. Browsers drop the
@@ -36,6 +43,8 @@ pub enum Problem {
 /// One clean-up, as ticked in the picker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fix {
+    /// The one that's on from the start: without it there's no link.
+    Scheme,
     EscapeBytes,
     ReplaceBytes,
     Breaks,
@@ -45,7 +54,8 @@ pub enum Fix {
     Tracking,
 }
 
-const PROBLEMS: [Problem; 7] = [
+const PROBLEMS: [Problem; 8] = [
+    Problem::NoScheme,
     Problem::BadBytes,
     Problem::Wrapped,
     Problem::Breaks,
@@ -62,7 +72,7 @@ impl Problem {
     pub fn serious(self) -> bool {
         matches!(
             self,
-            Problem::BadBytes | Problem::Wrapped | Problem::Controls | Problem::Invisible
+            Problem::NoScheme | Problem::BadBytes | Problem::Wrapped | Problem::Controls | Problem::Invisible
         )
     }
 
@@ -73,6 +83,7 @@ impl Problem {
 
     fn fixes(self) -> &'static [Fix] {
         match self {
+            Problem::NoScheme => &[Fix::Scheme],
             Problem::BadBytes => &[Fix::EscapeBytes, Fix::ReplaceBytes],
             Problem::Wrapped | Problem::Breaks => &[Fix::Breaks],
             Problem::Controls => &[Fix::Controls],
@@ -92,6 +103,7 @@ impl Fix {
 
     pub fn label(self) -> &'static str {
         match self {
+            Fix::Scheme => "Put https:// in front",
             Fix::EscapeBytes => "Write bad bytes as %XX",
             Fix::ReplaceBytes => "Replace bad bytes with U+FFFD",
             Fix::Breaks => "Join up at line breaks and tabs",
@@ -224,6 +236,11 @@ pub fn malformed(links: &[OsString]) -> bool {
     links.iter().any(|l| scan(l.as_bytes()).iter().any(bad))
 }
 
+/// As a browser would see it, so despite a line break in its middle, say.
+fn has_scheme(link: &[u8]) -> bool {
+    url::Url::parse(&String::from_utf8_lossy(link)).is_ok_and(|u| schemes::accepted(u.scheme()))
+}
+
 /// The query's place in the link, without its `?`.
 fn query(link: &[u8]) -> Option<Range<usize>> {
     let end = link.iter().position(|&b| b == b'#').unwrap_or(link.len());
@@ -243,6 +260,9 @@ fn is_tracking(param: &[u8]) -> bool {
 
 fn apply(link: &[u8], fixes: Fixes) -> Vec<u8> {
     let mut out = Vec::with_capacity(link.len());
+    if fixes.has(Fix::Scheme) && !has_scheme(link) {
+        out.extend(DEFAULT_SCHEME.as_bytes());
+    }
     for (kind, r) in scan(link) {
         let bytes = &link[r];
         match kind {
@@ -303,6 +323,7 @@ impl Found {
     pub fn summary(&self) -> String {
         let n = self.count;
         match self.problem {
+            Problem::NoScheme => "no https:// at the start".into(),
             Problem::BadBytes => format!("malformed UTF-8 in {}", plural(n, "place", "places")),
             Problem::Wrapped => plural(
                 n,
@@ -328,6 +349,9 @@ impl Found {
         let what = self.summary();
         let places = self.places.join(" and ");
         match self.problem {
+            Problem::NoScheme => {
+                format!("{what}, which many programs leave out. It can't be opened without.")
+            }
             Problem::BadBytes => format!(
                 "{what}, in the {places}: {items}. Browsers may put U+FFFD in place of each, which loses what was there."
             ),
@@ -356,6 +380,9 @@ fn survey(links: &[OsString]) -> Vec<Found> {
     for link in links {
         let link = link.as_bytes();
         let query = query(link);
+        if !has_scheme(link) {
+            all[Problem::NoScheme as usize].add("start", []);
+        }
         for (kind, r) in scan(link) {
             let Some(kind) = kind else { continue };
             let bytes = &link[r.clone()];
@@ -420,6 +447,9 @@ impl Cleaner {
             ready: Fixes::default(),
         };
         c.ready = c.offered().into_iter().filter(|f| f.recommended()).collect();
+        if c.ready.has(Fix::Scheme) {
+            c.set([Fix::Scheme].into_iter().collect());
+        }
         c
     }
 
@@ -458,9 +488,24 @@ impl Cleaner {
         !self.fixes.is_empty()
     }
 
+    /// Whether all there is to the clean-up is a scheme put in front.
+    pub fn only_scheme(&self) -> bool {
+        self.fixes == [Fix::Scheme].into_iter().collect()
+    }
+
     /// Whether `toggle` would do anything.
     pub fn can_toggle(&self) -> bool {
-        self.cleaned() || !self.ready.is_empty()
+        !self.ready.is_empty()
+    }
+
+    /// Whether what `toggle` would do is undo.
+    pub fn toggles_off(&self) -> bool {
+        self.cleaned() && self.fixes == self.ready
+    }
+
+    /// Whether these can be opened at all: each has its scheme.
+    pub fn openable(&self) -> bool {
+        self.left.iter().all(|f| f.problem != Problem::NoScheme)
     }
 
     /// Whether what would be opened is malformed, so opening it needs a
@@ -471,7 +516,7 @@ impl Cleaner {
 
     /// Between the links as received and cleaned up.
     pub fn toggle(&mut self) {
-        let to = if self.cleaned() {
+        let to = if self.toggles_off() {
             Fixes::default()
         } else {
             self.ready
@@ -568,6 +613,27 @@ mod tests {
         ] {
             assert_eq!(cleaned(link), want, "{}", String::from_utf8_lossy(link));
         }
+    }
+
+    #[test]
+    fn a_missing_scheme_is_put_in_from_the_start() {
+        let mut c = cleaner(&[b"example.org/a", b"http://example.org/b"]);
+        let both = |c: &Cleaner| c.links().join(std::ffi::OsStr::new(" "));
+        assert_eq!(both(&c), "https://example.org/a http://example.org/b");
+        assert!(c.only_scheme() && c.openable() && !c.needs_confirming());
+        c.toggle();
+        assert_eq!(both(&c), "example.org/a http://example.org/b");
+        assert!(!c.openable() && c.needs_confirming());
+        c.toggle();
+        assert!(c.openable());
+
+        // With more to mend, the key mends it before it undoes anything.
+        let mut c = cleaner(&[b"example.org/caf\xe9"]);
+        assert!(c.needs_confirming() && c.openable());
+        c.toggle();
+        assert_eq!(first(&c), "https://example.org/caf%E9");
+        c.toggle();
+        assert!(!c.cleaned());
     }
 
     #[test]
@@ -714,7 +780,7 @@ mod tests {
                 let Ok(before) = url::Url::parse(&String::from_utf8_lossy(&link)) else {
                     continue;
                 };
-                for fixes in 0..=0x7f {
+                for fixes in 0..=u8::MAX {
                     let out = apply(&link, Fixes(fixes));
                     let after = url::Url::parse(&String::from_utf8_lossy(&out));
                     let same = after.as_ref().is_ok_and(|a| {

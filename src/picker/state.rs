@@ -11,12 +11,14 @@ use std::os::unix::ffi::OsStrExt;
 use fltk::draw;
 use fltk::enums::{Font, Key, Shortcut};
 
-use super::PickerArgs;
 use super::look::{Palette, col};
 use super::rows::{self, FixRow, ROW_GAP, ROW_H, ROW_PITCH, Row};
 use super::text::{BOLD, FONT, FONT_SIZE, MONO, MONO_SIZE, TextBlock, WRAP, hide_secrets, short, shown};
+use crate::asked::Asked;
 use crate::cleanup::{Cleaner, Found};
+use crate::clipboard::{self, Held, Selection};
 use crate::colour::{self, Rgb};
+use crate::matching::Received;
 
 const PAD_X: i32 = 12; // window edge to content
 const PAD_Y: i32 = 10;
@@ -28,10 +30,17 @@ const PANEL_Y: i32 = 6;
 // punctuation marks (see `fits_common_fonts`): the Xft build draws each
 // string in one font, with no fallback, so a glyph the desktop's font
 // lacks shows as a box. Ubuntu and Noto Sans have no arrows, for one.
-const HINT: &str = "1–9 / letter: open  ·  Up/Down, Enter  ·  Ctrl+C: copy link  ·  Esc: cancel";
+const HINT: &str = "1–9 / letter: open  ·  Up/Down, Enter  ·  ";
 /// With a malformed link, when the usual keys only select.
-const HINT_CONFIRM: &str = "1–9 / letter: select  ·  Ctrl+Enter: open  ·  Ctrl+C: copy link  ·  Esc: cancel";
-const HINT_FIXES: &str = "1–9 or Space: tick  ·  Up/Down  ·  Ctrl+C: copy link  ·  Enter or Esc: back";
+const HINT_CONFIRM: &str = "1–9 / letter: select  ·  Ctrl+Enter: open  ·  ";
+/// With a link that can't be opened as it is.
+const HINT_SELECT: &str = "1–9 / letter: select  ·  Up/Down  ·  ";
+const HINT_FIXES: &str = "1–9 or Space: tick  ·  Up/Down  ·  ";
+const HINT_COPY: &str = "Ctrl+C: copy link  ·  ";
+const HINT_COPY_CLEANED: &str = "Ctrl+C: copy cleaned link  ·  ";
+const HINT_CANCEL: &str = "Esc: cancel";
+const HINT_BACK: &str = "Enter or Esc: back";
+const HINT_READ: &str = "Ctrl+V: read the clipboard again";
 const HINT_SCROLL: &str = "\nPage Up/Down, Home/End: move through the list";
 const HINT_HIDDEN: &str = "\nCtrl+L: show or hide the whole link";
 const MATCHED_AS: &str = "-> ";
@@ -42,6 +51,11 @@ const NO_BROWSERS: &str = "No browsers found. Check BROWSERS in src/browsers.rs.
 const COPIED_NOTE: &str = "Copied, but the clipboard only keeps it while this window is open (install wl-copy, xclip or xsel to fix).";
 const NOT_OPENED: &str = "Not opened yet: clean it up, or press Ctrl+Enter to open it as it is.";
 const CLEANED: &str = "This is the link cleaned up, as it will be opened.";
+const NOT_OPENABLE: &str = "Not opened: it needs https:// in front (Ctrl+K).";
+const ADDED: &str = "https:// was added: the copied text has none.";
+const ALREADY: &str = "Nothing to copy: that link is on the clipboard already.";
+const NOTHING: &str = "Nothing to open yet. Copy a link, come back here and press Ctrl+V.";
+const NOTHING_HERE: &str = "There's no link here, but the other has one.";
 const AS_RECEIVED: &str = "This is the link as it arrived.";
 
 /// Something to click that also has a key of its own, which its label gives.
@@ -55,6 +69,8 @@ enum Action {
     Back,
     /// Open a malformed link in the selected browser regardless.
     OpenAsIs,
+    /// To the other of the desktop's two clipboards.
+    Switch,
 }
 
 const CLEAN_UP: &str = "Clean up (Ctrl+K)";
@@ -62,6 +78,8 @@ const UNDO: &str = "Undo clean-up (Ctrl+K)";
 const LOOK: &str = "Look closer (Ctrl+I)";
 const OPTIONS: &str = "Clean-ups for this link (Ctrl+I)";
 const OPEN_AS_IS: &str = "Open as it is (Ctrl+Enter)";
+const USE_CLIPBOARD: &str = "Use the clipboard instead (Ctrl+P)";
+const USE_PRIMARY: &str = "Use the primary selection instead (Ctrl+P)";
 const BACK: &str = "Back to the browsers (Enter)";
 
 #[derive(Clone)]
@@ -141,10 +159,10 @@ impl Column {
     }
 }
 
-/// The text that doesn't change while the picker is open.
-pub struct Words {
-    /// The first link as received; none if there's no link.
-    first: Option<OsString>,
+/// The text about the links that clean-ups don't change.
+struct Words {
+    /// The links as received.
+    given: Vec<OsString>,
     /// Whether what's opened is what was received, not something inside it.
     opens_first: bool,
     more: String,
@@ -154,23 +172,53 @@ pub struct Words {
     errors: Vec<String>,
 }
 
+fn more(links: usize) -> String {
+    if links > 1 {
+        format!("   (+{} more)", links - 1)
+    } else {
+        String::new()
+    }
+}
+
 impl Words {
-    pub fn new(a: &PickerArgs) -> Self {
+    fn new(a: &Asked) -> Self {
         let first = a.urls.first();
         Words {
-            first: first.map(|u| u.given.clone()),
+            given: a.urls.iter().map(|u| u.given.clone()).collect(),
             opens_first: first.map(|u| &u.given) == a.open.first(),
-            more: if a.urls.len() > 1 {
-                format!("   (+{} more)", a.urls.len() - 1)
-            } else {
-                String::new()
-            },
+            more: more(a.urls.len()),
             matched: first
                 .filter(|u| u.text != a.dec.match_url)
                 .map(|_| a.dec.match_url.clone()),
             reason: a.dec.reason.clone(),
-            errors: a.errors.to_vec(),
+            errors: a.errors.clone(),
         }
+    }
+}
+
+/// With `--from-clipboard`: what's in each clipboard, and which one the
+/// links are from. It's only ever the user who goes from one to the other.
+pub struct Sources {
+    using: Selection,
+    /// In the order of `Selection::BOTH`.
+    held: [Held; 2],
+}
+
+impl Sources {
+    pub fn new(using: Selection) -> Self {
+        Sources {
+            using,
+            held: [clipboard::READING, clipboard::READING],
+        }
+    }
+
+    fn held(&self, s: Selection) -> &Held {
+        &self.held[s as usize]
+    }
+
+    /// Whether the clipboard we're not using has links.
+    fn other_has_links(&self) -> bool {
+        matches!(self.held(self.using.other()), Held::Links(_))
     }
 }
 
@@ -191,12 +239,17 @@ pub enum Outcome {
     Resize,
     /// Open the link in this row's browser.
     Open(usize),
+    /// Read the clipboards again.
+    Read,
+    /// The links are from the other clipboard now: `load` them.
+    Switch,
     Copy,
     Cancel,
 }
 
 pub struct State {
     pal: Palette,
+    sources: Option<Sources>,
     words: Words,
     cleaner: Cleaner,
     rows: Vec<Row>,
@@ -210,7 +263,8 @@ pub struct State {
     /// Whether an ordinary key or click just now tried to open a malformed
     /// link.
     held_back: bool,
-    copied: bool,
+    /// Said in place of the keys, after a copy.
+    note: Option<&'static str>,
     /// Something was picked, and its browser is taking over.
     opening: bool,
 
@@ -231,32 +285,25 @@ pub struct State {
     scroll: i32,
     max_h: i32,
     last_pointer: Option<(i32, i32)>,
+    /// The key held down.
+    held: Option<Key>,
 }
 
 impl State {
-    pub fn new(
-        pal: Palette,
-        words: Words,
-        cleaner: Cleaner,
-        rows: Vec<Row>,
-        suggest: Option<&str>,
-        max_h: i32,
-    ) -> Self {
-        let sel = suggest
-            .and_then(|s| rows.iter().position(|r| r.id == s))
-            .unwrap_or(0);
+    pub fn new(pal: Palette, asked: &Asked, sources: Option<Sources>, rows: Vec<Row>, max_h: i32) -> Self {
         let mut st = State {
             pal,
-            words,
-            cleaner,
-            rows,
+            sources,
+            words: Words::new(asked),
+            cleaner: Cleaner::new(asked.open.clone()),
+            rows: Vec::new(),
             fixes: Vec::new(),
             view: View::Browsers,
-            sel,
+            sel: 0,
             fix_sel: 0,
             revealed: false,
             held_back: false,
-            copied: false,
+            note: None,
             opening: false,
             above: Column::default(),
             hides: false,
@@ -270,9 +317,58 @@ impl State {
             scroll: 0,
             max_h,
             last_pointer: None,
+            held: None,
         };
-        st.compose();
+        st.load(asked, rows);
         st
+    }
+
+    /// Starts afresh with these links.
+    pub fn load(&mut self, asked: &Asked, rows: Vec<Row>) {
+        self.words = Words::new(asked);
+        self.cleaner = Cleaner::new(asked.open.clone());
+        self.sel = asked
+            .dec
+            .suggest
+            .as_ref()
+            .and_then(|s| rows.iter().position(|r| r.id == *s))
+            .unwrap_or(0);
+        self.rows = rows;
+        self.view = View::Browsers;
+        self.fix_sel = 0;
+        self.scroll = 0;
+        self.revealed = false;
+        self.held_back = false;
+        self.note = None;
+        self.compose();
+    }
+
+    /// Notes what one clipboard holds. True if it's the one in use, so its
+    /// links need a `load`; otherwise `compose` shows it.
+    pub fn hear(&mut self, s: Selection, held: Held) -> bool {
+        let Some(src) = &mut self.sources else {
+            return false;
+        };
+        src.held[s as usize] = held;
+        src.using == s
+    }
+
+    /// The same for both. True if that's news.
+    pub fn hear_all(&mut self, held: &Held) -> bool {
+        let Some(src) = &mut self.sources else {
+            return false;
+        };
+        let news = src.held.iter().any(|h| h != held);
+        src.held = [held.clone(), held.clone()];
+        news
+    }
+
+    /// The links in the clipboard in use.
+    pub fn source_links(&self) -> Vec<Received> {
+        match self.sources.as_ref().map(|s| s.held(s.using)) {
+            Some(Held::Links(l)) => l.clone(),
+            _ => Vec::new(),
+        }
     }
 
     pub fn size(&self) -> (i32, i32) {
@@ -283,9 +379,33 @@ impl State {
         &self.rows[row].id
     }
 
-    /// The links with the user's clean-ups, if there are any.
-    pub fn cleaned_links(&self) -> Option<Vec<OsString>> {
-        self.cleaner.cleaned().then(|| self.cleaner.links().to_vec())
+    /// The links to open, with any clean-ups.
+    pub fn links(&self) -> &[OsString] {
+        self.cleaner.links()
+    }
+
+    pub fn cleaned(&self) -> bool {
+        self.cleaner.cleaned()
+    }
+
+    /// The links to copy: as received, or as cleaned up.
+    pub fn to_copy(&self) -> &[OsString] {
+        if self.cleaner.cleaned() {
+            self.cleaner.links()
+        } else {
+            &self.words.given
+        }
+    }
+
+    /// Whether we were to find a link in a clipboard, and there's none (yet).
+    fn nothing(&self) -> bool {
+        self.sources.is_some() && self.words.given.is_empty()
+    }
+
+    /// Whether a copy would only put back what's on the clipboard.
+    fn copy_is_idle(&self) -> bool {
+        let clipboard = |s: &Sources| s.using == Selection::Clipboard;
+        self.sources.as_ref().is_some_and(clipboard) && !self.cleaner.cleaned()
     }
 
     /// Shows that row `i` was picked, in place of the hint, so that nothing
@@ -303,14 +423,14 @@ impl State {
 
     /// Says that a copy will only last as long as the window.
     pub fn note_copied(&mut self) {
-        self.copied = true;
+        self.note = Some(COPIED_NOTE);
         self.compose();
     }
 
     // ---- Laying it out ----
 
     /// Works out all the text and where everything goes.
-    fn compose(&mut self) {
+    pub fn compose(&mut self) {
         let mut c = Column {
             y: PAD_Y,
             ..Column::default()
@@ -362,24 +482,86 @@ impl State {
             c.text(&text, MONO, MONO_SIZE, colour);
         };
         let w = &self.words;
-        let Some(first) = &w.first else {
-            c.text(NO_LINK, MONO, MONO_SIZE, self.pal.text);
-            return;
-        };
-        let cleaned = self.cleaner.links().first().filter(|_| self.cleaner.cleaned());
-        line("", cleaned.unwrap_or(first).as_bytes(), &w.more, self.pal.text);
-        // Not beside the cleaned-up inside of the same wrapper.
-        if let Some(m) = &w.matched
-            && (cleaned.is_none() || w.opens_first)
-        {
-            line(MATCHED_AS, m.as_bytes(), "", self.pal.url_grey);
+        let mut before = String::new();
+        if let Some(src) = &self.sources {
+            before = format!("{}: ", src.using.label());
+            if let Held::Not(why) = src.held(src.using) {
+                line(&before, why.as_bytes(), "", self.pal.text);
+            }
+        }
+        match w.given.first() {
+            None if self.sources.is_none() => line("", NO_LINK.as_bytes(), "", self.pal.text),
+            None => {}
+            Some(first) => {
+                let cleaned = self.cleaner.links().first().filter(|_| self.cleaner.cleaned());
+                line(
+                    &before,
+                    cleaned.unwrap_or(first).as_bytes(),
+                    &w.more,
+                    self.pal.text,
+                );
+                // Not beside the cleaned-up inside of the same wrapper.
+                if let Some(m) = &w.matched
+                    && (cleaned.is_none() || w.opens_first)
+                {
+                    line(MATCHED_AS, m.as_bytes(), "", self.pal.url_grey);
+                }
+            }
+        }
+        if let Some(src) = &self.sources {
+            let other = src.using.other();
+            let text = match src.held(other) {
+                Held::Not(why) => why.to_string(),
+                Held::Links(l) => {
+                    let link = l[0].given.as_bytes();
+                    // One line of it, and never its secrets: it's not what's
+                    // being asked about.
+                    let link = hide_secrets(link).unwrap_or_else(|| link.to_vec());
+                    short(&shown(&link), 44) + &more(l.len())
+                }
+            };
+            c.text(
+                &format!("{}: {text}", other.label()),
+                MONO,
+                MONO_SIZE,
+                self.pal.url_grey,
+            );
         }
     }
 
     fn compose_browsers(&self, c: &mut Column) {
         let pal = &self.pal;
         c.y += 2;
-        c.text(&self.words.reason, FONT, FONT_SIZE, pal.text_grey);
+        let switch = self.sources.as_ref().filter(|s| s.other_has_links()).map(|s| {
+            let label = match s.using.other() {
+                Selection::Clipboard => USE_CLIPBOARD,
+                Selection::Primary => USE_PRIMARY,
+            };
+            (Action::Switch, label)
+        });
+        let reason = match switch {
+            _ if !self.nothing() => &self.words.reason,
+            Some(_) => NOTHING_HERE,
+            // For a few milliseconds, usually: no words to flash past.
+            None if self
+                .sources
+                .as_ref()
+                .is_some_and(|s| *s.held(s.using) == clipboard::READING) =>
+            {
+                " "
+            }
+            None => NOTHING,
+        };
+        if let Some(s) = switch.filter(|_| !self.nothing()) {
+            c.y += 4;
+            c.row(&[s]);
+            c.y += 6;
+        }
+        c.text(reason, FONT, FONT_SIZE, pal.text_grey);
+        if let Some(s) = switch.filter(|_| self.nothing()) {
+            c.y += 4;
+            c.row(&[s]);
+        }
         c.y += 6;
         for e in &self.words.errors {
             c.text(&format!("{WARNING}{e}"), FONT, FONT_SIZE, pal.error);
@@ -387,7 +569,7 @@ impl State {
         if self.cleaner.found().is_empty() {
             return;
         }
-        let toggle = if self.cleaner.cleaned() {
+        let toggle = if self.cleaner.toggles_off() {
             Some((Action::Toggle, UNDO))
         } else {
             self.cleaner.can_toggle().then_some((Action::Toggle, CLEAN_UP))
@@ -404,17 +586,27 @@ impl State {
                 pal.error,
             );
             if self.held_back {
-                c.text(NOT_OPENED, BOLD, FONT_SIZE, pal.text);
+                let why = if self.cleaner.openable() {
+                    NOT_OPENED
+                } else {
+                    NOT_OPENABLE
+                };
+                c.text(why, BOLD, FONT_SIZE, pal.text);
             }
             c.y += 4;
-            let as_is = Some((Action::OpenAsIs, OPEN_AS_IS));
+            let as_is = self.cleaner.openable().then_some((Action::OpenAsIs, OPEN_AS_IS));
             let all = [toggle, Some((Action::Look, LOOK)), as_is];
             c.row(&all.into_iter().flatten().collect::<Vec<_>>());
             c.panel = Some((top - PANEL_Y, c.y - top + 2 * PANEL_Y));
             c.y += PANEL_Y;
         } else if let Some(toggle) = toggle {
             if self.cleaner.cleaned() {
-                c.text(CLEANED, FONT, FONT_SIZE, pal.text);
+                let what = if self.cleaner.only_scheme() {
+                    ADDED
+                } else {
+                    CLEANED
+                };
+                c.text(what, FONT, FONT_SIZE, pal.text);
             } else {
                 let what = summaries(self.cleaner.left(), false);
                 c.text(&format!("This link has {what}."), FONT, FONT_SIZE, pal.text);
@@ -464,14 +656,28 @@ impl State {
     }
 
     fn set_hint(&mut self, scrolls: bool) {
-        let keys = if self.copied {
-            COPIED_NOTE
+        let copy = if self.nothing() || self.copy_is_idle() {
+            ""
+        } else if self.sources.is_some() && self.cleaner.cleaned() {
+            HINT_COPY_CLEANED
         } else {
-            hint(self.view, self.cleaner.needs_confirming())
+            HINT_COPY
+        };
+        let keys = match self.note {
+            Some(note) => note.to_string(),
+            None if self.nothing() => HINT_CANCEL.to_string(),
+            // With two of these, they get a line of their own.
+            None if self.sources.is_some() => hint(self.view, &self.cleaner, ""),
+            None => hint(self.view, &self.cleaner, copy),
+        };
+        let read = if self.sources.is_some() {
+            format!("\n{copy}{HINT_READ}")
+        } else {
+            String::new()
         };
         let scroll = if scrolls { HINT_SCROLL } else { "" };
         let hidden = if self.hides { HINT_HIDDEN } else { "" };
-        let text = format!("{keys}{scroll}{hidden}");
+        let text = format!("{keys}{read}{scroll}{hidden}");
         self.hint = TextBlock::new(&text, FONT, FONT_SIZE, self.pal.text_grey, 0);
     }
 
@@ -568,6 +774,9 @@ impl State {
     // ---- Doing things ----
 
     fn recompose(&mut self) -> Outcome {
+        if self.note == Some(ALREADY) {
+            self.note = None;
+        }
         self.compose();
         Outcome::Resize
     }
@@ -581,6 +790,9 @@ impl State {
     /// Opens row `i`, unless the link is malformed: then that takes
     /// Ctrl+Enter or its button, and this only selects the row and says so.
     fn choose(&mut self, i: usize) -> Outcome {
+        if self.nothing() {
+            return Outcome::Nothing;
+        }
         if !self.cleaner.needs_confirming() {
             return Outcome::Open(i);
         }
@@ -610,8 +822,35 @@ impl State {
             }
             Action::Look if !self.cleaner.found().is_empty() => self.show(View::CleanUps),
             Action::Back => self.show(View::Browsers),
-            Action::OpenAsIs if !self.rows.is_empty() => Outcome::Open(self.sel),
+            Action::OpenAsIs if !self.rows.is_empty() && !self.nothing() && self.cleaner.openable() => {
+                Outcome::Open(self.sel)
+            }
+            Action::Switch => match &mut self.sources {
+                Some(s) if s.other_has_links() => {
+                    s.using = s.using.other();
+                    Outcome::Switch
+                }
+                _ => Outcome::Nothing,
+            },
             _ => Outcome::Nothing,
+        }
+    }
+
+    /// A key went down, or repeats as it's held. Only moving repeats: after
+    /// Ctrl+C, a C held longer than its Ctrl would open the browser whose
+    /// letter that is.
+    pub fn press(&mut self, key: Key, mods: Shortcut, text: &str) -> Outcome {
+        let again = self.held.replace(key) == Some(key);
+        let moves = [Key::Up, Key::Down, Key::Tab, Key::PageUp, Key::PageDown];
+        if again && !moves.contains(&key) {
+            return Outcome::Nothing;
+        }
+        self.key(key, mods, text)
+    }
+
+    pub fn release(&mut self, key: Key) {
+        if self.held == Some(key) {
+            self.held = None;
         }
     }
 
@@ -627,7 +866,21 @@ impl State {
         let is = |c: char| key == Key::from_char(c);
         let browsers = self.view == View::Browsers;
         if ctrl && is('c') {
+            if self.nothing() {
+                return Outcome::Nothing;
+            }
+            if self.copy_is_idle() {
+                self.note = Some(ALREADY);
+                self.compose();
+                return Outcome::Resize;
+            }
             return Outcome::Copy;
+        }
+        if ctrl && is('v') && self.sources.is_some() {
+            return Outcome::Read;
+        }
+        if ctrl && is('p') {
+            return self.act(Action::Switch);
         }
         if ctrl && is('l') {
             if !self.hides {
@@ -792,13 +1045,15 @@ fn opening_text(label: &str) -> String {
     format!("Opening in {label}…")
 }
 
-/// What the keys do now.
-fn hint(view: View, needs_confirming: bool) -> &'static str {
-    match view {
-        View::Browsers if needs_confirming => HINT_CONFIRM,
-        View::Browsers => HINT,
-        View::CleanUps => HINT_FIXES,
-    }
+/// What the keys do now, with `copy` for Ctrl+C.
+fn hint(view: View, cleaner: &Cleaner, copy: &str) -> String {
+    let (keys, end) = match view {
+        View::Browsers if !cleaner.openable() => (HINT_SELECT, HINT_CANCEL),
+        View::Browsers if cleaner.needs_confirming() => (HINT_CONFIRM, HINT_CANCEL),
+        View::Browsers => (HINT, HINT_CANCEL),
+        View::CleanUps => (HINT_FIXES, HINT_BACK),
+    };
+    format!("{keys}{copy}{end}")
 }
 
 /// The problems in words, the serious ones or the others that are worth a
@@ -829,11 +1084,21 @@ mod tests {
 
     #[test]
     fn the_hint_offers_to_open_only_when_the_keys_do() {
-        assert!(hint(View::Browsers, false).starts_with("1–9 / letter: open"));
-        let confirm = hint(View::Browsers, true);
+        let cleaner = |l: &str| Cleaner::new(vec![l.into()]);
+        let sound = cleaner("https://example.org/");
+        assert_eq!(
+            hint(View::Browsers, &sound, HINT_COPY),
+            "1–9 / letter: open  ·  Up/Down, Enter  ·  Ctrl+C: copy link  ·  Esc: cancel"
+        );
+        let bad = cleaner("https://example.org/\u{1}a");
+        let confirm = hint(View::Browsers, &bad, "");
         assert!(confirm.contains("letter: select") && confirm.contains("Ctrl+Enter: open"));
         assert!(!confirm.contains(", Enter"));
-        assert_eq!(hint(View::CleanUps, true), HINT_FIXES);
+        let mut none = cleaner("example.org");
+        assert!(hint(View::Browsers, &none, "").starts_with("1–9 / letter: open"));
+        none.toggle();
+        assert!(!hint(View::Browsers, &none, "").contains("open"));
+        assert!(hint(View::CleanUps, &bad, "").ends_with("back"));
     }
 
     #[test]
@@ -842,8 +1107,21 @@ mod tests {
             HINT,
             HINT_CONFIRM,
             HINT_FIXES,
+            HINT_SELECT,
+            HINT_COPY,
+            HINT_COPY_CLEANED,
+            HINT_CANCEL,
+            HINT_BACK,
+            HINT_READ,
             HINT_SCROLL,
             HINT_HIDDEN,
+            NOT_OPENABLE,
+            ADDED,
+            ALREADY,
+            NOTHING,
+            NOTHING_HERE,
+            USE_CLIPBOARD,
+            USE_PRIMARY,
             COPIED_NOTE,
             MATCHED_AS,
             WARNING,

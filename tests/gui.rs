@@ -463,19 +463,32 @@ fn nothing_is_acquired_after_start_up() {
     let tour = [
         "1", "ctrl+l", "ctrl+i", "1", "2", "Down", "space", "ctrl+i", "ctrl+k", "ctrl+k", "2",
     ];
-    for (what, link, keys) in [
-        ("pick", UNMATCHED.into(), &["2"][..]),
-        ("copy", UNMATCHED.into(), &["ctrl+c"][..]),
-        ("clean up", malformed(), &tour[..]),
+    let _c = Owner::new(&d, "clipboard", &[], b"example.org/page");
+    // Its rule offers Personal, which is hidden otherwise, and has an icon.
+    let _p = Owner::new(&d, "primary", &[], DOCS.as_bytes());
+    let rules = common::rules_with(&[("hide", r#"["vivaldi/Personal"]"#)]);
+    let clipboard = [
+        "ctrl+c", "ctrl+v", "ctrl+k", "1", "ctrl+k", "ctrl+p", "ctrl+i", "Escape", "ctrl+l", "Return",
+    ];
+    let ask = |link: OsString| vec!["--ask".into(), link];
+    for (what, args, keys) in [
+        ("clipboard", vec!["--from-clipboard".into()], &clipboard[1..]),
+        ("clean and copy", vec!["--from-clipboard".into()], &clipboard[..1]),
+        ("pick", ask(UNMATCHED.into()), &["2"][..]),
+        ("copy", ask(UNMATCHED.into()), &["ctrl+c"][..]),
+        ("clean up", ask(malformed()), &tour[..]),
     ] {
-        let f = Fixture::new();
+        let f = Fixture::with_rules(&rules);
+        let icons = f.home().join(".local/share/icons");
+        std::fs::create_dir_all(&icons).unwrap();
+        std::fs::copy("docs/picker-light.png", icons.join("no-such-icon.png")).unwrap();
         common::fake_clipboard_tool(&f, "xclip");
         let log = f.root().join("strace");
         let Some(mut cmd) = common::strace(&log) else {
             return;
         };
         cmd.arg(common::BIN);
-        let p = Picker::open_via(&f, &d, &["--ask".into(), link], (640, 200), cmd);
+        let p = Picker::open_via(&f, &d, &args, (640, 200), cmd);
         // Hover over the window, so redraws happen too.
         let (x, y, w, h) = p.geometry();
         xdotool(
@@ -498,6 +511,218 @@ fn nothing_is_acquired_after_start_up() {
             late.is_empty(),
             "{what}: acquired after start-up:\n{}",
             late.join("\n")
+        );
+    }
+}
+
+/// Puts `text` in a selection, or clears it. A fresh `xclip` holds it until
+/// the next.
+struct Owner(Child);
+
+impl Owner {
+    fn new(d: &str, selection: &str, options: &[&str], text: &[u8]) -> Owner {
+        let mut child = Command::new("xclip")
+            .env("DISPLAY", d)
+            .args(["-quiet", "-selection", selection])
+            .args(options)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("xclip");
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), text).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        Owner(child)
+    }
+
+    fn signal(&self, sig: i32) {
+        // SAFETY: a signal to a process this test started.
+        unsafe { libc_kill(self.0.id() as i32, sig) };
+    }
+}
+
+impl Drop for Owner {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A picker that reads the clipboard and says what it found.
+fn open_clipboard(f: &Fixture, d: &str, option: &str) -> Picker {
+    let mut c = Command::new("/usr/bin/env");
+    c.args(["BROWSER_PICKER_TRACE=1", common::BIN]);
+    Picker::open_via(f, d, &[option], (640, 200), c)
+}
+
+/// Matched by a rule that opens it in Work.
+const RULED: &str = "https://github.com/ExampleCorp/a%2Fb?x=%41#Y";
+
+#[test]
+fn a_copied_link_is_only_opened_when_told_to() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    f.record_arg();
+    let _c = Owner::new(&d, "clipboard", &[], format!(" {RULED}\r\n").as_bytes());
+    let _p = Owner::new(&d, "primary", &[], b"hunter2");
+    let mut p = open_clipboard(&f, &d, "--from-clipboard");
+    assert!(p.waiting(), "opened without asking");
+    // It's on the clipboard already, so this neither copies nor closes.
+    p.key("ctrl+c");
+    // There's no link in the other one to go to.
+    p.key("ctrl+p");
+    assert!(p.waiting(), "copied what was there already");
+    p.key("Return");
+    assert_eq!(p.wait(), 0);
+    assert_eq!(f.arg().as_deref(), Some(RULED.as_bytes()));
+    assert!(f.log().contains("'vivaldi/Work' (picked)"), "{}", f.log());
+}
+
+#[test]
+fn the_user_goes_from_one_clipboard_to_the_other() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    f.record_arg();
+    let _c = Owner::new(&d, "clipboard", &[], b"correct horse battery staple");
+    let primary = Owner::new(&d, "primary", &[], b"example.org/page");
+    let mut p = open_clipboard(&f, &d, "--from-clipboard");
+    // Nothing to open until we go to the other one.
+    p.key("1");
+    p.key("Return");
+    p.key("ctrl+Return");
+    p.key("ctrl+c");
+    assert!(p.waiting(), "opened or copied something");
+    p.key("ctrl+p");
+    // The scheme put in can be taken out, but then there's no link to open.
+    p.key("ctrl+k");
+    p.key("1");
+    p.key("ctrl+Return");
+    assert!(p.waiting(), "opened a link without a scheme");
+    p.key("ctrl+k");
+    p.key("1");
+    assert_eq!(p.wait(), 0);
+    assert_eq!(f.arg().as_deref(), Some(&b"https://example.org/page"[..]));
+
+    // It's the link as it was when read, until told to read again.
+    let f = Fixture::new();
+    f.record_arg();
+    let p = open_clipboard(&f, &d, "--from-clipboard=primary");
+    drop(primary);
+    let _primary = Owner::new(&d, "primary", &[], b"https://example.org/new");
+    p.key("1");
+    assert_eq!(p.wait(), 0);
+    assert_eq!(f.arg().as_deref(), Some(&b"https://example.org/page"[..]));
+
+    let f = Fixture::new();
+    f.record_arg();
+    let _c = Owner::new(&d, "clipboard", &[], b"nothing yet");
+    let p = open_clipboard(&f, &d, "--from-clipboard");
+    let _c = Owner::new(&d, "clipboard", &[], b"https://example.org/new");
+    p.key("ctrl+v");
+    std::thread::sleep(Duration::from_millis(200));
+    p.key("1");
+    assert_eq!(p.wait(), 0);
+    assert_eq!(f.arg().as_deref(), Some(&b"https://example.org/new"[..]));
+}
+
+/// Ctrl+C with Ctrl let go first: the C goes on repeating, now without it,
+/// and C is Consulting's letter.
+#[test]
+fn a_held_key_opens_nothing() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    let _c = Owner::new(&d, "clipboard", &[], b"https://example.org/page");
+    let mut p = open_clipboard(&f, &d, "--from-clipboard");
+    xdotool(&d, &["keydown", "ctrl", "keydown", "c", "keyup", "ctrl"]);
+    std::thread::sleep(Duration::from_millis(1200));
+    let waiting = p.waiting();
+    xdotool(&d, &["keyup", "c"]);
+    assert!(waiting, "the held C opened Consulting");
+    p.key("c");
+    assert_eq!(p.wait(), 0);
+    assert_eq!(
+        f.launched(1),
+        ["--profile-directory=Profile 2 -- https://example.org/page"]
+    );
+}
+
+#[test]
+fn a_link_given_is_used_instead_of_the_clipboard() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    f.record_arg();
+    let _c = Owner::new(&d, "clipboard", &[], b"https://example.org/copied");
+    let mut p = Picker::open(&f, &d, &["--from-clipboard", RULED]);
+    assert!(p.waiting(), "opened without asking");
+    p.key("Return");
+    assert_eq!(p.wait(), 0);
+    assert_eq!(f.arg().as_deref(), Some(RULED.as_bytes()));
+}
+
+#[test]
+fn a_cleaned_up_copied_link_can_be_copied_back() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    let _c = Owner::new(&d, "clipboard", &[], b"example.org/a\n");
+    common::fake_clipboard_tool(&f, "xclip");
+    let p = open_clipboard(&f, &d, "--from-clipboard");
+    p.key("ctrl+c");
+    assert_eq!(p.wait(), 1);
+    common::check_copied(&f, "https://example.org/a");
+}
+
+/// Whatever is in the clipboards, the picker says what kind of thing it is,
+/// never what it says, and doesn't wait long for it.
+#[test]
+fn clipboards_that_hold_no_link() {
+    let Some(d) = display() else { return };
+    let long = vec![b'a'; 200_000];
+    let long_link = [b"https://example.org/", &long[..]].concat();
+    let secret = ["-t", "x-kde-passwordManagerHint"];
+    for (options, text, stop, want) in [
+        (&[][..], &b"hunter2"[..], false, "not a URL"),
+        (&[], b"", false, "empty"),
+        (&["-t", "image/png"], b"https://example.org/", false, "not text"),
+        (
+            &secret,
+            b"https://example.org/",
+            false,
+            "marked secret, so not read",
+        ),
+        (&[], &long_link, false, "too long to be a URL"),
+        (
+            &[],
+            b"https://example.org/",
+            true,
+            "no answer from the program it's in",
+        ),
+        (&[], b"https://example.org/\nexample.com/", false, "links"),
+    ] {
+        let f = Fixture::new();
+        let c = Owner::new(&d, "clipboard", options, text);
+        let _p = Owner::new(&d, "primary", &[], b"https://example.org/");
+        if stop {
+            c.signal(19); // SIGSTOP
+        }
+        let mut p = open_clipboard(&f, &d, "--from-clipboard");
+        let mut err = p.child.stderr.take().unwrap();
+        std::thread::sleep(Duration::from_millis(if stop { 2300 } else { 300 }));
+        p.key("Escape");
+        let mut said = String::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while p.child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "{want}: didn't close");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::io::Read::read_to_string(&mut err, &mut said).unwrap();
+        assert_eq!(
+            common::clipboards(&said),
+            [format!("Clipboard: {want}"), "Primary: a link".into()],
+            "{said}"
+        );
+        assert!(
+            !said.contains("hunter2") && !said.contains("example.org"),
+            "{said}"
         );
     }
 }

@@ -40,7 +40,7 @@ tasks:
     silent: true
     cmd: |-2
       missing=0
-      for t in cargo rustc cmake Xvfb openbox xdotool xprop xwininfo xclip import strace sway wtype gpg; do
+      for t in cargo rustc cmake Xvfb openbox xdotool xprop xwininfo xclip import strace sway wtype wl-copy gpg; do
         if p=$(command -v "$t"); then printf '  %-9s %s\n' "$t" "$p"; else printf '  %-9s MISSING\n' "$t"; missing=1; fi
       done
       cargo --version; rustc --version
@@ -182,7 +182,7 @@ tasks:
       Runs every test on the Wayland build with BROWSER_PICKER_SWAY_TESTS=1,
       as CI does, so tests/wayland.rs drives a headless sway per test with
       wtype and strace. Then runs tests/gui.rs on a private Xvfb, which is
-      the same build falling back to X11. Needs sway, wtype and strace, and
+      the same build falling back to X11. Needs sway, wtype, wl-copy and strace, and
       what test:gui:x11 needs (`task report:tools`).
     env:
       BROWSER_PICKER_SWAY_TESTS: '1'

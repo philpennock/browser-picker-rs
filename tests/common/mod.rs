@@ -309,3 +309,16 @@ pub fn check_copied(f: &Fixture, text: &str) {
         "clipboard tool inherited:\n{fds}"
     );
 }
+
+/// What the picker, run with `BROWSER_PICKER_TRACE=1`, said on stderr that
+/// it found in each clipboard ("Clipboard: a link").
+pub fn clipboards(stderr: &str) -> Vec<String> {
+    let mut found: Vec<String> = stderr
+        .lines()
+        .filter_map(|l| l.split(" ms  ").nth(1))
+        .filter(|l| l.starts_with("Clipboard: ") || l.starts_with("Primary: "))
+        .map(String::from)
+        .collect();
+    found.sort();
+    found
+}

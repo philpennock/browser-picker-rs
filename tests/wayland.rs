@@ -1,5 +1,5 @@
 //! Native Wayland, each test in a headless sway of its own. Opt-in: needs
-//! `sway` and `wtype`, the default build (with the `wayland` feature), and
+//! `sway`, `wtype` and `wl-copy`, the default build (with the `wayland` feature), and
 //! `BROWSER_PICKER_SWAY_TESTS=1`:
 //!
 //! ```sh
@@ -19,6 +19,9 @@ use common::Fixture;
 #[allow(dead_code)]
 #[path = "../src/activation.rs"]
 mod activation;
+#[allow(dead_code)]
+#[path = "../src/wayland.rs"]
+mod wayland;
 
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader};
@@ -89,13 +92,15 @@ impl Sway {
         })
     }
 
-    /// A command with this sway's Wayland and IPC sockets.
+    /// A command with this sway's Wayland and IPC sockets, and nothing from
+    /// our own environment: `XDG_CONFIG_HOME` would bring in the user's rules.
     fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
         let mut c = Command::new(program);
-        c.env("XDG_RUNTIME_DIR", self.runtime.path())
+        c.env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("XDG_RUNTIME_DIR", self.runtime.path())
             .env("WAYLAND_DISPLAY", &self.display)
-            .env("SWAYSOCK", &self.ipc)
-            .env_remove("DISPLAY");
+            .env("SWAYSOCK", &self.ipc);
         c
     }
 
@@ -190,19 +195,56 @@ impl Sway {
 
     /// The picker, run by `c` (the program itself, or a wrapper such as
     /// strace with the program as its last argument).
-    fn picker_via(&self, f: &Fixture, env: &[(&str, &str)], mut c: Command, link: &OsStr) -> Child {
+    fn picker_via(&self, f: &Fixture, env: &[(&str, &str)], c: Command, link: &OsStr) -> Child {
+        self.picker_with(f, env, c, &["--ask".as_ref(), link])
+    }
+
+    fn picker_with(&self, f: &Fixture, env: &[(&str, &str)], mut c: Command, args: &[&OsStr]) -> Child {
         c.env("HOME", f.home())
             .env("PATH", format!("{}:/usr/bin:/bin", f.bin().display()))
             .env("TESTDIR", f.root())
             .env("BROWSER_PICKER_FOREGROUND", "1")
-            .arg("--ask")
-            .arg(link)
+            .args(args)
             .stdout(Stdio::null());
         for (k, v) in env {
             c.env(k, v);
         }
         let child = c.spawn().unwrap();
         self.wait_for_focus("browser-picker");
+        child
+    }
+
+    /// Puts `text` in a clipboard, held until this is dropped. Waits until
+    /// it's there: on a busy machine wl-copy takes a while.
+    fn copy(&self, options: &[&str], text: &[u8]) -> Stopped {
+        let mut child = self
+            .command("wl-copy")
+            .arg("--foreground")
+            .args(options)
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("wl-copy (package wl-clipboard)");
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), text).unwrap();
+        let child = Stopped(child);
+        let primary = options.iter().filter(|o| **o == "--primary");
+        let mut list = self.command("wl-paste");
+        list.arg("--list-types").args(primary);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !list.output().expect("wl-paste").status.success() {
+            assert!(Instant::now() < deadline, "wl-copy never took the clipboard");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        child
+    }
+
+    /// The picker, asking about the clipboard, with what it says on stderr
+    /// in the file `said` in the fixture.
+    fn clipboard_picker(&self, f: &Fixture, mut c: Command, option: &str) -> Child {
+        c.env("BROWSER_PICKER_TRACE", "1")
+            .stderr(std::fs::File::create(f.root().join("said")).unwrap());
+        let child = self.picker_with(f, &[], c, &[option.as_ref()]);
+        // It has the focus; give it a moment to read.
+        std::thread::sleep(Duration::from_millis(200));
         child
     }
 
@@ -456,6 +498,123 @@ fn malformed_link_is_confirmed_or_cleaned_up_on_wayland() {
         assert_eq!(wait_exit(picker), 0, "{keys:?}");
         assert_eq!(f.arg().as_deref(), Some(want), "{keys:?}");
     }
+}
+
+/// Matched by a rule that opens it in Work.
+const RULED: &str = "https://github.com/ExampleCorp/a%2Fb?x=%41#Y";
+
+#[test]
+fn a_copied_link_is_only_opened_when_told_to_on_wayland() {
+    let Some(sway) = Sway::start() else { return };
+    let _c = sway.copy(&[], format!(" {RULED}\r\n").as_bytes());
+    let _p = sway.copy(&["--primary"], b"example.org/page");
+    for (option, keys, want) in [
+        ("--from-clipboard", &["Return"][..], RULED),
+        // Already there, so this does nothing.
+        ("--from-clipboard", &["ctrl+c", "Return"], RULED),
+        ("--from-clipboard=primary", &["1"], "https://example.org/page"),
+        ("--from-clipboard", &["ctrl+p", "1"], "https://example.org/page"),
+        // Without its scheme it isn't opened.
+        (
+            "--from-clipboard=primary",
+            &["ctrl+k", "1", "ctrl+Return", "ctrl+k", "1"],
+            "https://example.org/page",
+        ),
+    ] {
+        let f = Fixture::new();
+        f.record_arg();
+        let mut picker = sway.clipboard_picker(&f, sway.command(common::BIN), option);
+        assert!(picker.try_wait().unwrap().is_none(), "opened without asking");
+        sway.keys(keys);
+        assert_eq!(wait_exit(picker), 0, "{option} {keys:?}");
+        let got = f.arg().unwrap();
+        assert_eq!(String::from_utf8_lossy(&got), want, "{option} {keys:?}");
+    }
+}
+
+#[test]
+fn ctrl_v_reads_again_on_wayland() {
+    let Some(sway) = Sway::start() else { return };
+    let f = Fixture::new();
+    f.record_arg();
+    let old = sway.copy(&[], b"hunter2");
+    let picker = sway.clipboard_picker(&f, sway.command(common::BIN), "--from-clipboard");
+    // Nothing to open.
+    sway.keys(&["1", "Return"]);
+    let _new = sway.copy(&[], b"https://example.org/new");
+    drop(old);
+    sway.keys(&["ctrl+v", "1"]);
+    assert_eq!(wait_exit(picker), 0);
+    assert_eq!(f.arg().as_deref(), Some(&b"https://example.org/new"[..]));
+}
+
+/// As tests/gui.rs has it on X11.
+#[test]
+fn clipboards_that_hold_no_link_on_wayland() {
+    let long_link = [&b"https://example.org/"[..], &vec![b'a'; 200_000]].concat();
+    let Some(sway) = Sway::start() else { return };
+    for (options, text, stop, want) in [
+        (&[][..], &b"hunter2"[..], false, "not a URL"),
+        (&["-t", "text/plain"], b" ", false, "empty"),
+        (&["-t", "image/png"], b"https://example.org/", false, "not text"),
+        (
+            &["-t", "x-kde-passwordManagerHint"],
+            b"https://example.org/",
+            false,
+            "marked secret, so not read",
+        ),
+        (&[], &long_link, false, "too long to be a URL"),
+        (
+            &[],
+            b"https://example.org/",
+            true,
+            "no answer from the program it's in",
+        ),
+    ] {
+        let f = Fixture::new();
+        let c = sway.copy(options, text);
+        // sway has no keyboard of its own, and without one there's no focus.
+        let _keyboard = sway.typist(&[]);
+        if stop {
+            // SAFETY: a signal to a process this test started.
+            unsafe { libc::kill(c.0.id() as i32, libc::SIGSTOP) };
+        }
+        let picker = sway.clipboard_picker(&f, sway.command(common::BIN), "--from-clipboard");
+        if stop {
+            std::thread::sleep(Duration::from_millis(2200));
+        }
+        sway.key("Escape");
+        assert_eq!(wait_exit(picker), 1);
+        let said = std::fs::read_to_string(f.root().join("said")).unwrap();
+        assert_eq!(
+            common::clipboards(&said),
+            [format!("Clipboard: {want}"), "Primary: empty".into()],
+            "{said}"
+        );
+    }
+}
+
+#[test]
+fn nothing_is_acquired_after_start_up_to_read_the_clipboard_on_wayland() {
+    let Some(sway) = Sway::start() else { return };
+    let _c = sway.copy(&[], b"example.org/page");
+    let _p = sway.copy(&["--primary"], RULED.as_bytes());
+    let f = Fixture::new();
+    let log = f.root().join("strace");
+    let Some(strace) = common::strace(&log) else {
+        return;
+    };
+    let mut c = sway.command("strace");
+    c.args(strace.get_args()).arg(common::BIN);
+    let picker = sway.clipboard_picker(&f, c, "--from-clipboard");
+    sway.keys(&["ctrl+v", "ctrl+k", "1", "ctrl+k", "ctrl+p", "ctrl+l", "Return"]);
+    assert_eq!(wait_exit(picker), 0);
+    assert_eq!(
+        f.launched(1),
+        [format!("--profile-directory=Profile 1 -- {RULED}")]
+    );
+    let late = common::acquired_after_ready(&std::fs::read_to_string(&log).unwrap());
+    assert!(late.is_empty(), "acquired after start-up:\n{}", late.join("\n"));
 }
 
 const PROBE_VAR: &str = "BROWSER_PICKER_TEST_PROBE";

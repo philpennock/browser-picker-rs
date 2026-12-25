@@ -17,6 +17,8 @@ and answers to one key press.
 - **Keyboard first:** number keys, a letter per profile, arrows and Enter,
   Page Up/Down and Home/End in a long list, Escape to cancel, Ctrl+C to
   copy the link instead, Ctrl+L to show the part of it that's hidden.
+- **Opens a link you copied:** `browser-picker --from-clipboard`, on a
+  hotkey, say. See [Links from the clipboard](#links-from-the-clipboard).
 - **Spots a broken link** (bad characters, a line break from a wrapped
   copy), and [cleans it up](#cleaning-up-a-link) if you ask.
 - **Sees through redirect wrappers** (Google, Outlook Safe Links, Slack,
@@ -173,6 +175,7 @@ then shows the picker, with the error at the top.
 ```
 browser-picker [URL...]            what the desktop runs
 browser-picker --ask URL...        always show the picker
+browser-picker --from-clipboard    show the picker for the link you copied
 browser-picker --explain [URL...]  print the decision; open nothing
 browser-picker --list              list targets, styles, skipped browsers
 browser-picker --install           register as the default web browser
@@ -188,6 +191,35 @@ the picker carries on by itself, so whatever started it isn't left
 waiting with the link on its command line. `--ask` stays in the
 foreground and exits 1 if you cancel, as does normal use with
 `BROWSER_PICKER_FOREGROUND=1`.
+
+### Links from the clipboard
+
+```bash
+browser-picker --from-clipboard
+```
+
+shows the picker for the link you last copied. It never opens anything by
+itself: a rule that matches only has its browser selected, ready for Enter.
+
+Linux desktops have two clipboards, and the picker shows what's in each:
+
+- **Clipboard**: what you copied, with Ctrl+C or "Copy link".
+- **Primary**: the text you last highlighted. `--from-clipboard=primary`
+  starts with this one.
+
+**Ctrl+P** goes from one to the other if both hold links, and **Ctrl+V**
+reads them again. It's the link as it was when read, whatever is copied
+after that.
+
+It takes one link, or several with each on a line of its own. Text such as
+`example.com/page` gets `https://` put in front, and the picker says so
+(**Ctrl+K** takes it out again). Anything else is only called what it is:
+"not a URL", "not text", or "marked secret, so not read" for what a
+password manager has marked as a password. Not every password manager does,
+but what isn't a link is never shown.
+
+Ctrl+C is only of use here once the link is cleaned up, or if it came
+from Primary.
 
 ### Look
 
@@ -323,6 +355,10 @@ questions without a log.
 - Ctrl+C copies with `wl-copy`, `xclip` or `xsel` if one is installed, so
   the copy outlives the picker; without one the link stays on the
   clipboard only while the window is open, and the picker says so.
+
+- With `--from-clipboard`, a password that reads like a web address
+  (`word.example/word`) is taken for one and shown, unless your password
+  manager marked it.
 
 ## Troubleshooting
 

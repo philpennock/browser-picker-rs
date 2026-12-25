@@ -14,7 +14,7 @@ mod state;
 mod text;
 mod wl;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString, c_ulong};
 use std::os::unix::ffi::OsStrExt;
@@ -28,12 +28,12 @@ use fltk::image::SharedImage;
 use fltk::prelude::*;
 use fltk::window::Window;
 
-use crate::cleanup::Cleaner;
+use crate::asked::Asked;
+use crate::clipboard::{self, Clipboards, Held, Selection};
 use crate::colour;
 use crate::config::Config;
 use crate::discover::Targets;
 use crate::launch::{ClipboardTool, TokenEnv, clipboard_tools, copy_external};
-use crate::matching::{Decision, Received};
 use crate::order::{picker_order, style_for};
 use crate::trace;
 use display::{Backend, FOCUS_TRIES, init_display, x11_raise_and_focus, x11_set_on_top};
@@ -43,7 +43,7 @@ use look::{
     row_fg,
 };
 use rows::Row;
-use state::{Outcome, State, Words};
+use state::{Outcome, Sources, State};
 use wl::Wl;
 #[cfg(feature = "wayland")]
 use wl::wayland_activation;
@@ -52,21 +52,21 @@ use wl::wayland_activation;
 const TITLE_ROOM: i32 = 48;
 
 pub struct PickerArgs<'a> {
-    pub urls: &'a [Received],
-    /// What each of `urls` opens as: itself, unless the config unwraps it.
-    pub open: &'a [OsString],
+    pub asked: &'a Asked,
+    /// Where to look for links, as none came with the command.
+    pub clipboard: Option<Selection>,
     pub targets: &'a Targets,
     pub cfg: &'a Config,
-    pub dec: &'a Decision,
-    pub errors: &'a [String],
 }
 
 /// The picked target, and what to tell its browser about activation.
 pub struct Picked {
     pub id: String,
     pub token: TokenEnv,
-    /// The links as the user had them cleaned up, if they did.
-    pub cleaned: Option<Vec<OsString>>,
+    /// What to open.
+    pub links: Vec<OsString>,
+    /// Whether the user had those cleaned up.
+    pub cleaned: bool,
     /// The window, if it has to outlast the pick.
     pub handover: Option<Handover>,
 }
@@ -109,11 +109,14 @@ impl Drop for Handover {
     }
 }
 
-/// One row per target, in order, with the styles from the config.
-fn build_rows(a: &PickerArgs, pal: &Palette) -> Vec<Row> {
+/// Icons by name, `None` for one that couldn't be loaded.
+type Icons = HashMap<String, Option<SharedImage>>;
+
+/// One row per target, in order, with the styles from the config: those in
+/// `choices`, or all but the hidden ones.
+fn build_rows(a: &PickerArgs, pal: &Palette, choices: Option<&[String]>, icon_cache: &mut Icons) -> Vec<Row> {
     let mut rows = Vec::new();
-    let mut icon_cache: HashMap<String, Option<SharedImage>> = HashMap::new();
-    for tid in picker_order(a.cfg, a.targets, a.dec.choices.as_deref()) {
+    for tid in picker_order(a.cfg, a.targets, choices) {
         let Some(t) = a.targets.get(&tid) else { continue };
         let st = style_for(a.cfg, t);
         let s = |k: &str| st.get(k).and_then(|v| v.as_str());
@@ -149,6 +152,28 @@ fn build_rows(a: &PickerArgs, pal: &Palette) -> Vec<Row> {
     rows
 }
 
+/// How long to go without the focus before asking for a click. Usually we
+/// have it within a few milliseconds of the first frame.
+const FOCUS_PATIENCE: Duration = Duration::from_millis(400);
+/// How often, in seconds, to look for clipboard text while some is on its
+/// way, and for the focus before that.
+const CLIPBOARD_POLL: f64 = 0.004;
+const FOCUS_POLL: f64 = 0.05;
+
+/// A reader for the backend's clipboards. Under Wayland, ask before showing
+/// the window.
+fn clipboards(backend: Backend) -> Result<Box<dyn Clipboards>, String> {
+    #[cfg(feature = "wayland")]
+    if backend == Backend::Wayland {
+        return Ok(Box::new(clipboard::wayland::Reader::connect(app::display())));
+    }
+    debug_assert_eq!(backend, Backend::X11);
+    match clipboard::x11::Reader::connect() {
+        Some(r) => Ok(Box::new(r)),
+        None => Err("can't open a second connection to the display".into()),
+    }
+}
+
 /// Gives the window the size the state asks for, which can draw it at once:
 /// don't hold the state borrowed. On X11 it also moves up if it
 /// would now reach below the work area (`bottom`); under Wayland that's the
@@ -172,7 +197,13 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
     };
     apply_text_scale(backend, looks);
 
-    let rows = build_rows(a, &pal);
+    let mut icons = Icons::new();
+    if a.clipboard.is_some() {
+        // A rule may yet name any target, and it'll be too late to load.
+        let all: Vec<String> = a.targets.ids().map(String::from).collect();
+        build_rows(a, &pal, Some(&all), &mut icons);
+    }
+    let rows = build_rows(a, &pal, a.asked.dec.choices.as_deref(), &mut icons);
     trace::mark("rows built (icons loaded)");
 
     // Placement: pointer near the top centre, clamped to its screen's work
@@ -189,14 +220,8 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
     let max_h = if known { sh - TITLE_ROOM } else { i32::MAX };
     let bottom = (known && backend == Backend::X11).then_some(sy + sh);
 
-    let state = State::new(
-        pal,
-        Words::new(a),
-        Cleaner::new(a.open.to_vec()),
-        rows,
-        a.dec.suggest.as_deref(),
-        max_h,
-    );
+    let sources = a.clipboard.map(Sources::new);
+    let state = State::new(pal, a.asked, sources, rows, max_h);
     let (width, height) = state.size();
     trace::mark("text laid out");
     let state = Rc::new(RefCell::new(state));
@@ -221,14 +246,18 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
     }
 
     let result: Rc<RefCell<Option<Picked>>> = Rc::default();
-    let given: Vec<OsString> = a.urls.iter().map(|u| u.given.clone()).collect();
     let wl = Rc::new(RefCell::new(Wl::default()));
     let clipboard: Rc<RefCell<Vec<ClipboardTool>>> = Rc::default();
+    // For the loop below to do.
+    let read: Rc<Cell<bool>> = Rc::default();
+    let switched: Rc<Cell<bool>> = Rc::default();
+    let has_focus: Rc<Cell<bool>> = Rc::default();
     {
         let state = state.clone();
         let result = result.clone();
         let wl = wl.clone();
         let clipboard = clipboard.clone();
+        let (read, switched, has_focus) = (read.clone(), switched.clone(), has_focus.clone());
         win.handle(move |w, ev| {
             #[cfg(feature = "wayland")]
             if let Some(a) = wl.borrow().activation {
@@ -237,9 +266,16 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
             let mut st = state.borrow_mut();
             let outcome = match ev {
                 Event::Unfocus if st.opening() => Outcome::Cancel,
-                Event::Focus | Event::Unfocus => Outcome::Nothing,
-                Event::KeyDown | Event::Shortcut => {
-                    st.key(app::event_key(), app::event_state(), &app::event_text())
+                Event::Focus => {
+                    has_focus.set(true);
+                    Outcome::Nothing
+                }
+                Event::Unfocus => Outcome::Nothing,
+                Event::KeyDown => st.press(app::event_key(), app::event_state(), &app::event_text()),
+                Event::Shortcut => st.key(app::event_key(), app::event_state(), &app::event_text()),
+                Event::KeyUp => {
+                    st.release(app::event_key());
+                    Outcome::NotOurs
                 }
                 Event::Enter | Event::Move | Event::Drag => {
                     st.pointer(app::event_coords(), (app::event_x_root(), app::event_y_root()))
@@ -254,6 +290,8 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
             match outcome {
                 Outcome::NotOurs => return false,
                 Outcome::Nothing => {}
+                Outcome::Read => read.set(true),
+                Outcome::Switch => switched.set(true),
                 Outcome::Redraw => {
                     drop(st);
                     w.redraw();
@@ -277,7 +315,8 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
                     *result.borrow_mut() = Some(Picked {
                         id: st.target(i).to_string(),
                         token,
-                        cleaned: st.cleaned_links(),
+                        links: st.links().to_vec(),
+                        cleaned: st.cleaned(),
                         handover: None,
                     });
                     if stay {
@@ -292,10 +331,7 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
                 }
                 Outcome::Copy => {
                     // As received, or as cleaned up: what's shown.
-                    let text = st
-                        .cleaned_links()
-                        .unwrap_or_else(|| given.clone())
-                        .join(OsStr::new("\n"));
+                    let text = st.to_copy().join(OsStr::new("\n"));
                     if text.is_empty() {
                         return true;
                     }
@@ -316,6 +352,16 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
         });
     }
     win.set_callback(|w| w.hide()); // window close button
+
+    let mut reader = match a.clipboard {
+        Some(_) => Some(clipboards(backend)?),
+        None => None,
+    };
+    if let Some(r) = &mut reader
+        && backend == Backend::X11
+    {
+        r.read(); // needs no focus
+    }
 
     win.show();
     trace::mark("window shown");
@@ -343,7 +389,57 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
     // with strace that nothing after this mark opens files or sockets.
     trace::mark("ready");
 
-    while win.shown() && result.borrow().is_none() && app::wait() {}
+    if let Some(mut reader) = reader {
+        let mut reading = backend == Backend::X11;
+        let shown = Instant::now();
+        while win.shown() && result.borrow().is_none() {
+            // Whether the links to open have changed, or only what's said
+            // about the other clipboard.
+            let (mut links, mut news) = (switched.take(), false);
+            if read.take() || (!reading && has_focus.get()) {
+                reading = true;
+                reader.read();
+                state.borrow_mut().hear_all(&clipboard::READING);
+                links = true;
+            }
+            while let Some((s, answer)) = reader.poll() {
+                let held = Held::from(answer);
+                trace::mark(&format!("{}: {}", s.label(), held.kind()));
+                if state.borrow_mut().hear(s, held) {
+                    links = true;
+                } else {
+                    news = true;
+                }
+            }
+            if !reading && shown.elapsed() > FOCUS_PATIENCE {
+                news = state.borrow_mut().hear_all(&clipboard::UNREAD);
+            }
+            if links {
+                let asked = Asked::new(state.borrow().source_links(), a.cfg);
+                let rows = build_rows(a, &pal, asked.dec.choices.as_deref(), &mut icons);
+                state.borrow_mut().load(&asked, rows);
+            } else if news {
+                state.borrow_mut().compose();
+            }
+            if links || news {
+                let size = state.borrow().size();
+                fit(&mut win, size, bottom);
+                win.redraw();
+            }
+            let wait = if reader.busy() {
+                CLIPBOARD_POLL
+            } else if reading {
+                1e20 // FLTK's "for ever"
+            } else {
+                FOCUS_POLL
+            };
+            if app::wait_for(wait).is_err() {
+                break;
+            }
+        }
+    } else {
+        while win.shown() && result.borrow().is_none() && app::wait() {}
+    }
     let mut picked = result.borrow_mut().take();
     if let Some(p) = &mut picked
         && win.shown()

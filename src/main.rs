@@ -7,6 +7,7 @@
 //! ```text
 //! browser-picker URL...           normal use (what the desktop runs)
 //! browser-picker --ask URL...     always show the picker
+//! browser-picker --from-clipboard ask about the link that was copied
 //! browser-picker --explain URL    show what would happen; open nothing
 //! browser-picker --list           list discovered browser/profile targets
 //! browser-picker --install        register as the default web browser
@@ -27,8 +28,10 @@ compile_error!(
 #[cfg(feature = "wayland")]
 mod activation;
 mod argv;
+mod asked;
 mod browsers;
 mod cleanup;
+mod clipboard;
 mod colour;
 mod config;
 mod dbus;
@@ -42,16 +45,20 @@ mod quote;
 mod schemes;
 mod trace;
 mod urlpattern;
+#[cfg(feature = "wayland")]
+mod wayland;
 mod x11_colours;
 
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use crate::config::{Config, Unwrap, load_config};
+use crate::asked::{Asked, open_url};
+use crate::clipboard::Selection;
+use crate::config::{Config, load_config};
 use crate::discover::{Targets, discover_targets};
 use crate::launch::{Log, TokenEnv, config_path, launch};
-use crate::matching::{Decision, Received, decide, normalise};
+use crate::matching::{Received, decide, normalise};
 use crate::order::{picker_order, style_for};
 use crate::quote::{printable, repr, repr_list, shell_join, str_value};
 
@@ -62,6 +69,8 @@ enum Mode {
     Normal,
     Edit,
     Ask,
+    /// As `Ask`, with the link from here if there are none as arguments.
+    FromClipboard(Selection),
     Explain,
     List,
     Install,
@@ -75,7 +84,7 @@ struct Args {
 }
 
 fn usage() -> String {
-    "usage: browser-picker [-h] [-V] [-e | --ask | --explain | --list | --install | --schema-json]
+    "usage: browser-picker [-h] [-V] [-e | --ask | --from-clipboard[=primary] | --explain | --list | --install | --schema-json]
                       [--config CONFIG] [urls ...]"
         .into()
 }
@@ -104,6 +113,9 @@ options:
   -V, --version    show the version and exit
   -e, --edit       open $EDITOR on the config file (on rules)
   --ask            always show the picker
+  --from-clipboard[=primary]
+                   always show the picker, with the link that was copied
+                   (or, with =primary, the one that's highlighted)
   --explain        show the decision; open nothing
   --list           list browser/profile targets
   --install        register as the default browser
@@ -132,6 +144,7 @@ fn parse_args() -> Result<Args, i32> {
         "version",
         "edit",
         "ask",
+        "from-clipboard",
         "explain",
         "list",
         "install",
@@ -190,6 +203,17 @@ fn parse_args() -> Result<Args, i32> {
             }
             "edit" => Mode::Edit,
             "ask" => Mode::Ask,
+            "from-clipboard" => {
+                let which = p.optional_value().unwrap_or_else(|| "clipboard".into());
+                match which.to_str().and_then(Selection::from_arg) {
+                    Some(s) => Mode::FromClipboard(s),
+                    None => {
+                        return Err(arg_error(
+                            "argument --from-clipboard: expected clipboard or primary, after a =",
+                        ));
+                    }
+                }
+            }
             "explain" => Mode::Explain,
             "list" => Mode::List,
             "schema-json" => Mode::SchemaJson,
@@ -224,24 +248,6 @@ fn parse_args() -> Result<Args, i32> {
 
 // ---- Links ------------------------------------------------------------------------
 
-/// The scheme as written (before parsing), lowercased; empty if none.
-fn raw_scheme(s: &str) -> String {
-    let s = s.trim_start_matches(|c: char| c <= ' ');
-    let Some(i) = s.find(':') else {
-        return String::new();
-    };
-    let head = &s[..i];
-    let ok = head.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-        && head
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
-    if ok {
-        head.to_ascii_lowercase()
-    } else {
-        String::new()
-    }
-}
-
 /// `Path.as_uri()` for an absolute path.
 fn file_uri(p: &Path) -> String {
     let mut out = String::from("file://");
@@ -261,13 +267,13 @@ fn split_urls(args: &[OsString]) -> (Vec<Received>, Vec<(String, String)>) {
     let mut bad = Vec::new();
     for a in args {
         let mut link = Received::new(a.clone());
-        if raw_scheme(&link.text).is_empty()
+        if schemes::raw(&link.text).is_empty()
             && !a.is_empty()
             && let Ok(p) = Path::new(a).canonicalize()
         {
             link = Received::new(file_uri(&p).into());
         }
-        if !schemes::accepted(&raw_scheme(&link.text)) {
+        if !schemes::accepted(&schemes::raw(&link.text)) {
             bad.push((link.text, format!("not one of {}", schemes::accepted_list())));
         } else if url::Url::parse(&link.text).is_err() {
             bad.push((link.text, "not a valid link".into()));
@@ -308,17 +314,6 @@ fn cmd_list(targets: &Targets, skipped: &[String], cfg: &Config) -> i32 {
         println!("  skipped {s}");
     }
     0
-}
-
-/// What the browser is given: the link exactly as received, byte for byte.
-/// Only `unwrap = "open"` in the config changes that, and only for a link
-/// that is a known wrapper.
-fn open_url(cfg: &Config, d: &Decision, link: &Received) -> OsString {
-    if cfg.unwrap == Unwrap::Open && d.match_url != link.text {
-        d.match_url.clone().into()
-    } else {
-        link.given.clone()
-    }
 }
 
 /// Arguments as text, for messages and the log.
@@ -437,56 +432,34 @@ fn run() -> i32 {
         return 2;
     }
 
-    let decisions: Vec<Decision> = if urls.is_empty() {
-        vec![decide("", &cfg)]
-    } else {
-        urls.iter().map(|u| decide(&u.text, &cfg)).collect()
+    let mut asked = Asked::new(urls, &cfg);
+    asked
+        .errors
+        .extend(bad.iter().map(|(b, _)| format!("ignored (not a web link): {b}")));
+    let clipboard = match a.mode {
+        Mode::FromClipboard(s) if asked.urls.is_empty() => Some(s),
+        _ => None,
     };
-    let mut open_urls: Vec<OsString> = decisions
-        .iter()
-        .zip(&urls)
-        .map(|(d, u)| open_url(&cfg, d, u))
-        .collect();
-    let mut first = decisions[0].clone();
-    let same =
-        |d: &Decision| d.target == first.target && d.choices == first.choices && d.suggest == first.suggest;
-    if !decisions.iter().all(same) {
-        first = Decision {
-            target: None,
-            choices: None,
-            suggest: first.suggest.clone(),
-            reason: "these links match different rules".into(),
-            match_url: first.match_url.clone(),
-        };
-    }
-    let mut errors = cfg.errors.clone();
-    errors.extend(bad.iter().map(|(b, _)| format!("ignored (not a web link): {b}")));
-    if first.target.is_some() && cleanup::malformed(&open_urls) {
-        // Ask, with the browser it would have opened in selected.
-        first.suggest = first.target.take();
-    }
     trace::mark("decided");
 
     let mut token = TokenEnv::Inherit;
     let mut handover = None;
-    let (chosen, how) = match &first.target {
-        Some(t) if a.mode != Mode::Ask && errors.is_empty() => {
+    let (chosen, how) = match &asked.dec.target {
+        Some(t) if a.mode == Mode::Normal && asked.errors.is_empty() => {
             // Everything is open or found by now: from here, only the log
             // descriptor and exec of the browser (see picker.rs, "ready").
             trace::mark("ready");
-            (Some(t.clone()), first.reason.clone())
+            (Some(t.clone()), asked.dec.reason.clone())
         }
         _ => {
             if a.mode == Mode::Normal && has_display() && !env_set("BROWSER_PICKER_FOREGROUND") {
                 launch::detach();
             }
             let args = picker::PickerArgs {
-                urls: &urls,
-                open: &open_urls,
+                asked: &asked,
+                clipboard,
                 targets: &targets,
                 cfg: &cfg,
-                dec: &first,
-                errors: &errors,
             };
             match picker::run_picker(&args) {
                 Ok(c) => {
@@ -494,18 +467,22 @@ fn run() -> i32 {
                     let chosen = c.map(|p| {
                         token = p.token;
                         handover = p.handover;
-                        if let Some(links) = p.cleaned {
-                            open_urls = links;
+                        asked.open = p.links;
+                        if p.cleaned {
                             how = "picked, link cleaned up";
                         }
                         p.id
                     });
                     (chosen, how.to_string())
                 }
+                Err(e) if clipboard.is_some() => {
+                    eprintln!("browser-picker: picker failed ({e}), so there's no reading the clipboard");
+                    return 1;
+                }
                 Err(e) => {
                     // No display, or the toolkit failed: don't lose the click.
-                    let order = picker_order(&cfg, &targets, first.choices.as_deref());
-                    let chosen = first.suggest.clone().or_else(|| order.first().cloned());
+                    let order = picker_order(&cfg, &targets, asked.dec.choices.as_deref());
+                    let chosen = asked.dec.suggest.clone().or_else(|| order.first().cloned());
                     let shown = chosen.as_deref().map_or("None".to_string(), repr);
                     let how = format!("picker failed ({e}); used {shown}");
                     eprintln!("browser-picker: {how}");
@@ -516,13 +493,13 @@ fn run() -> i32 {
     };
 
     let Some(chosen) = chosen else {
-        log.write(&format!("cancelled {}", repr_list(&lossy(&open_urls))));
+        log.write(&format!("cancelled {}", repr_list(&lossy(&asked.open))));
         return 1;
     };
     let Some(t) = targets.get(&chosen) else {
         return 1;
     };
-    let browser = match launch(t, &open_urls, &token) {
+    let browser = match launch(t, &asked.open, &token) {
         Ok(b) => b,
         Err(e) => {
             drop(handover);
@@ -534,7 +511,7 @@ fn run() -> i32 {
     log.write(&format!(
         "{} ({how}) {}",
         repr(&chosen),
-        repr_list(&lossy(&open_urls))
+        repr_list(&lossy(&asked.open))
     ));
     if let Some(h) = handover {
         h.wait(browser);

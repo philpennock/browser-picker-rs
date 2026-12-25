@@ -89,13 +89,13 @@ non-dumpable process's memory unless you're root or strace has
 `CAP_SYS_PTRACE` (`sudo setcap cap_sys_ptrace+ep "$(command -v strace)"`).
 
 Under Wayland, each test in a headless sway of its own, typing with
-`wtype`:
+`wtype` and copying with `wl-copy` (package `wl-clipboard`):
 
 ```bash
 BROWSER_PICKER_SWAY_TESTS=1 cargo test --test wayland
 ```
 
-They cover keys, clicks, pointer motion, cleaning up a malformed link, both palettes, activation tokens
+They cover keys, clicks, pointer motion, cleaning up a malformed link, copied links, both palettes, activation tokens
 across workspaces, descriptors not leaking into the browser or clipboard
 tool, nothing being opened after start-up, and the link staying off the
 process list while the picker waits.
@@ -114,14 +114,18 @@ src/discover.rs    targets from Local State, profiles.ini and $PATH
 src/config.rs      rules.toml loading and checking (collects every error)
 src/rules.schema.json  what --schema-json prints; by hand, tests compare it
                    with config.rs and browsers.rs
+src/asked.rs       what to do about the links asked for, as a whole
 src/matching.rs    unwrapping, normalising, rule matching
 src/cleanup.rs     what's wrong with a link, and the clean-ups for it
+src/clipboard.rs   what the clipboards hold, and whether that is a link
+src/clipboard/     reading them, under Wayland and on X11
 src/order.rs       picker order, hiding, styles
 src/picker.rs      the window (with src/picker/, the only code that uses FLTK)
 src/picker/        its parts: state (what's shown, keys and clicks), look
                    (palettes, desktop settings), display, icons, text,
                    rows, wl (activation tokens)
 src/activation.rs  Wayland activation tokens, on FLTK's connection
+src/wayland.rs     the libwayland calls that and clipboard/wayland.rs use
 src/dbus.rs        just enough D-Bus to read the desktop's appearance
 src/launch.rs      starting the browser, the log, clipboard, --install, --edit
 src/schemes.rs     the link schemes: which are accepted, which registered
