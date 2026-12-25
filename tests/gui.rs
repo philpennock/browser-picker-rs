@@ -7,7 +7,7 @@
 //! BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --test gui -- --test-threads=1
 //! ```
 //!
-//! Needs `xdotool`; the clipboard test also needs `xclip`, and the slow
+//! Needs `xdotool`; the clipboard tests also need `xclip`, and the slow
 //! window manager test runs an `Xvfb` of its own.
 
 mod common;
@@ -115,6 +115,19 @@ impl Picker {
             display: display.to_string(),
             window,
         }
+    }
+
+    /// Checks that the window has gone and that `want` is on the clipboard,
+    /// and then that copying something else ends the picker.
+    fn check_copied(self, want: &[u8]) {
+        check_clipboard(&self.display, want);
+        let open = xdotool(
+            &self.display,
+            &["search", "--onlyvisible", "--name", "^Open link with"],
+        );
+        assert_eq!(open, "", "the window is still there");
+        let _other = Owner::new(&self.display, "clipboard", &[], b"something else");
+        assert_eq!(self.wait(), 1);
     }
 
     fn key(&self, k: &str) {
@@ -431,34 +444,123 @@ fn mouse_motion_selects_and_click_opens() {
     );
 }
 
+/// What's on the clipboard. Waits a moment for `want`.
+fn check_clipboard(d: &str, want: &[u8]) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let out = Command::new("timeout")
+            .env("DISPLAY", d)
+            .args(["3", "xclip", "-selection", "clipboard", "-o"])
+            .output()
+            .expect("timeout");
+        if out.stdout == want {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "on the clipboard: {:?}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Pickers that stay to hold a clipboard, other than those in `not`.
+fn holders(not: &[u32]) -> Vec<u32> {
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|e| e.unwrap().file_name().to_str()?.parse().ok())
+        .filter(|pid| !not.contains(pid) && common::command_line(*pid) == common::HOLDING)
+        .collect()
+}
+
+/// Whether process `pid` ends within a moment. It isn't our child, so it may
+/// be left as a zombie, which has no command line.
+fn ends(pid: u32) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !common::command_line(pid).is_empty() {
+        if Instant::now() > deadline {
+            // SAFETY: a signal to a process this test started.
+            unsafe { libc_kill(pid as i32, 9) };
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+/// Has a picker copy `link`, and checks that whatever started it is free to
+/// go on. Returns the process that holds the clipboard.
+fn copy_in_background(f: &Fixture, d: &str, link: &OsStr) -> u32 {
+    let before = holders(&[]);
+    let mut c = Command::new(common::BIN);
+    c.env("BROWSER_PICKER_FOREGROUND", "");
+    let p = Picker::open_via(f, d, &["--ask".as_ref(), link], (640, 200), c);
+    p.key("ctrl+c");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let pid = loop {
+        if let [pid] = holders(&before)[..] {
+            break pid;
+        }
+        assert!(Instant::now() < deadline, "nothing holds the clipboard");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    common::check_holding(pid);
+    // Someone may be reading its output to the end.
+    assert_eq!(common::descriptors(pid)[..3], ["/dev/null"; 3]);
+    assert_eq!(p.wait(), 1);
+    pid
+}
+
 #[test]
 fn ctrl_c_copies_and_closes() {
     let Some(d) = display() else { return };
-    if Command::new("xclip").arg("-version").output().is_err() {
-        eprintln!("note: no xclip; skipping");
-        return;
-    }
     let f = Fixture::new();
     let p = Picker::open(&f, &d, &[ODD, "https://example.org/two"]);
-    xdotool(&d, &["key", "ctrl+c"]);
-    assert_eq!(p.wait(), 1);
+    p.key("ctrl+c");
+    p.check_copied(format!("{ODD}\nhttps://example.org/two").as_bytes());
     assert!(f.launched(0).is_empty());
-    let out = Command::new("xclip")
-        .env("DISPLAY", &d)
-        .args(["-selection", "clipboard", "-o"])
-        .output()
-        .unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout),
-        format!("{ODD}\nhttps://example.org/two")
-    );
+    assert!(f.log().contains("copied ["), "{}", f.log());
+}
+
+/// Byte for byte, and with nobody kept waiting. The next copy ends it, so
+/// however often one copies, only one process is left.
+#[test]
+fn a_copied_link_outlives_the_picker_until_the_next_copy() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    let first = copy_in_background(&f, &d, &malformed());
+    check_clipboard(&d, MALFORMED);
+    impatient::ask_and_leave(&d);
+    check_clipboard(&d, MALFORMED); // more than once
+    let second = copy_in_background(&f, &d, UNMATCHED.as_ref());
+    assert!(ends(first), "two pickers hold the clipboard");
+    check_clipboard(&d, UNMATCHED.as_bytes());
+    let _other = Owner::new(&d, "clipboard", &[], b"something else");
+    assert!(ends(second), "stayed after something else was copied");
+}
+
+#[test]
+fn a_copy_ends_with_the_time_limit_or_the_display() {
+    if display().is_none() {
+        return;
+    }
+    let x = Xvfb::start();
+    let f = Fixture::new();
+    let holder = copy_in_background(&f, &x.display, UNMATCHED.as_ref());
+    // SAFETY: the kernel's signal when time's up, to a process of this test.
+    unsafe { libc_kill(holder as i32, 14) };
+    assert!(ends(holder), "stayed when its time was up");
+    let holder = copy_in_background(&f, &x.display, UNMATCHED.as_ref());
+    drop(x);
+    assert!(ends(holder), "stayed when the display went away");
 }
 
 #[test]
 fn nothing_is_acquired_after_start_up() {
     let Some(d) = display() else { return };
-    // Pick a row (browser launched, log written), then copy (a clipboard
-    // tool run), each under strace. Then everything there is to see about a
+    // Pick a row (browser launched, log written), then copy (and hold the
+    // clipboard), each under strace. Then everything there is to see about a
     // malformed link: its text mustn't need a font that isn't loaded yet.
     let tour = [
         "1", "ctrl+l", "ctrl+i", "1", "2", "Down", "space", "ctrl+i", "ctrl+k", "ctrl+k", "2",
@@ -468,7 +570,7 @@ fn nothing_is_acquired_after_start_up() {
     let _p = Owner::new(&d, "primary", &[], DOCS.as_bytes());
     let rules = common::rules_with(&[("hide", r#"["vivaldi/Personal"]"#)]);
     let clipboard = [
-        "ctrl+c", "ctrl+v", "ctrl+k", "1", "ctrl+k", "ctrl+p", "ctrl+i", "Escape", "ctrl+l", "Return",
+        "ctrl+c", "ctrl+v", "ctrl+k", "1", "ctrl+k", "ctrl+i", "Escape", "ctrl+p", "ctrl+l", "Return",
     ];
     let ask = |link: OsString| vec!["--ask".into(), link];
     for (what, args, keys) in [
@@ -482,7 +584,6 @@ fn nothing_is_acquired_after_start_up() {
         let icons = f.home().join(".local/share/icons");
         std::fs::create_dir_all(&icons).unwrap();
         std::fs::copy("docs/picker-light.png", icons.join("no-such-icon.png")).unwrap();
-        common::fake_clipboard_tool(&f, "xclip");
         let log = f.root().join("strace");
         let Some(mut cmd) = common::strace(&log) else {
             return;
@@ -500,18 +601,72 @@ fn nothing_is_acquired_after_start_up() {
         for k in keys {
             p.key(k);
         }
-        let code = p.wait();
-        assert!(code == 0 || code == 1, "{what}: exit {code}");
-        if what == "copy" {
-            common::check_copied(&f, UNMATCHED);
+        match what {
+            "copy" => p.check_copied(UNMATCHED.as_bytes()),
+            "clean and copy" => p.check_copied(b"https://example.org/page"),
+            _ => assert_eq!(p.wait(), 0, "{what}"),
         }
         let trace = std::fs::read_to_string(&log).unwrap();
+        if what == "copy" {
+            common::check_time_limit(&trace);
+        }
         let late = common::acquired_after_ready(&trace);
         assert!(
             late.is_empty(),
             "{what}: acquired after start-up:\n{}",
             late.join("\n")
         );
+    }
+}
+
+/// A program that asks for the clipboard and closes its window at once.
+mod impatient {
+    use std::os::raw::{c_char, c_int, c_uint, c_ulong, c_void};
+
+    type D = *mut c_void;
+
+    #[link(name = "X11")]
+    unsafe extern "C" {
+        fn XOpenDisplay(name: *const c_char) -> D;
+        fn XCloseDisplay(d: D) -> c_int;
+        fn XDefaultRootWindow(d: D) -> c_ulong;
+        fn XCreateSimpleWindow(
+            d: D,
+            parent: c_ulong,
+            x: c_int,
+            y: c_int,
+            w: c_uint,
+            h: c_uint,
+            border_width: c_uint,
+            border: c_ulong,
+            background: c_ulong,
+        ) -> c_ulong;
+        fn XDestroyWindow(d: D, w: c_ulong) -> c_int;
+        fn XInternAtom(d: D, name: *const c_char, only_if_exists: c_int) -> c_ulong;
+        fn XConvertSelection(
+            d: D,
+            selection: c_ulong,
+            target: c_ulong,
+            property: c_ulong,
+            w: c_ulong,
+            time: c_ulong,
+        ) -> c_int;
+    }
+
+    pub fn ask_and_leave(display: &str) {
+        let name = std::ffi::CString::new(display).unwrap();
+        // SAFETY: plain Xlib calls on a connection of our own.
+        unsafe {
+            let d = XOpenDisplay(name.as_ptr());
+            assert!(!d.is_null());
+            let atom = |name: &std::ffi::CStr| XInternAtom(d, name.as_ptr(), 0);
+            let (selection, target) = (atom(c"CLIPBOARD"), atom(c"UTF8_STRING"));
+            let w = XCreateSimpleWindow(d, XDefaultRootWindow(d), 0, 0, 1, 1, 0, 0, 0);
+            // Sent together, so the window has gone before any answer.
+            XConvertSelection(d, selection, target, target, w, 0);
+            XDestroyWindow(d, w);
+            XCloseDisplay(d);
+        }
     }
 }
 
@@ -683,11 +838,10 @@ fn a_cleaned_up_copied_link_can_be_copied_back() {
     let Some(d) = display() else { return };
     let f = Fixture::new();
     let _c = Owner::new(&d, "clipboard", &[], b"example.org/a\n");
-    common::fake_clipboard_tool(&f, "xclip");
     let p = open_clipboard(&f, &d, "--from-clipboard");
     p.key("ctrl+c");
-    assert_eq!(p.wait(), 1);
-    common::check_copied(&f, "https://example.org/a");
+    common::check_holding(p.child.id());
+    p.check_copied(b"https://example.org/a");
 }
 
 /// Whatever is in the clipboards, the picker says what kind of thing it is,
@@ -1132,12 +1286,10 @@ fn clean_up_buttons_work_with_the_mouse() {
 fn a_cleaned_up_link_is_what_ctrl_c_copies() {
     let Some(d) = display() else { return };
     let f = Fixture::new();
-    common::fake_clipboard_tool(&f, "xclip");
     let p = Picker::open(&f, &d, &[malformed()]);
     p.key("ctrl+k");
     p.key("ctrl+c");
-    assert_eq!(p.wait(), 1);
-    common::check_copied(&f, "https://example.org/caf%E9?q=%FF&utm_source=x");
+    p.check_copied(b"https://example.org/caf%E9?q=%FF&utm_source=x");
 }
 
 #[test]

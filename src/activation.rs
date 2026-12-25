@@ -17,7 +17,8 @@
 //! own these calls read from the socket the next time it waits.
 //!
 //! To know which input event the token is for, this listens to the seat's
-//! keyboard and pointer itself: FLTK keeps the serial private.
+//! keyboard and pointer itself: FLTK keeps the serial private. Claiming the
+//! clipboard (`holder::wayland`) takes one too, so it goes through here.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -157,6 +158,9 @@ unsafe extern "C" fn on_global(data: P, registry: P, name: u32, interface: *cons
     let bind = |i| unsafe { bind(registry, name, i) };
     if iface == c"xdg_activation_v1" && st.manager.get().is_null() && version >= 1 {
         st.manager.set(bind(&raw const ACTIVATION_INTERFACE));
+    } else if iface == c"wl_data_device_manager" && st.data_manager.get().is_null() {
+        st.data_manager
+            .set(bind(&raw const wl_data_device_manager_interface));
     } else if iface == c"wl_seat" && st.seat.get().is_null() {
         let seat = bind(&raw const wl_seat_interface);
         st.seat.set(seat);
@@ -179,7 +183,6 @@ unsafe extern "C" fn on_capabilities(data: P, seat: P, caps: u32) {
                 null_mut::<c_void>(),
             );
             wl_proxy_add_listener(p, (&raw const POINTER_LISTENER).cast(), data);
-            st.pointer.set(true);
         }
         if caps & 2 != 0 && !st.keyboard.get() {
             let k = wl_proxy_marshal_flags(
@@ -191,20 +194,24 @@ unsafe extern "C" fn on_capabilities(data: P, seat: P, caps: u32) {
                 null_mut::<c_void>(),
             );
             wl_proxy_add_listener(k, (&raw const KEYBOARD_LISTENER).cast(), data);
-            st.keyboard.set(true);
         }
     }
+    // One that was unplugged and comes back has to be asked for again.
+    st.pointer.set(caps & 1 != 0);
+    st.keyboard.set(caps & 2 != 0);
 }
 
 unsafe extern "C" fn on_keymap(_: P, _: P, _: u32, fd: i32, _: u32) {
     // SAFETY: the keymap descriptor is ours to close; FLTK gets its own.
     unsafe { libc::close(fd) };
 }
-unsafe extern "C" fn on_kb_enter(_: P, _: P, _: u32, _: P, _: P) {}
+unsafe extern "C" fn on_kb_enter(data: P, _: P, serial: u32, _: P, _: P) {
+    state(data).latest.set(serial);
+}
 unsafe extern "C" fn on_kb_leave(_: P, _: P, _: u32, _: P) {}
 unsafe extern "C" fn on_key(data: P, _: P, serial: u32, _: u32, _: u32, pressed: u32) {
     if pressed == 1 {
-        state(data).serial.set(serial);
+        state(data).pressed(serial);
     }
 }
 unsafe extern "C" fn on_modifiers(_: P, _: P, _: u32, _: u32, _: u32, _: u32, _: u32) {}
@@ -213,7 +220,7 @@ unsafe extern "C" fn on_ptr_leave(_: P, _: P, _: u32, _: P) {}
 unsafe extern "C" fn on_motion(_: P, _: P, _: u32, _: i32, _: i32) {}
 unsafe extern "C" fn on_button(data: P, _: P, serial: u32, _: u32, _: u32, pressed: u32) {
     if pressed == 1 {
-        state(data).serial.set(serial);
+        state(data).pressed(serial);
     }
 }
 unsafe extern "C" fn on_axis(_: P, _: P, _: u32, _: u32, _: i32) {}
@@ -253,17 +260,20 @@ pub struct Activation {
     display: P,
     queue: P,
     manager: Cell<P>,
+    data_manager: Cell<P>,
     seat: Cell<P>,
     keyboard: Cell<bool>,
     pointer: Cell<bool>,
     /// Serial of the latest key or button press.
     serial: Cell<u32>,
+    /// The same, or that of the keyboard's focus coming to us since.
+    latest: Cell<u32>,
     token: RefCell<Option<String>>,
 }
 
 impl Activation {
-    /// Binds the activation manager and the seat on FLTK's Wayland
-    /// connection. `None` if the compositor doesn't offer activation.
+    /// Binds the managers there are, and the seat, on FLTK's Wayland
+    /// connection. `None` if that isn't working.
     /// Lives for the rest of the process.
     pub fn connect(display: P) -> Option<&'static Activation> {
         if display.is_null() {
@@ -277,10 +287,12 @@ impl Activation {
                 display,
                 queue,
                 manager: Cell::new(null_mut()),
+                data_manager: Cell::new(null_mut()),
                 seat: Cell::new(null_mut()),
                 keyboard: Cell::new(false),
                 pointer: Cell::new(false),
                 serial: Cell::new(0),
+                latest: Cell::new(0),
                 token: RefCell::new(None),
             }));
             let data = st as *const Activation as P;
@@ -291,7 +303,7 @@ impl Activation {
                     return None;
                 }
             }
-            (!st.manager.get().is_null()).then_some(st)
+            Some(st)
         }
     }
 
@@ -302,9 +314,13 @@ impl Activation {
         unsafe { wl_display_dispatch_queue_pending(self.display, self.queue) };
     }
 
-    /// Presents `token` (from whoever started us) for `surface`.
-    pub fn activate(&self, token: &str, surface: P) {
-        let Ok(t) = CString::new(token) else { return };
+    /// Presents `token` (from whoever started us) for `surface`. Whether
+    /// it could: not every compositor has activation.
+    pub fn activate(&self, token: &str, surface: P) -> bool {
+        let Ok(t) = CString::new(token) else { return false };
+        if self.manager.get().is_null() {
+            return false;
+        }
         // SAFETY: activation.activate on live proxies; flushed so it's sent
         // even if the picker exits straight away.
         unsafe {
@@ -319,11 +335,15 @@ impl Activation {
             );
             wl_display_flush(self.display);
         }
+        true
     }
 
     /// A new token for the latest key press or click in `surface`, to hand
     /// to the browser. `None` if the compositor doesn't answer.
     pub fn new_token(&self, surface: P) -> Option<String> {
+        if self.manager.get().is_null() {
+            return None;
+        }
         // SAFETY: requests on live proxies; the token proxy is destroyed
         // before returning, and its listener data lives forever.
         unsafe {
@@ -357,4 +377,36 @@ impl Activation {
             self.token.borrow_mut().take()
         }
     }
+
+    fn pressed(&self, serial: u32) {
+        self.serial.set(serial);
+        self.latest.set(serial);
+    }
+
+    /// What it takes to claim the clipboard. `None` without a clipboard to
+    /// claim, or an event to claim it for.
+    pub fn for_copying(&self) -> Option<ForCopying> {
+        // SAFETY: catches up on input this queue hasn't seen yet.
+        if unsafe { wl_display_roundtrip_queue(self.display, self.queue) } < 0 {
+            return None;
+        }
+        let c = ForCopying {
+            display: self.display,
+            queue: self.queue,
+            manager: self.data_manager.get(),
+            seat: self.seat.get(),
+            serial: self.latest.get(),
+        };
+        (!c.manager.is_null() && !c.seat.is_null() && c.serial != 0).then_some(c)
+    }
+}
+
+/// Live objects, whose events come on `queue`.
+pub struct ForCopying {
+    pub display: P,
+    pub queue: P,
+    /// The `wl_data_device_manager`.
+    pub manager: P,
+    pub seat: P,
+    pub serial: u32,
 }

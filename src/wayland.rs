@@ -1,5 +1,5 @@
-//! What we use of libwayland-client, declared by hand, for `activation` and
-//! `wl_clipboard`. FLTK links the library already.
+//! What we use of libwayland-client, declared by hand, for `activation`,
+//! `clipboard` and `holder`. FLTK links the library already.
 
 use std::ffi::{c_char, c_int, c_void};
 
@@ -42,10 +42,13 @@ unsafe extern "C" {
     pub static wl_pointer_interface: WlInterface;
     pub static wl_data_device_manager_interface: WlInterface;
     pub static wl_data_device_interface: WlInterface;
+    pub static wl_data_source_interface: WlInterface;
 
     pub fn wl_display_create_queue(d: *mut c_void) -> *mut c_void;
     pub fn wl_display_roundtrip_queue(d: *mut c_void, q: *mut c_void) -> c_int;
     pub fn wl_display_dispatch_queue_pending(d: *mut c_void, q: *mut c_void) -> c_int;
+    pub fn wl_display_dispatch_queue(d: *mut c_void, q: *mut c_void) -> c_int;
+    pub fn wl_display_get_fd(d: *mut c_void) -> c_int;
     pub fn wl_display_flush(d: *mut c_void) -> c_int;
     pub fn wl_proxy_create_wrapper(p: *mut c_void) -> *mut c_void;
     pub fn wl_proxy_wrapper_destroy(p: *mut c_void);

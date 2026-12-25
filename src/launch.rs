@@ -8,7 +8,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::browsers::LOG_MAX_BYTES;
 use crate::config::Config;
@@ -57,7 +57,7 @@ pub enum TokenEnv {
 static DEV_NULL: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
 
 /// Opens what launching will need, so launching itself opens nothing:
-/// `/dev/null`, kept for the browser's (and clipboard tools') stdio.
+/// `/dev/null`, kept for our own and the browser's stdio.
 pub fn prepare() {
     if let Ok(f) = std::fs::File::options().read(true).write(true).open("/dev/null") {
         let _ = DEV_NULL.set(f);
@@ -73,6 +73,17 @@ fn null() -> Stdio {
         .map_or_else(Stdio::null, Stdio::from)
 }
 
+/// Puts the standard descriptors in `which` on `/dev/null`.
+pub fn stdio_to_null(which: std::ops::Range<i32>) {
+    use std::os::fd::AsRawFd;
+    if let Some(null) = DEV_NULL.get() {
+        for fd in which {
+            // SAFETY: dup2 onto a standard descriptor.
+            unsafe { libc::dup2(null.as_raw_fd(), fd) };
+        }
+    }
+}
+
 /// Lets whatever started us finish now, not once someone has picked. A
 /// launcher that waits for its handler (xdg-open does, outside GNOME and
 /// KDE) holds the link on its own command line while it waits, where any
@@ -86,18 +97,12 @@ pub fn detach() {
     // the parent leaves with _exit, skipping nothing it needs.
     match unsafe { libc::fork() } {
         0 => {
-            if let Some(null) = DEV_NULL.get() {
-                use std::os::fd::AsRawFd;
-                // SAFETY: dup2 onto the standard descriptors.
-                unsafe {
-                    libc::dup2(null.as_raw_fd(), 0);
-                    libc::dup2(null.as_raw_fd(), 1);
-                    let mut st: libc::stat = std::mem::zeroed();
-                    if libc::fstat(2, &mut st) == 0 && st.st_mode & libc::S_IFMT == libc::S_IFIFO {
-                        libc::dup2(null.as_raw_fd(), 2);
-                    }
-                }
-            }
+            // SAFETY: fstat fills in the struct.
+            let pipe = unsafe {
+                let mut st: libc::stat = std::mem::zeroed();
+                libc::fstat(2, &mut st) == 0 && st.st_mode & libc::S_IFMT == libc::S_IFIFO
+            };
+            stdio_to_null(if pipe { 0..3 } else { 0..2 });
         }
         -1 => {} // can't: carry on in the foreground
         _ => unsafe { libc::_exit(0) },
@@ -244,66 +249,6 @@ impl Log {
             let _ = writeln!(f, "{} {msg}", timestamp());
         }
     }
-}
-
-/// A clipboard tool found on `$PATH`.
-pub struct ClipboardTool {
-    exe: PathBuf,
-    args: &'static [&'static str],
-}
-
-/// The clipboard tools present, best first: wl-copy (on Wayland), xclip,
-/// xsel. Looked up once, ahead of time, so copying needn't search `$PATH`.
-pub fn clipboard_tools() -> Vec<ClipboardTool> {
-    let mut cands: Vec<(&str, &'static [&'static str])> = vec![];
-    if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) {
-        cands.push(("wl-copy", &[]));
-    }
-    cands.push(("xclip", &["-selection", "clipboard"]));
-    cands.push(("xsel", &["--clipboard", "--input"]));
-    cands
-        .into_iter()
-        .filter_map(|(name, args)| {
-            Some(ClipboardTool {
-                exe: which(name)?,
-                args,
-            })
-        })
-        .collect()
-}
-
-/// Copies through the first of `tools` that works, so the text outlives
-/// this process.
-pub fn copy_external(tools: &[ClipboardTool], text: &[u8]) -> bool {
-    for t in tools {
-        let mut cmd = Command::new(&t.exe);
-        cmd.args(t.args)
-            .stdin(Stdio::piped())
-            .stdout(null())
-            .stderr(null());
-        no_inherited_fds(&mut cmd);
-        let child = cmd.spawn();
-        let Ok(mut child) = child else { continue };
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(text);
-        }
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(s)) => break Some(s),
-                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break None;
-                }
-            }
-        };
-        if status.is_some_and(|s| s.success()) {
-            return true;
-        }
-    }
-    false
 }
 
 /// Our two desktop entries, by the name that windows carry too: that is how

@@ -13,13 +13,7 @@ unsafe extern "C" {
     fn XOpenDisplay(name: *const c_char) -> *mut c_void;
     fn XDefaultRootWindow(d: *mut c_void) -> c_ulong;
     fn XInternAtom(d: *mut c_void, name: *const c_char, only_if_exists: c_int) -> c_ulong;
-    fn XSendEvent(
-        d: *mut c_void,
-        w: c_ulong,
-        propagate: c_int,
-        mask: c_long,
-        ev: *mut XClientMessageEvent,
-    ) -> c_int;
+    fn XSendEvent(d: *mut c_void, w: c_ulong, propagate: c_int, mask: c_long, ev: *mut c_void) -> c_int;
     fn XRaiseWindow(d: *mut c_void, w: c_ulong) -> c_int;
     fn XSetInputFocus(d: *mut c_void, w: c_ulong, revert_to: c_int, time: c_ulong) -> c_int;
     fn XFlush(d: *mut c_void) -> c_int;
@@ -31,6 +25,8 @@ unsafe extern "C" {
     /// if it's already set, so opening it here turns a missing display into
     /// an error we can handle rather than FLTK's fatal exit.
     static mut fl_display: *mut c_void;
+    /// The server's time at the last key press or click.
+    static mut fl_event_time: c_ulong;
 }
 
 /// An `XClientMessageEvent`, padded to the size of an `XEvent`.
@@ -153,6 +149,11 @@ pub fn x_display() -> *mut c_void {
     unsafe { fl_display }
 }
 
+pub fn x_event_time() -> c_ulong {
+    // SAFETY: as above; only FLTK's event loop writes it, on this thread.
+    unsafe { fl_event_time }
+}
+
 /// `_NET_WM_STATE_ABOVE`, as Tk's `-topmost` does.
 pub fn x11_set_on_top(xid: c_ulong) {
     let d = x_display();
@@ -178,7 +179,7 @@ pub fn x11_set_on_top(xid: c_ulong) {
             _pad: [0; 12],
         };
         let mask = (1 << 19) | (1 << 20); // SubstructureNotify | SubstructureRedirect
-        XSendEvent(d, XDefaultRootWindow(d), 0, mask, &mut ev);
+        XSendEvent(d, XDefaultRootWindow(d), 0, mask, (&raw mut ev).cast());
         XFlush(d);
     }
 }

@@ -17,7 +17,7 @@ mod wl;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString, c_ulong};
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::OsStringExt;
 use std::process::Child;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -33,10 +33,13 @@ use crate::clipboard::{self, Clipboards, Held, Selection};
 use crate::colour;
 use crate::config::Config;
 use crate::discover::Targets;
-use crate::launch::{ClipboardTool, TokenEnv, clipboard_tools, copy_external};
+use crate::holder::{self, Owner};
+use crate::launch::TokenEnv;
 use crate::order::{picker_order, style_for};
 use crate::trace;
-use display::{Backend, FOCUS_TRIES, init_display, x11_raise_and_focus, x11_set_on_top};
+use display::{
+    Backend, FOCUS_TRIES, init_display, x_display, x_event_time, x11_raise_and_focus, x11_set_on_top,
+};
 use icons::load_icon;
 use look::{
     Knobs, Palette, apply_text_scale, ask_desktop, choose_palette, choose_palette_from, col, desktop_answer,
@@ -59,6 +62,14 @@ pub struct PickerArgs<'a> {
     pub app_id: &'static str,
     pub targets: &'a Targets,
     pub cfg: &'a Config,
+}
+
+/// How it ended, the window being gone unless there's a `Handover`.
+pub enum End {
+    Cancelled,
+    Picked(Picked),
+    /// The links are on the clipboard, for as long as this is served.
+    Copied(Box<dyn Owner>),
 }
 
 /// The picked target, and what to tell its browser about activation.
@@ -176,6 +187,20 @@ fn clipboards(backend: Backend) -> Result<Box<dyn Clipboards>, String> {
     }
 }
 
+/// Puts `text` on the clipboard, if the desktop lets us.
+#[cfg_attr(not(feature = "wayland"), allow(unused_variables))]
+fn claim(backend: Backend, wl: &Wl, text: Vec<u8>) -> Option<Box<dyn Owner>> {
+    #[cfg(feature = "wayland")]
+    if backend == Backend::Wayland {
+        return Some(Box::new(holder::wayland::Owner::claim(wl.activation?, text)?));
+    }
+    Some(Box::new(holder::x11::Owner::claim(
+        x_display(),
+        x_event_time(),
+        text,
+    )?))
+}
+
 /// Gives the window the size the state asks for, which can draw it at once:
 /// don't hold the state borrowed. On X11 it also moves up if it
 /// would now reach below the work area (`bottom`); under Wayland that's the
@@ -185,9 +210,9 @@ fn fit(win: &mut Window, (w, h): (i32, i32), bottom: Option<i32>) {
     win.resize(win.x(), y, w, h);
 }
 
-/// Shows the picker and returns the choice, or `None` if it was cancelled.
-/// `Err` if the window couldn't be shown at all.
-pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
+/// Shows the picker and returns what came of it. `Err` if the window
+/// couldn't be shown at all.
+pub fn run_picker(a: &PickerArgs) -> Result<End, String> {
     let asked = Instant::now();
     let knobs = Knobs::from_env();
     let desktop = ask_desktop(&knobs);
@@ -247,9 +272,8 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
         win.draw(move |w| state.borrow().draw(w.w(), w.h()));
     }
 
-    let result: Rc<RefCell<Option<Picked>>> = Rc::default();
+    let result: Rc<RefCell<Option<End>>> = Rc::default();
     let wl = Rc::new(RefCell::new(Wl::default()));
-    let clipboard: Rc<RefCell<Vec<ClipboardTool>>> = Rc::default();
     // For the loop below to do.
     let read: Rc<Cell<bool>> = Rc::default();
     let switched: Rc<Cell<bool>> = Rc::default();
@@ -258,7 +282,6 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
         let state = state.clone();
         let result = result.clone();
         let wl = wl.clone();
-        let clipboard = clipboard.clone();
         let (read, switched, has_focus) = (read.clone(), switched.clone(), has_focus.clone());
         win.handle(move |w, ev| {
             #[cfg(feature = "wayland")]
@@ -314,13 +337,13 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
                     let token = wl.borrow().token_for(w);
                     trace::mark("activation token");
                     let stay = matches!(token, TokenEnv::Token(_));
-                    *result.borrow_mut() = Some(Picked {
+                    *result.borrow_mut() = Some(End::Picked(Picked {
                         id: st.target(i).to_string(),
                         token,
                         links: st.links().to_vec(),
                         cleaned: st.cleaned(),
                         handover: None,
-                    });
+                    }));
                     if stay {
                         st.set_opening(i);
                     }
@@ -337,12 +360,12 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
                     if text.is_empty() {
                         return true;
                     }
-                    if copy_external(&clipboard.borrow(), text.as_bytes()) {
+                    if let Some(owner) = claim(backend, &wl.borrow(), text.into_vec()) {
+                        *result.borrow_mut() = Some(End::Copied(owner));
                         drop(st);
                         w.hide();
                     } else {
-                        app::copy(&text.to_string_lossy());
-                        st.note_copied();
+                        st.note_not_copied();
                         let size = st.size();
                         drop(st);
                         fit(w, size, bottom);
@@ -376,14 +399,13 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
     app::flush();
     trace::mark("first frame");
     if trace::exit_after_first_frame() {
-        return Ok(None);
+        return Ok(End::Cancelled);
     }
     #[cfg(feature = "wayland")]
     if backend == Backend::Wayland {
         *wl.borrow_mut() = wayland_activation(&win);
         trace::mark("activation ready");
     }
-    *clipboard.borrow_mut() = clipboard_tools();
     // From here on the picker only uses what it already has: open
     // descriptors (display, D-Bus socket, log file) and fork/exec of paths
     // found at start-up. A sandbox (pledge and unveil, Landlock and seccomp)
@@ -442,13 +464,13 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
     } else {
         while win.shown() && result.borrow().is_none() && app::wait() {}
     }
-    let mut picked = result.borrow_mut().take();
-    if let Some(p) = &mut picked
+    let mut end = result.borrow_mut().take().unwrap_or(End::Cancelled);
+    if let End::Picked(p) = &mut end
         && win.shown()
     {
         p.handover = Some(Handover(win));
     }
-    Ok(picked)
+    Ok(end)
 }
 
 /// Prints `summary`, and shows it with `detail` in a dialog if there's a

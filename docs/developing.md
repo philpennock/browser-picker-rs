@@ -95,10 +95,11 @@ Under Wayland, each test in a headless sway of its own, typing with
 BROWSER_PICKER_SWAY_TESTS=1 cargo test --test wayland
 ```
 
-They cover keys, clicks, pointer motion, cleaning up a malformed link, copied links, both palettes, activation tokens
-across workspaces, descriptors not leaking into the browser or clipboard
-tool, nothing being opened after start-up, and the link staying off the
-process list while the picker waits.
+They cover keys, clicks, pointer motion, cleaning up a malformed link,
+copied links, both palettes, activation tokens across workspaces,
+descriptors not leaking into the browser, the process that holds the
+clipboard and what ends it, nothing being opened after start-up, and the
+link staying off the process list while the picker waits.
 
 ## Timing start-up
 
@@ -119,15 +120,18 @@ src/matching.rs    unwrapping, normalising, rule matching
 src/cleanup.rs     what's wrong with a link, and the clean-ups for it
 src/clipboard.rs   what the clipboards hold, and whether that is a link
 src/clipboard/     reading them, under Wayland and on X11
+src/holder.rs      keeping a copied link on the clipboard after the window
+                   closes; src/holder/ claims it, under Wayland and on X11
 src/order.rs       picker order, hiding, styles
 src/picker.rs      the window (with src/picker/, the only code that uses FLTK)
 src/picker/        its parts: state (what's shown, keys and clicks), look
                    (palettes, desktop settings), display, icons, text,
                    rows, wl (activation tokens)
-src/activation.rs  Wayland activation tokens, on FLTK's connection
-src/wayland.rs     the libwayland calls that and clipboard/wayland.rs use
+src/activation.rs  Wayland activation tokens and input serials, on FLTK's
+                   connection
+src/wayland.rs     the libwayland calls that all of these use
 src/dbus.rs        just enough D-Bus to read the desktop's appearance
-src/launch.rs      starting the browser, the log, clipboard, --install, --edit
+src/launch.rs      starting the browser, the log, --install, --edit
 src/schemes.rs     the link schemes: which are accepted, which registered
 src/urlpattern.rs  url patterns, split into scheme, host, port and path
 src/fnmatch.rs     shell-style globs, for each of those parts and more

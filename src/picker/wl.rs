@@ -55,11 +55,8 @@ pub fn wayland_activation(win: &Window) -> Wl {
         return Wl::default();
     };
     let inbound = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
-    if !inbound.is_empty() {
-        a.activate(&inbound, wl_surface(win));
-    }
     Wl {
         activation: Some(a),
-        used_token: !inbound.is_empty(),
+        used_token: !inbound.is_empty() && a.activate(&inbound, wl_surface(win)),
     }
 }

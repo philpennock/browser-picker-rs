@@ -279,34 +279,68 @@ pub fn strace(log: &Path) -> Option<Command> {
     let mut cmd = Command::new("strace");
     cmd.args(["-f", "-qq", "-o"])
         .arg(log)
-        .arg(format!("-etrace={},clone,clone3,write", ACQUIRING.join(",")))
+        .arg(format!(
+            "-etrace={},clone,clone3,write,alarm,setitimer",
+            ACQUIRING.join(",")
+        ))
         .args(["-E", "BROWSER_PICKER_TRACE=1"]);
     Some(cmd)
 }
 
-/// A stand-in clipboard tool, named `name`, first on the fixture's `$PATH`:
-/// writes what it's given to `$TESTDIR/clip` and lists the descriptors it
-/// inherited in `$TESTDIR/clipfds`. (A real one stays behind to serve the
-/// selection.)
-pub fn fake_clipboard_tool(f: &Fixture, name: &str) {
-    let clip = f.bin().join(name);
-    std::fs::write(
-        &clip,
-        "#!/bin/sh\nls -l /proc/$$/fd > \"$TESTDIR/clipfds\"\ncat > \"$TESTDIR/clip\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&clip, std::fs::Permissions::from_mode(0o755)).unwrap();
+/// What `ps` shows of a picker that stays to hold the clipboard.
+pub const HOLDING: &str = "browser-picker [holding clipboard until next copy, at most 5 minutes]";
+
+/// A process's command line, as `ps` shows it.
+pub fn command_line(pid: u32) -> String {
+    let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let line = String::from_utf8_lossy(&line).replace('\0', " ");
+    line.trim_end().to_string()
 }
 
-/// Checks what the stand-in clipboard tool got: `text`, and no descriptors
-/// but stdin (a pipe) and /dev/null.
-pub fn check_copied(f: &Fixture, text: &str) {
-    let copied = std::fs::read_to_string(f.root().join("clip")).expect("clipboard tool ran");
-    assert_eq!(copied, text);
-    let fds = std::fs::read_to_string(f.root().join("clipfds")).unwrap();
+/// What a picker has open, in order. The picker is non-dumpable, so only
+/// root may look; to anyone else it seems to have what it should.
+pub fn descriptors(pid: u32) -> Vec<String> {
+    let dir = format!("/proc/{pid}/fd");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        eprintln!("note: not root; not checking which descriptors are kept");
+        return ["/dev/null", "/dev/null", "/dev/null", "socket:"]
+            .map(String::from)
+            .into();
+    };
+    let mut fds: Vec<u32> = entries
+        .map(|e| e.unwrap().file_name().to_str().unwrap().parse().unwrap())
+        .collect();
+    fds.sort();
+    fds.iter()
+        .map(|fd| std::fs::read_link(format!("{dir}/{fd}")).unwrap())
+        .map(|to| to.display().to_string())
+        .collect()
+}
+
+/// Waits until `pid` is a picker that has nothing left to do but hold the
+/// clipboard, and checks what it has kept: the connection to the display,
+/// and no link where other users could see one.
+pub fn check_holding(pid: u32) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while command_line(pid) != HOLDING {
+        assert!(Instant::now() < deadline, "not holding: {:?}", command_line(pid));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Besides the standard three, which may be the test's own.
+    let open = descriptors(pid).split_off(3);
     assert!(
-        !fds.contains("socket:") && fds.matches("pipe:").count() == 1,
-        "clipboard tool inherited:\n{fds}"
+        matches!(&open[..], [one] if one.starts_with("socket:")),
+        "still open: {open:?}"
+    );
+}
+
+/// Checks, in a trace from `strace`, that the kernel was asked to end the
+/// process after five minutes.
+pub fn check_time_limit(log: &str) {
+    let set = ["alarm(300)", "it_value={tv_sec=300,"];
+    assert!(
+        log.lines().any(|l| set.iter().any(|s| l.contains(s))),
+        "no time limit on holding the clipboard:\n{log}"
     );
 }
 

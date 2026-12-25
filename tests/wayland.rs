@@ -245,6 +245,22 @@ impl Sway {
         child
     }
 
+    /// What's on the clipboard. Waits a moment for `want`.
+    fn check_clipboard(&self, want: &[u8]) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let mut paste = self.command("timeout");
+            paste.args(["3", "wl-paste", "--no-newline"]);
+            let got = paste.output().expect("timeout").stdout;
+            if got == want {
+                return;
+            }
+            let got = String::from_utf8_lossy(&got);
+            assert!(Instant::now() < deadline, "on the clipboard: {got:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// The picker, asking about the clipboard, with what it says on stderr
     /// in the file `said` in the fixture.
     fn clipboard_picker(&self, f: &Fixture, mut c: Command, option: &str) -> Child {
@@ -455,7 +471,6 @@ fn nothing_is_acquired_after_start_up_on_wayland() {
     ] {
         let Some(sway) = Sway::start() else { return };
         let f = Fixture::new();
-        common::fake_clipboard_tool(&f, "wl-copy");
         let log = f.root().join("strace");
         let Some(mut cmd) = common::strace(&log) else {
             return;
@@ -468,12 +483,17 @@ fn nothing_is_acquired_after_start_up_on_wayland() {
         };
         let picker = sway.picker_via(&f, &[], cmd, link);
         sway.keys(keys);
-        let code = wait_exit(picker);
-        assert!(code == 0 || code == 1, "{what}: exit {code}");
         if what == "copy" {
-            common::check_copied(&f, "https://example.org/page");
+            sway.check_clipboard(b"https://example.org/page");
+            let _other = sway.copy(&[], b"something else");
+            assert_eq!(wait_exit(picker), 1);
+        } else {
+            assert_eq!(wait_exit(picker), 0, "{what}");
         }
         let trace = std::fs::read_to_string(&log).unwrap();
+        if what == "copy" {
+            common::check_time_limit(&trace);
+        }
         let late = common::acquired_after_ready(&trace);
         assert!(
             late.is_empty(),
@@ -481,6 +501,58 @@ fn nothing_is_acquired_after_start_up_on_wayland() {
             late.join("\n")
         );
     }
+}
+
+/// As tests/gui.rs has it on X11, where the process that stays behind can
+/// be told from other tests' ones. Here it's the one that was started.
+#[test]
+fn a_copied_link_outlives_the_window_on_wayland() {
+    let Some(sway) = Sway::start() else { return };
+    let f = Fixture::new();
+    let open = |link| sway.picker_via(&f, &[], sway.command(common::BIN), OsStr::from_bytes(link));
+    let copy = |link| {
+        let picker = open(link);
+        sway.keys(&["ctrl+c"]);
+        common::check_holding(picker.id());
+        sway.check_clipboard(link);
+        picker
+    };
+    let first = copy(MALFORMED);
+    sway.check_clipboard(MALFORMED); // more than once
+    let second = copy(b"https://example.org/two");
+    assert_eq!(wait_exit(first), 1, "two pickers hold the clipboard");
+    let other = sway.copy(&[], b"something else");
+    assert_eq!(wait_exit(second), 1);
+    drop(other);
+
+    let third = copy(b"https://example.org/three");
+    // SAFETY: the kernel's signal when time's up, to a process of this test.
+    unsafe { libc::kill(third.id() as i32, libc::SIGALRM) };
+    assert_eq!(wait_exit(third), 0);
+
+    let fourth = copy(b"https://example.org/four");
+    drop(sway);
+    assert_eq!(wait_exit(fourth), 1, "stayed when the compositor went away");
+}
+
+/// A program that asks for the clipboard and then reads nothing.
+#[test]
+fn a_paste_that_never_finishes_does_not_stop_the_others() {
+    let Some(sway) = Sway::start() else { return };
+    let f = Fixture::new();
+    // More than fits in the two pipes on the way to wl-paste's reader.
+    let long = [&b"https://example.org/"[..], &vec![b'a'; 100_000]].concat();
+    let link = OsStr::from_bytes(&long);
+    let args = ["--ask".as_ref(), link, link, link];
+    let picker = sway.picker_with(&f, &[], sway.command(common::BIN), &args);
+    sway.keys(&["ctrl+c"]);
+    common::check_holding(picker.id());
+    let stuck = sway.command("wl-paste").stdout(Stdio::piped()).spawn().unwrap();
+    let _stuck = Stopped(stuck);
+    std::thread::sleep(Duration::from_millis(200));
+    sway.check_clipboard(&[&long[..]; 3].join(&b'\n'));
+    let _other = sway.copy(&[], b"something else");
+    assert_eq!(wait_exit(picker), 1);
 }
 
 const MALFORMED: &[u8] = b"https://example.org/caf\xe9?q=\xff";
@@ -649,7 +721,7 @@ fn activation_probe() {
     win.end();
     win.show();
     win.wait_for_expose();
-    let a = activation::Activation::connect(app::display()).expect("no xdg-activation");
+    let a = activation::Activation::connect(app::display()).expect("no Wayland connection");
     // SAFETY: the window is shown.
     let surface = unsafe { resolve_raw_handle(win.raw_handle()) };
     println!("probe ready");

@@ -17,20 +17,20 @@ type Window = c_ulong;
 
 /// An `XSelectionEvent`, padded to the size of an `XEvent`.
 #[repr(C)]
-struct SelectionEvent {
-    type_: c_int,
-    serial: c_ulong,
-    send_event: c_int,
-    display: D,
-    requestor: Window,
-    selection: Atom,
-    target: Atom,
-    property: Atom,
-    time: c_ulong,
-    _pad: [c_long; 15],
+pub struct SelectionEvent {
+    pub type_: c_int,
+    pub serial: c_ulong,
+    pub send_event: c_int,
+    pub display: D,
+    pub requestor: Window,
+    pub selection: Atom,
+    pub target: Atom,
+    pub property: Atom,
+    pub time: c_ulong,
+    pub _pad: [c_long; 15],
 }
 
-const SELECTION_NOTIFY: c_int = 31;
+pub const SELECTION_NOTIFY: c_int = 31;
 
 #[link(name = "X11")]
 unsafe extern "C" {
@@ -59,7 +59,7 @@ unsafe extern "C" {
         time: c_ulong,
     ) -> c_int;
     fn XPending(d: D) -> c_int;
-    fn XNextEvent(d: D, ev: *mut SelectionEvent) -> c_int;
+    fn XNextEvent(d: D, ev: *mut c_void) -> c_int;
     fn XGetWindowProperty(
         d: D,
         w: Window,
@@ -259,7 +259,7 @@ impl Clipboards for Reader {
         while unsafe { XPending(self.display) } > 0 {
             let ev = unsafe {
                 let mut ev: SelectionEvent = std::mem::zeroed();
-                XNextEvent(self.display, &mut ev);
+                XNextEvent(self.display, (&raw mut ev).cast());
                 ev
             };
             if ev.type_ != SELECTION_NOTIFY {

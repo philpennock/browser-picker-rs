@@ -108,9 +108,10 @@ id: find windows with
 and check the result is non-empty.
 
 **"picker didn't exit" under strace.** `strace -f` waits for every traced
-descendant. Real `xclip` forks a child that stays to serve the selection,
-so the tests use `common::fake_clipboard_tool` instead. Any new helper
-program a test runs under strace must exit promptly.
+descendant, and after Ctrl+C the picker stays to hold the clipboard, for up
+to five minutes. Copy something else to end it, as `check_copied` in
+`tests/gui.rs` does. Any new helper program a test runs under strace must
+exit promptly.
 
 **Strace parsing that passes or fails by chance.** `strace -f -o` pads
 pids (`"%-5d "`), so a 4-digit pid is followed by two spaces. The parser

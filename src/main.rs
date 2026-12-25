@@ -37,6 +37,7 @@ mod config;
 mod dbus;
 mod discover;
 mod fnmatch;
+mod holder;
 mod launch;
 mod matching;
 mod order;
@@ -60,6 +61,7 @@ use crate::discover::{Targets, discover_targets};
 use crate::launch::{Log, TokenEnv, config_path, launch};
 use crate::matching::{Received, decide, normalise};
 use crate::order::{picker_order, style_for};
+use crate::picker::End;
 use crate::quote::{printable, repr, repr_list, shell_join, str_value};
 
 // ---- Command line ---------------------------------------------------------------
@@ -467,18 +469,21 @@ fn run() -> i32 {
                 cfg: &cfg,
             };
             match picker::run_picker(&args) {
-                Ok(c) => {
-                    let mut how = "picked";
-                    let chosen = c.map(|p| {
-                        token = p.token;
-                        handover = p.handover;
-                        asked.open = p.links;
-                        if p.cleaned {
-                            how = "picked, link cleaned up";
-                        }
-                        p.id
-                    });
-                    (chosen, how.to_string())
+                Ok(End::Picked(p)) => {
+                    token = p.token;
+                    handover = p.handover;
+                    asked.open = p.links;
+                    let how = if p.cleaned {
+                        "picked, link cleaned up"
+                    } else {
+                        "picked"
+                    };
+                    (Some(p.id), how.to_string())
+                }
+                Ok(End::Cancelled) => (None, String::new()),
+                Ok(End::Copied(owner)) => {
+                    log.write(&format!("copied {}", repr_list(&lossy(&asked.open))));
+                    holder::hold(owner, 1, env_set("BROWSER_PICKER_FOREGROUND"));
                 }
                 Err(e) if clipboard.is_some() => {
                     eprintln!("browser-picker: picker failed ({e}), so there's no reading the clipboard");

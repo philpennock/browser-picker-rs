@@ -197,8 +197,16 @@ With no link, the chosen browser opens a new tab or window.
 When it's going to ask, `browser-picker` returns at once (status 0) and
 the picker carries on by itself, so whatever started it isn't left
 waiting with the link on its command line. `--ask` stays in the
-foreground and exits 1 if you cancel, as does normal use with
-`BROWSER_PICKER_FOREGROUND=1`.
+foreground and exits 1 if you cancel or copy the link instead, as does
+normal use with `BROWSER_PICKER_FOREGROUND=1`.
+
+After Ctrl+C the window closes, and a small process stays to keep the link
+on the clipboard: on Linux, copied text lives in the program that copied
+it. It goes as soon as you copy something else, and after five minutes at
+most; some desktops, GNOME among them, keep the link even then. `ps`
+shows it as `browser-picker [holding clipboard until next copy, at most 5
+minutes]`. (With `BROWSER_PICKER_FOREGROUND=1` it's the picker itself that
+stays.)
 
 ### Links from the clipboard
 
@@ -346,7 +354,7 @@ treats them carefully:
   be stalled: the worst a broken or hostile bus can do is leave the picker
   in light mode.
 - **Ready for a sandbox.** Everything the picker needs (the log file, the
-  bus socket, the browser and clipboard programs) is found and opened
+  bus socket, the browsers) is found and opened
   before the window is drawn. After that it uses only what it holds and
   starts programs it already found. That is the point where OpenBSD's
   `pledge` and `unveil`, or Landlock and seccomp on Linux, could take
@@ -380,10 +388,8 @@ questions without a log.
   logind, which need a `gid=` exemption, and GNOME is reported not to
   work with it. Apps in a Flatpak sandbox see only their own
   processes either way.
-- Ctrl+C copies with `wl-copy`, `xclip` or `xsel` if one is installed, so
-  the copy outlives the picker; without one the link stays on the
-  clipboard only while the window is open, and the picker says so.
-
+- A link you copy with Ctrl+C can be read by whatever can read your
+  clipboard, clipboard histories included.
 - With `--from-clipboard`, a password that reads like a web address
   (`word.example/word`) is taken for one and shown, unless your password
   manager marked it.

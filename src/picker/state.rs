@@ -48,7 +48,7 @@ const WARNING: &str = "Warning: ";
 const FIXED: &str = "Cleaned up: ";
 const NO_LINK: &str = "(no link: just open the browser)";
 const NO_BROWSERS: &str = "No browsers found. Check BROWSERS in src/browsers.rs.";
-const COPIED_NOTE: &str = "Copied, but the clipboard only keeps it while this window is open (install wl-copy, xclip or xsel to fix).";
+const NOT_COPIED: &str = "Not copied: the desktop refused. Try Ctrl+C again.";
 const NOT_OPENED: &str = "Not opened yet: clean it up, or press Ctrl+Enter to open it as it is.";
 const CLEANED: &str = "This is the link cleaned up, as it will be opened.";
 const NOT_OPENABLE: &str = "Not opened: it needs https:// in front (Ctrl+K).";
@@ -421,9 +421,9 @@ impl State {
         self.opening
     }
 
-    /// Says that a copy will only last as long as the window.
-    pub fn note_copied(&mut self) {
-        self.note = Some(COPIED_NOTE);
+    /// Says that copying didn't work.
+    pub fn note_not_copied(&mut self) {
+        self.note = Some(NOT_COPIED);
         self.compose();
     }
 
@@ -1122,7 +1122,7 @@ mod tests {
             NOTHING_HERE,
             USE_CLIPBOARD,
             USE_PRIMARY,
-            COPIED_NOTE,
+            NOT_COPIED,
             MATCHED_AS,
             WARNING,
             FIXED,

@@ -36,7 +36,7 @@ Agents have a step-by-step procedure in
 ### Everything acquired before "ready"
 
 Start-up finds and opens everything the program will need (the log file,
-the session-bus socket, the browser and clipboard programs on `$PATH`)
+the session-bus socket, the browsers on `$PATH`)
 before the window is drawn, and then marks `ready` (`trace::mark("ready")`
 in `src/picker.rs`; `src/main.rs` marks it too on the path that opens a
 browser without asking). After that point the program uses only
@@ -188,6 +188,35 @@ are the other way (next section). An argument that is a file's path, not a link,
   several Indic scripts and emoji need them.
 - What the picker says about a problem names bytes, characters and tag
   names, and never quotes the link, whose query may be hidden.
+
+### Ctrl+C leaves a process behind
+
+On X11 and Wayland the program that copied something hands it over at each
+paste, so somebody has to stay. The picker does it itself (`src/holder.rs`)
+instead of starting `wl-copy`, `xclip` or `xsel`: no optional dependency,
+and the same behaviour for everyone. The maintainer's conditions:
+
+- **It lingers only after Ctrl+C**, never because a browser was opened.
+- **It ends** when something else is copied, when the display goes away, and
+  after five minutes whatever happens. That limit is the kernel's
+  `alarm`, not a timeout in the event loop, so a message we don't
+  understand, or a paste that hangs, can't leave processes piling up.
+- **No lock or pid file.** The clipboard has one owner per display, so it is
+  the lock. A lock of our own would get several displays, or one display
+  used from several hosts, wrong.
+- **`ps` says why it's there**, and never shows the link.
+
+It holds only the connection to the display, and nothing the caller passed
+down: a script reading the picker's output would wait for the end of it.
+Being a fresh fork that touches little, it takes about 3 MB.
+
+We don't use FLTK's own copying. It takes only valid UTF-8, where links
+are copied byte for byte, and doesn't say whether we still own the
+clipboard. Under Wayland the claim has to happen while the window still has the
+focus, for a key press or focus event the compositor remembers, so the
+process that stays can't be a fresh program that claims it later. When the
+five minutes are up GNOME keeps the text (Mutter takes a copy); on sway and
+plain X11 the clipboard is then empty.
 
 ### The clipboard holds anything
 

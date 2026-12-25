@@ -21,8 +21,16 @@
 
 use std::ffi::OsString;
 use std::sync::OnceLock;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
 static ARGS: OnceLock<Vec<OsString>> = OnceLock::new();
+
+/// The original argv and argc, for `set_title`.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+static ARGV: AtomicPtr<*mut libc::c_char> = AtomicPtr::new(std::ptr::null_mut());
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+static ARGC: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[used]
@@ -55,10 +63,76 @@ unsafe extern "C" fn hide(
         for (i, a) in args.iter().enumerate().skip(1) {
             std::ptr::write_bytes(*argv.add(i), 0, a.len());
         }
+        ARGV.store(argv.cast_mut(), Ordering::Relaxed);
+        ARGC.store(args.len(), Ordering::Relaxed);
         let _ = ARGS.set(args);
         libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
     }
 }
+
+/// Shows `title` as our command line, in `ps`. Untested: the rest of the
+/// program doesn't build for the BSDs yet.
+#[cfg(any(target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
+pub fn set_title(title: &str) {
+    let Ok(title) = std::ffi::CString::new(title) else {
+        return;
+    };
+    // SAFETY: a format that takes one string. Its "-" leaves out the
+    // program's name, which the title starts with already.
+    unsafe { libc::setproctitle(c"-%s".as_ptr(), title.as_ptr()) };
+}
+
+/// Shows `title` as our command line, in `ps`, over the original strings:
+/// the arguments, then the environment, which the kernel puts right after
+/// them and where it goes on reading if the last argument's end has been
+/// written over. The environment is emptied first, so call this only once
+/// nothing needs it. Cuts short what doesn't fit.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn set_title(title: &str) {
+    unsafe extern "C" {
+        static mut environ: *const *const libc::c_char;
+    }
+    struct Empty([*const libc::c_char; 1]);
+    // SAFETY: a null pointer, never written.
+    unsafe impl Sync for Empty {}
+    static EMPTY: Empty = Empty([std::ptr::null()]);
+
+    let (argv, argc) = (ARGV.load(Ordering::Relaxed), ARGC.load(Ordering::Relaxed));
+    if argv.is_null() || argc == 0 {
+        return;
+    }
+    // SAFETY: argv and, after its null, the environment are arrays the
+    // kernel made, of strings in memory of ours. Only strings that follow
+    // on from each other are written over, less a nul at the end. The
+    // arguments were blanked, so each now ends where the next starts.
+    unsafe {
+        let start = *argv;
+        let mut end = start.add(libc::strlen(start) + 1);
+        for (i, a) in args().iter().enumerate().skip(1) {
+            debug_assert_eq!(*argv.add(i), end);
+            end = end.add(a.len() + 1);
+        }
+        let mut env = argv.add(argc + 1);
+        while !(*env).is_null() && *env == end {
+            end = end.add(libc::strlen(end) + 1);
+            env = env.add(1);
+        }
+        environ = EMPTY.0.as_ptr();
+        let room = end.offset_from(start) as usize;
+        let n = title.len().min(room - 1);
+        std::ptr::copy_nonoverlapping(title.as_ptr(), start.cast(), n);
+        std::ptr::write_bytes(start.add(n), 0, room - n);
+    }
+}
+
+/// Elsewhere `ps` goes on showing what it did.
+#[cfg(not(any(
+    all(target_os = "linux", target_env = "gnu"),
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd"
+)))]
+pub fn set_title(_: &str) {}
 
 /// The command line, program name first.
 pub fn args() -> Vec<OsString> {
