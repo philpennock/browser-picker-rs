@@ -92,7 +92,9 @@ took. The first can take several seconds. To undo the install, choose
 another default browser in your desktop's settings.
 
 To update later, run the same `cargo install` command again (after a
-`git pull` in the copy of the repository).
+`git pull` in the copy of the repository), then
+`~/.cargo/bin/browser-picker --install`, in case the desktop entry has
+changed.
 
 ### Wayland and X11
 

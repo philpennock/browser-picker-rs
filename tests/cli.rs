@@ -874,6 +874,8 @@ fn install_writes_desktop_entry() {
         entry.contains(&format!("Exec={} -- %U\n", bin.display())),
         "{entry}"
     );
+    // GLib gives an activation token only to entries that ask for one.
+    assert!(entry.contains("\nStartupNotify=true\n"), "{entry}");
     assert!(
         entry.contains(
             "MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;application/xhtml+xml;"

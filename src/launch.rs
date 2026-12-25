@@ -306,6 +306,9 @@ pub fn copy_external(tools: &[ClipboardTool], text: &[u8]) -> bool {
     false
 }
 
+/// `StartupNotify`: GLib-based launchers pass an activation token only to
+/// entries that have it. Without one, a browser that a rule picks may not
+/// come forward from another workspace.
 const DESKTOP_ENTRY: &str = "\
 [Desktop Entry]
 Type=Application
@@ -314,6 +317,7 @@ Comment=Choose which browser profile opens a link
 Exec={exec} -- %U
 Icon=web-browser
 Terminal=false
+StartupNotify=true
 NoDisplay=true
 Categories=Network;WebBrowser;
 MimeType={types};
