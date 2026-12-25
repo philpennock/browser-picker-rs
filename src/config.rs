@@ -89,6 +89,12 @@ impl Config {
     }
 }
 
+/// The JSON Schema that `--schema-json` prints, for editors. Written by hand:
+/// it has to accept everything the checks below accept, and should catch
+/// whatever it can of the rest. The tests here and in `tests/schema.rs` keep
+/// the two in step.
+pub const SCHEMA_JSON: &str = include_str!("rules.schema.json");
+
 const TOP_KEYS: &[&str] = &[
     "fallback",
     "unwrap",
@@ -449,5 +455,60 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
             ask: ask_list,
             suggest,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The names under `properties` in the part of the schema at `at`, sorted
+    /// (as `serde_json` keeps them).
+    fn properties(at: &str) -> Vec<String> {
+        let schema: serde_json::Value = serde_json::from_str(SCHEMA_JSON).unwrap();
+        let part = schema
+            .pointer(at)
+            .unwrap_or_else(|| panic!("no {at} in the schema"));
+        assert_eq!(part["additionalProperties"], false, "{at} allows unknown keys");
+        part["properties"].as_object().unwrap().keys().cloned().collect()
+    }
+
+    fn sorted(keys: impl IntoIterator<Item = &'static str>) -> Vec<String> {
+        let mut keys: Vec<String> = keys.into_iter().map(String::from).collect();
+        keys.sort();
+        keys
+    }
+
+    #[test]
+    fn schema_has_every_key() {
+        for (at, keys) in [
+            ("", TOP_KEYS),
+            ("/definitions/rule", RULE_KEYS),
+            ("/definitions/style", STYLE_KEYS),
+        ] {
+            assert_eq!(
+                properties(at),
+                sorted(keys.iter().copied()),
+                "src/rules.schema.json, at '{at}', and the keys in src/config.rs differ"
+            );
+        }
+    }
+
+    #[test]
+    fn schema_has_every_browser() {
+        assert_eq!(
+            properties("/properties/style"),
+            sorted(BROWSERS.iter().map(|b| b.key)),
+            "the styles in src/rules.schema.json and src/browsers.rs differ"
+        );
+        // The patterns for target ids name them all again.
+        let names: Vec<&str> = BROWSERS.iter().map(|b| b.key).collect();
+        let group = format!("^({})/", names.join("|"));
+        assert_eq!(
+            SCHEMA_JSON.matches(&group).count(),
+            SCHEMA_JSON.matches("^(").count(),
+            "every list of browsers in src/rules.schema.json should be {group}, as in src/browsers.rs"
+        );
+        assert_eq!(SCHEMA_JSON.matches(&group).count(), 3);
     }
 }

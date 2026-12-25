@@ -30,7 +30,8 @@ and answers to one key press.
 
 Supported browsers: Vivaldi, Chrome, Chromium, Brave, Opera and Firefox,
 each with all its profiles. Others are a few lines in
-[`src/browsers.rs`](src/browsers.rs); issues and pull requests are welcome.
+[`src/browsers.rs`](src/browsers.rs) and
+[`src/rules.schema.json`](src/rules.schema.json); issues and pull requests are welcome.
 A few limits:
 
 - Each browser is found by one command name (`chromium`, `brave-browser`,
@@ -175,6 +176,7 @@ browser-picker --ask URL...        always show the picker
 browser-picker --explain [URL...]  print the decision; open nothing
 browser-picker --list              list targets, styles, skipped browsers
 browser-picker --install           register as the default web browser
+browser-picker --schema-json       print a JSON Schema for the rules file
 browser-picker -e | --edit         edit the rules file
 browser-picker --config PATH ...   use another rules file (any mode)
 ```

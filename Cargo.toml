@@ -13,6 +13,7 @@ categories = ["command-line-utilities", "gui"]
 # build options. Tests and screenshots stay in the repository.
 include = [
     "/src/**/*.rs",
+    "/src/rules.schema.json",
     "/cmake/fltk-options.cmake",
     "/examples/rules.toml",
     "/README.md",

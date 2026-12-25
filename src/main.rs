@@ -10,6 +10,7 @@
 //! browser-picker --explain URL    show what would happen; open nothing
 //! browser-picker --list           list discovered browser/profile targets
 //! browser-picker --install        register as the default web browser
+//! browser-picker --schema-json    print a JSON Schema for the rules file
 //! browser-picker -e | --edit      open an editor on the rules file
 //! ```
 
@@ -64,6 +65,7 @@ enum Mode {
     Explain,
     List,
     Install,
+    SchemaJson,
 }
 
 struct Args {
@@ -73,7 +75,8 @@ struct Args {
 }
 
 fn usage() -> String {
-    "usage: browser-picker [-h] [-V] [-e | --ask | --explain | --list | --install] [--config CONFIG] [urls ...]"
+    "usage: browser-picker [-h] [-V] [-e | --ask | --explain | --list | --install | --schema-json]
+                      [--config CONFIG] [urls ...]"
         .into()
 }
 
@@ -104,6 +107,7 @@ options:
   --explain        show the decision; open nothing
   --list           list browser/profile targets
   --install        register as the default browser
+  --schema-json    print a JSON Schema for the config file, for editors
   --config CONFIG  default: {}
 
 `log = true` in the config records every link opened, with any tokens in
@@ -124,7 +128,15 @@ fn arg_error(msg: &str) -> i32 {
 fn parse_args() -> Result<Args, i32> {
     use lexopt::prelude::*;
     const LONG: &[&str] = &[
-        "help", "version", "edit", "ask", "explain", "list", "install", "config",
+        "help",
+        "version",
+        "edit",
+        "ask",
+        "explain",
+        "list",
+        "install",
+        "schema-json",
+        "config",
     ];
     let mut p = lexopt::Parser::from_iter(argv::args());
     let mut mode: Option<(Mode, &str)> = None;
@@ -180,6 +192,7 @@ fn parse_args() -> Result<Args, i32> {
             "ask" => Mode::Ask,
             "explain" => Mode::Explain,
             "list" => Mode::List,
+            "schema-json" => Mode::SchemaJson,
             _ => Mode::Install,
         };
         let shown = if name == "edit" { "-e/--edit" } else { name };
@@ -380,7 +393,10 @@ fn run() -> i32 {
         Ok(a) => a,
         Err(code) => return code,
     };
-    if matches!(a.mode, Mode::List | Mode::Explain | Mode::Install) {
+    if matches!(
+        a.mode,
+        Mode::List | Mode::Explain | Mode::Install | Mode::SchemaJson
+    ) {
         // Text output only: die quietly on a closed pipe (`| head`), as
         // command-line tools do, instead of panicking.
         // SAFETY: setting a signal disposition before any threads exist.
@@ -389,6 +405,10 @@ fn run() -> i32 {
     match a.mode {
         Mode::Install => return launch::cmd_install(),
         Mode::Edit => return launch::cmd_edit(&a.config),
+        Mode::SchemaJson => {
+            print!("{}", config::SCHEMA_JSON);
+            return 0;
+        }
         _ => {}
     }
     let (targets, skipped) = discover_targets();
