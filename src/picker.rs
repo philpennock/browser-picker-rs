@@ -18,8 +18,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString, c_ulong};
 use std::os::unix::ffi::OsStrExt;
+use std::process::Child;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use fltk::app;
 use fltk::enums::Event;
@@ -66,6 +67,46 @@ pub struct Picked {
     pub token: TokenEnv,
     /// The links as the user had them cleaned up, if they did.
     pub cleaned: Option<Vec<OsString>>,
+    /// The window, if it has to outlast the pick.
+    pub handover: Option<Handover>,
+}
+
+/// How long the window stays for a browser that hasn't taken the focus:
+/// this long at most, and this long after the program we started ends. A
+/// running browser's ends once it has passed the link on, so then there's
+/// little left to wait for.
+const HANDOVER_LIMIT: Duration = Duration::from_secs(2);
+const HANDOVER_AFTER_EXIT: Duration = Duration::from_millis(500);
+
+/// The window after a pick that gave the browser an activation token. GNOME
+/// checks a token when it's presented, not when it's made, and refuses one
+/// whose window is gone or has lost the focus. So the window stays until
+/// the browser takes the focus. Dropping this closes it.
+pub struct Handover(Window);
+
+impl Handover {
+    /// Waits for `browser`, just started, to take over. The window's own
+    /// handler hides it when it loses the focus, or on Escape.
+    pub fn wait(self, mut browser: Child) {
+        let started = Instant::now();
+        let mut ended = None;
+        while self.0.shown() && started.elapsed() < HANDOVER_LIMIT {
+            if ended.is_none() && !matches!(browser.try_wait(), Ok(None)) {
+                ended = Some(Instant::now());
+            }
+            if ended.is_some_and(|t| t.elapsed() >= HANDOVER_AFTER_EXIT) {
+                break;
+            }
+            let _ = app::wait_for(0.02);
+        }
+    }
+}
+
+impl Drop for Handover {
+    fn drop(&mut self) {
+        self.0.hide();
+        app::flush();
+    }
 }
 
 /// One row per target, in order, with the styles from the config.
@@ -195,6 +236,7 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
             }
             let mut st = state.borrow_mut();
             let outcome = match ev {
+                Event::Unfocus if st.opening() => Outcome::Cancel,
                 Event::Focus | Event::Unfocus => Outcome::Nothing,
                 Event::KeyDown | Event::Shortcut => {
                     st.key(app::event_key(), app::event_state(), &app::event_text())
@@ -227,17 +269,26 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
                     w.hide();
                 }
                 Outcome::Open(i) => {
-                    // Before hiding: the token is for this window's key or click.
+                    // The token is for this window's key or click.
                     trace::mark("picked");
                     let token = wl.borrow().token_for(w);
                     trace::mark("activation token");
+                    let stay = matches!(token, TokenEnv::Token(_));
                     *result.borrow_mut() = Some(Picked {
                         id: st.target(i).to_string(),
                         token,
                         cleaned: st.cleaned_links(),
+                        handover: None,
                     });
+                    if stay {
+                        st.set_opening(i);
+                    }
                     drop(st);
-                    w.hide();
+                    if stay {
+                        w.redraw();
+                    } else {
+                        w.hide();
+                    }
                 }
                 Outcome::Copy => {
                     // As received, or as cleaned up: what's shown.
@@ -292,8 +343,13 @@ pub fn run_picker(a: &PickerArgs) -> Result<Option<Picked>, String> {
     // with strace that nothing after this mark opens files or sockets.
     trace::mark("ready");
 
-    while win.shown() && app::wait() {}
-    let picked = result.borrow_mut().take();
+    while win.shown() && result.borrow().is_none() && app::wait() {}
+    let mut picked = result.borrow_mut().take();
+    if let Some(p) = &mut picked
+        && win.shown()
+    {
+        p.handover = Some(Handover(win));
+    }
     Ok(picked)
 }
 

@@ -212,6 +212,24 @@ parts, never as one string:
 `regex` still sees the whole link; that is what it's for. The example
 config says how to anchor one.
 
+### The window outlasts the pick
+
+After a pick on Wayland the browser is started at once, but the picker's
+window stays until it loses the focus (`Handover` in `src/picker.rs`).
+Mutter checks an activation token when the browser presents it, not when
+it's made, and wants the window it was made for to be there still, with
+the focus (`token_can_activate` in its `meta-wayland-activation.c`; read in
+versions 46 and 51). A picker that closes at once leaves the browser on its
+own workspace. sway checks when the token is made, so the sway tests can
+only check that the window stays.
+
+- In headless GNOME Shell 46 with a running Chromium, the window stayed
+  65-80 ms after the browser was started (2026-12).
+- A compositor may not give the browser the focus at all. So the window
+  also closes half a second after the program we started ends, and after
+  two seconds whatever happens.
+- X11 has no such check, so there the window closes at once.
+
 ### Accessibility
 
 Accessibility is important to this project. What the picker already

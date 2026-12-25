@@ -448,6 +448,7 @@ fn run() -> i32 {
     trace::mark("decided");
 
     let mut token = TokenEnv::Inherit;
+    let mut handover = None;
     let (chosen, how) = match &first.target {
         Some(t) if a.mode != Mode::Ask && errors.is_empty() => {
             // Everything is open or found by now: from here, only the log
@@ -472,6 +473,7 @@ fn run() -> i32 {
                     let mut how = "picked";
                     let chosen = c.map(|p| {
                         token = p.token;
+                        handover = p.handover;
                         if let Some(links) = p.cleaned {
                             open_urls = links;
                             how = "picked, link cleaned up";
@@ -500,16 +502,24 @@ fn run() -> i32 {
     let Some(t) = targets.get(&chosen) else {
         return 1;
     };
-    if let Err(e) = launch(t, &open_urls, &token) {
-        picker::gui_error(&format!("Could not start {}: {e}", shell_join(&t.argv)), "");
-        return 1;
-    }
+    let browser = match launch(t, &open_urls, &token) {
+        Ok(b) => b,
+        Err(e) => {
+            drop(handover);
+            picker::gui_error(&format!("Could not start {}: {e}", shell_join(&t.argv)), "");
+            return 1;
+        }
+    };
     trace::mark("browser started");
     log.write(&format!(
         "{} ({how}) {}",
         repr(&chosen),
         repr_list(&lossy(&open_urls))
     ));
+    if let Some(h) = handover {
+        h.wait(browser);
+        trace::mark("handed over");
+    }
     0
 }
 

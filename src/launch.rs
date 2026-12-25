@@ -7,7 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::browsers::LOG_MAX_BYTES;
@@ -40,9 +40,6 @@ fn apps_dir() -> PathBuf {
     xdg("XDG_DATA_HOME", ".local/share").join("applications")
 }
 
-/// Starts the browser detached: its own session, no inherited descriptors,
-/// stdio on /dev/null, never through a shell. Spawn failures (such as a
-/// missing executable) are returned.
 /// What the browser is told about activation, in `XDG_ACTIVATION_TOKEN`
 /// and (as GLib does) `DESKTOP_STARTUP_ID`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -107,7 +104,10 @@ pub fn detach() {
     }
 }
 
-pub fn launch(t: &Target, urls: &[OsString], token: &TokenEnv) -> std::io::Result<()> {
+/// Starts the browser detached: its own session, no inherited descriptors,
+/// stdio on /dev/null, never through a shell. Spawn failures (such as a
+/// missing executable) are returned.
+pub fn launch(t: &Target, urls: &[OsString], token: &TokenEnv) -> std::io::Result<Child> {
     // Every link starts with its scheme (or a space or control character),
     // so none can start with `-`; checked anyway, as the browser would read
     // one as an option. The error goes to stderr, so it doesn't show the link.
@@ -144,7 +144,7 @@ pub fn launch(t: &Target, urls: &[OsString], token: &TokenEnv) -> std::io::Resul
         });
     }
     no_inherited_fds(&mut cmd);
-    cmd.spawn().map(drop)
+    cmd.spawn()
 }
 
 /// Descriptors other libraries opened without close-on-exec (the display

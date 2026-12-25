@@ -166,6 +166,19 @@ impl Sway {
         assert!(ok.success());
     }
 
+    /// Types with a keyboard that stays plugged in for a few seconds after.
+    /// `key`'s goes as soon as it's done, and the focus with it.
+    fn typist(&self, args: &[&str]) -> Stopped {
+        let child = self
+            .command("wtype")
+            .args(["-s", "300"])
+            .args(args)
+            .args(["-s", "6000"])
+            .spawn()
+            .expect("wtype");
+        Stopped(child)
+    }
+
     fn picker(&self, f: &Fixture, env: &[(&str, &str)]) -> Child {
         self.picker_via(
             f,
@@ -195,7 +208,7 @@ impl Sway {
 
     /// The stand-in browser window, on the current workspace: this test
     /// binary, running only `activation_probe`.
-    fn probe(&self, token_file: &Path) -> Probe {
+    fn probe(&self, token_file: &Path) -> Stopped {
         let mut child = self
             .command(std::env::current_exe().unwrap())
             .args([
@@ -213,7 +226,7 @@ impl Sway {
         for line in out.lines() {
             // libtest's "test activation_probe ... " comes first.
             if line.unwrap().ends_with("probe ready") {
-                return Probe(child);
+                return Stopped(child);
             }
         }
         let _ = child.kill();
@@ -222,10 +235,10 @@ impl Sway {
     }
 }
 
-/// The stand-in browser, stopped when dropped.
-struct Probe(Child);
+/// A helper program, stopped when dropped.
+struct Stopped(Child);
 
-impl Drop for Probe {
+impl Drop for Stopped {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
@@ -275,6 +288,85 @@ fn picked_browser_is_raised_on_its_workspace() {
         assert!(Instant::now() < deadline, "workspace 2 never came forward");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// A fake browser that takes `before` seconds to pass its token on (to
+/// `activation_probe`), and then stays.
+fn slow_browser(f: &Fixture, before: &str) {
+    let script = format!(
+        "#!/bin/sh\necho started >> \"$TESTDIR/launched\"\nsleep {before}\n\
+         printf '%s|' \"$XDG_ACTIVATION_TOKEN\" > \"$TESTDIR/token\"\nexec sleep 8\n"
+    );
+    std::fs::write(f.bin().join("vivaldi"), script).unwrap();
+}
+
+/// GNOME refuses a token once the window it was made for has gone. sway
+/// doesn't, so this checks the window rather than what comes of the token.
+#[test]
+fn window_stays_until_the_browser_takes_over() {
+    let Some(sway) = Sway::start() else { return };
+    let f = Fixture::new();
+    slow_browser(&f, "0.8");
+    sway.msg(&["workspace", "2"]);
+    let _probe = sway.probe(&f.root().join("token"));
+    sway.msg(&["workspace", "1"]);
+
+    let mut picker = sway.picker(&f, &[]);
+    let _typist = sway.typist(&["-k", "1"]);
+    assert_eq!(f.launched(1), ["started"]);
+    let picked = Instant::now();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        picker.try_wait().unwrap().is_none(),
+        "the picker left before the browser took over"
+    );
+    sway.wait_for_focus("browser-picker");
+    assert_eq!(wait_exit(picker), 0);
+    let took = picked.elapsed();
+    assert!(
+        took < Duration::from_millis(1700),
+        "closed by the time limit, not by the browser taking over: {took:?}"
+    );
+    assert_eq!(sway.focused_workspace(), "2");
+}
+
+#[test]
+fn window_does_not_wait_for_ever_for_the_browser() {
+    let Some(sway) = Sway::start() else { return };
+    let f = Fixture::new();
+    slow_browser(&f, "8");
+    let picker = sway.picker(&f, &[]);
+    let _typist = sway.typist(&["-k", "1"]);
+    assert_eq!(f.launched(1), ["started"]);
+    let picked = Instant::now();
+    assert_eq!(wait_exit(picker), 0);
+    let took = picked.elapsed();
+    assert!(took > Duration::from_millis(1000), "didn't wait: {took:?}");
+    assert!(took < Duration::from_millis(3500), "waited too long: {took:?}");
+}
+
+#[test]
+fn escape_closes_a_window_that_is_waiting_for_the_browser() {
+    let Some(sway) = Sway::start() else { return };
+    let f = Fixture::new();
+    slow_browser(&f, "8");
+    let picker = sway.picker(&f, &[]);
+    // Other keys do nothing by then. There are ten so that Escape isn't
+    // among the key codes FLTK takes for digits (see `keys`).
+    let mut args = vec!["-k", "1"];
+    for k in ["2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "Escape"] {
+        args.extend(["-k", k]);
+    }
+    let _typist = sway.typist(&args);
+    assert_eq!(f.launched(1), ["started"]);
+    let picked = Instant::now();
+    assert_eq!(wait_exit(picker), 0);
+    let took = picked.elapsed();
+    assert!(
+        took < Duration::from_millis(1500),
+        "Escape didn't close it: {took:?}"
+    );
+    assert_eq!(f.launched(1), ["started"]);
 }
 
 #[test]

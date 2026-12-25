@@ -211,6 +211,8 @@ pub struct State {
     /// link.
     held_back: bool,
     copied: bool,
+    /// Something was picked, and its browser is taking over.
+    opening: bool,
 
     // From here on, set by `compose` and `layout`.
     above: Column,
@@ -255,6 +257,7 @@ impl State {
             revealed: false,
             held_back: false,
             copied: false,
+            opening: false,
             above: Column::default(),
             hides: false,
             empty_note: None,
@@ -283,6 +286,19 @@ impl State {
     /// The links with the user's clean-ups, if there are any.
     pub fn cleaned_links(&self) -> Option<Vec<OsString>> {
         self.cleaner.cleaned().then(|| self.cleaner.links().to_vec())
+    }
+
+    /// Shows that row `i` was picked, in place of the hint, so that nothing
+    /// moves. Only Escape does anything after this.
+    pub fn set_opening(&mut self, i: usize) {
+        self.sel = i;
+        self.opening = true;
+        let text = opening_text(&self.rows[i].label);
+        self.hint = TextBlock::new(&text, BOLD, FONT_SIZE, self.pal.text, self.hint.y);
+    }
+
+    pub fn opening(&self) -> bool {
+        self.opening
     }
 
     /// Says that a copy will only last as long as the window.
@@ -600,6 +616,13 @@ impl State {
     }
 
     pub fn key(&mut self, key: Key, mods: Shortcut, text: &str) -> Outcome {
+        if self.opening {
+            return if key == Key::Escape {
+                Outcome::Cancel
+            } else {
+                Outcome::Nothing
+            };
+        }
         let ctrl = mods.contains(Shortcut::Ctrl);
         let is = |c: char| key == Key::from_char(c);
         let browsers = self.view == View::Browsers;
@@ -676,6 +699,9 @@ impl State {
     }
 
     pub fn click(&mut self, at: (i32, i32)) -> Outcome {
+        if self.opening {
+            return Outcome::Nothing;
+        }
         let button = self.above.buttons.iter().chain(&self.foot).find(|b| b.hit(at));
         if let Some(action) = button.map(|b| b.action) {
             return self.act(action);
@@ -693,6 +719,9 @@ impl State {
     /// the pointer already was when the window opened, and must not replace
     /// the suggested target.
     pub fn pointer(&mut self, at: (i32, i32), root: (i32, i32)) -> Outcome {
+        if self.opening {
+            return Outcome::Nothing;
+        }
         let last = self.last_pointer.replace(root);
         if last.is_some_and(|l| l != root)
             && let Some(i) = self.row_at(at)
@@ -704,7 +733,7 @@ impl State {
     }
 
     pub fn wheel(&mut self, rows: i32) -> Outcome {
-        if !self.scrolls() {
+        if self.opening || !self.scrolls() {
             return Outcome::Nothing;
         }
         self.scroll_to(self.scroll + rows * ROW_PITCH);
@@ -757,6 +786,10 @@ impl State {
         }
         self.hint.draw(PAD_X);
     }
+}
+
+fn opening_text(label: &str) -> String {
+    format!("Opening in {label}…")
 }
 
 /// What the keys do now.
@@ -826,6 +859,7 @@ mod tests {
             OPTIONS,
             OPEN_AS_IS,
             BACK,
+            &opening_text("Work"),
         ] {
             assert!(fits_common_fonts(s), "{s:?} has a glyph that common fonts lack");
         }

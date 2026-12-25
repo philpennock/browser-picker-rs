@@ -236,7 +236,10 @@ Nothing is remembered for the next link.
 Under Wayland a window only takes the focus, or comes forward from another
 workspace, with an activation token from something you just did. The
 picker uses one if whatever opened the link passed it, and asks for a
-fresh one for your key press or click to pass on to the browser. What the
+fresh one for your key press or click to pass on to the browser. After you
+pick, its window stays, saying "Opening in…", until the browser takes the
+focus: GNOME refuses the token of a window that has gone. That's usually a
+fraction of a second and never more than two; Escape closes it. What the
 compositor does with it is its own policy: sway switches to the browser's
 workspace with `focus_on_window_activation focus` (otherwise it marks the
 window urgent), and some desktops show a "ready" notification instead.
