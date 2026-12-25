@@ -19,6 +19,8 @@
 //!
 //! Target ids are `"<key>/<profile display name>"`, e.g. `"vivaldi/Work"`,
 //! or just `"<key>"` for `Plain`. Rules and styles use these ids.
+//!
+//! A new browser also goes in `rules.schema.json`; a test says where.
 
 pub enum Kind {
     Chromium {

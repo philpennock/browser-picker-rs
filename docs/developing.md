@@ -56,7 +56,18 @@ That runs everything that needs no display:
   transcripts in [`tests/golden/`](../tests/golden). After an intended
   change, re-record them with `BROWSER_PICKER_BLESS=1 cargo test --test
   golden` and review the diff.
+- [`tests/schema.rs`](../tests/schema.rs) checks a corpus of configs with
+  both the program and `--schema-json`, which must agree.
 - Unit tests, including a fake D-Bus peer that lies, trickles and stalls.
+
+The tests read the schema with a small checker of their own. After changing
+`src/rules.schema.json`, try it in [tombi](https://tombi-toml.github.io/tombi/)
+as well, which is what it's for: put `#:schema` and the schema's path at the
+top of a copy of `examples/rules.toml`, then run
+
+```bash
+uvx tombi lint --offline rules.toml
+```
 
 ## Window tests
 
@@ -101,6 +112,8 @@ src/main.rs        command line, --list, --explain, the main flow
 src/browsers.rs    the browsers, link wrappers and other built-in tables
 src/discover.rs    targets from Local State, profiles.ini and $PATH
 src/config.rs      rules.toml loading and checking (collects every error)
+src/rules.schema.json  what --schema-json prints; by hand, tests compare it
+                   with config.rs and browsers.rs
 src/matching.rs    unwrapping, normalising, rule matching
 src/cleanup.rs     what's wrong with a link, and the clean-ups for it
 src/order.rs       picker order, hiding, styles

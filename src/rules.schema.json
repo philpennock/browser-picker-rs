@@ -1,0 +1,203 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "browser-picker rules.toml",
+  "description": "Which browser profile each clicked link opens in, and how the picker looks. Any mistake in this file makes every link show the picker.",
+  "x-tombi-toml-version": "v1.1.0",
+  "x-tombi-string-formats": ["regex"],
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "fallback": {
+      "description": "When no rule matches: \"ask\", or a target to open without asking.",
+      "default": "ask",
+      "anyOf": [
+        { "const": "ask" },
+        { "$ref": "#/definitions/target" }
+      ]
+    },
+    "unwrap": {
+      "description": "Redirect links (Google, Outlook, Slack and others): \"match\" compares rules with the real destination but opens the link as clicked; \"open\" opens the real destination too; \"off\" leaves links alone.",
+      "type": "string",
+      "enum": ["match", "open", "off"],
+      "default": "match"
+    },
+    "order": {
+      "description": "Picker order; the number keys follow it. A pattern such as \"vivaldi/*\" places the rest of a browser's profiles there. Anything unlisted goes at the end.",
+      "$ref": "#/definitions/targetPatterns"
+    },
+    "hide": {
+      "description": "Targets to leave out of the picker. A pattern such as \"chrome/*\" hides only the profiles this file mentions nowhere else.",
+      "$ref": "#/definitions/targetPatterns"
+    },
+    "log": {
+      "description": "Debugging only: records every link opened, in full, with any tokens in them. Don't leave it on.",
+      "type": "boolean",
+      "default": false
+    },
+    "appearance": {
+      "description": "Picker colours. \"auto\" follows the desktop's dark-mode setting.",
+      "type": "string",
+      "enum": ["auto", "light", "dark"],
+      "default": "auto"
+    },
+    "style": {
+      "description": "How picker buttons look, by target (\"vivaldi/Work\"), or by browser (\"vivaldi\") for all its profiles.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "vivaldi": { "$ref": "#/definitions/style" },
+        "chrome": { "$ref": "#/definitions/style" },
+        "chromium": { "$ref": "#/definitions/style" },
+        "brave": { "$ref": "#/definitions/style" },
+        "opera": { "$ref": "#/definitions/style" },
+        "firefox": { "$ref": "#/definitions/style" }
+      },
+      "patternProperties": {
+        "^(vivaldi|chrome|chromium|brave|opera|firefox)/": { "$ref": "#/definitions/style" }
+      }
+    },
+    "rules": {
+      "description": "The first rule that matches a link wins.",
+      "type": "array",
+      "items": { "$ref": "#/definitions/rule" }
+    }
+  },
+  "definitions": {
+    "target": {
+      "description": "A target: \"<browser>/<profile name>\", such as \"vivaldi/Work\". `browser-picker --list` shows yours.",
+      "type": "string",
+      "pattern": "^(vivaldi|chrome|chromium|brave|opera|firefox)/"
+    },
+    "targetPattern": {
+      "description": "A target such as \"vivaldi/Work\", or a pattern such as \"vivaldi/*\".",
+      "type": "string",
+      "pattern": "^(vivaldi|chrome|chromium|brave|opera|firefox)/|[*?\\[]"
+    },
+    "targetPatterns": {
+      "anyOf": [
+        { "$ref": "#/definitions/targetPattern" },
+        { "type": "array", "items": { "$ref": "#/definitions/targetPattern" } }
+      ]
+    },
+    "urlPattern": {
+      "description": "scheme://host/path, such as \"https://*.example.com/*\". Each * stays within its own part, and the path includes any query and fragment.",
+      "type": "string",
+      "pattern": "^[^:/]+://[^/@]*/"
+    },
+    "hostPattern": {
+      "description": "A host alone, with no scheme, port or path. \".example.com\" is the domain and its subdomains.",
+      "type": "string",
+      "pattern": "^[0-9A-Za-z._*?\\[\\]!-]*$|^[0-9A-Fa-f:.*?\\[\\]!-]*$"
+    },
+    "regexPattern": {
+      "description": "A regular expression (Rust's regex syntax) searched for in the whole link. Start it with '^https://' and use [^/]+ for a varying part of the host.",
+      "type": "string",
+      "format": "regex"
+    },
+    "colour": {
+      "description": "\"#rrggbb\" or an X11 colour name such as \"firebrick\".",
+      "type": "string",
+      "pattern": "^#([0-9A-Fa-f]{3}){1,4}$|^[A-Za-z][0-9A-Za-z ]*$"
+    },
+    "style": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bg": {
+          "description": "Button colour: \"#rrggbb\" or an X11 colour name such as \"firebrick\".",
+          "$ref": "#/definitions/colour"
+        },
+        "fg": {
+          "description": "Text colour. Gives way to black or white where it wouldn't read on bg.",
+          "$ref": "#/definitions/colour"
+        },
+        "label": {
+          "description": "Replaces the button's usual text, \"Vivaldi — Work\".",
+          "type": "string"
+        },
+        "icon": {
+          "description": "An extra icon: a theme name or an image's path.",
+          "type": "string"
+        },
+        "key": {
+          "description": "A single letter that picks this button.",
+          "type": "string",
+          "pattern": "^\\p{Alphabetic}$"
+        },
+        "browser_icon": {
+          "description": "false hides the browser's icon.",
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "rule": {
+      "description": "Needs something to match (url, host or regex; give several kinds and all must match) and exactly one of target or ask.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "note": {
+          "description": "A name for the rule, shown by --explain and in error messages.",
+          "type": "string"
+        },
+        "url": {
+          "description": "One or more scheme://host/path patterns, such as \"https://github.com/my-org/*\". Any of them may match.",
+          "anyOf": [
+            { "$ref": "#/definitions/urlPattern" },
+            { "type": "array", "items": { "$ref": "#/definitions/urlPattern" } }
+          ]
+        },
+        "host": {
+          "description": "One or more hosts. \".example.com\" is the domain and its subdomains. Any of them may match.",
+          "anyOf": [
+            { "$ref": "#/definitions/hostPattern" },
+            { "type": "array", "items": { "$ref": "#/definitions/hostPattern" } }
+          ]
+        },
+        "regex": {
+          "description": "One or more regular expressions, searched for in the whole link. Any of them may match.",
+          "anyOf": [
+            { "$ref": "#/definitions/regexPattern" },
+            { "type": "array", "items": { "$ref": "#/definitions/regexPattern" } }
+          ]
+        },
+        "case_sensitive": {
+          "description": "Whether upper and lower case differ in regex and in the path of url. Hosts always ignore case.",
+          "type": "boolean",
+          "default": false
+        },
+        "target": {
+          "description": "Open in this target without asking, such as \"vivaldi/Work\". `browser-picker --list` shows yours.",
+          "$ref": "#/definitions/target"
+        },
+        "ask": {
+          "description": "Show the picker with only these targets, or with all of them if true.",
+          "anyOf": [
+            { "const": true },
+            { "$ref": "#/definitions/target" },
+            { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/target" } }
+          ]
+        },
+        "suggest": {
+          "description": "With ask: the target to preselect, so that Enter opens it.",
+          "$ref": "#/definitions/target"
+        }
+      },
+      "allOf": [
+        {
+          "anyOf": [
+            { "required": ["url"] },
+            { "required": ["host"] },
+            { "required": ["regex"] }
+          ]
+        },
+        {
+          "oneOf": [
+            { "required": ["target"] },
+            { "required": ["ask"] }
+          ]
+        }
+      ]
+    }
+  }
+}
