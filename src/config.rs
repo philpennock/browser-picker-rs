@@ -16,6 +16,7 @@ use crate::colour;
 use crate::discover::Targets;
 use crate::files::{read_any, read_regular, text};
 use crate::keys::Keys;
+use crate::lang::{self, Text};
 use crate::launch::config_path;
 use crate::order::resolve_hidden;
 use crate::quote::{repr, repr_value, str_value};
@@ -60,6 +61,8 @@ pub enum Appearance {
 pub struct Config {
     pub path: PathBuf,
     pub appearance: Appearance,
+    /// `None` is "auto": the desktop's.
+    pub language: Option<&'static Text>,
     /// `None` is "ask".
     pub fallback: Option<String>,
     pub unwrap: Unwrap,
@@ -81,6 +84,7 @@ impl Config {
         Config {
             path: path.to_path_buf(),
             appearance: Appearance::Auto,
+            language: None,
             fallback: None,
             unwrap: Unwrap::Match,
             order: vec![],
@@ -115,6 +119,7 @@ const TOP_KEYS: &[&str] = &[
     "log",
     "hide",
     "appearance",
+    "language",
 ];
 const RULE_KEYS: &[&str] = &[
     "note",
@@ -274,6 +279,22 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
                 repr_value(v)
             ));
             Appearance::Auto
+        }
+    };
+
+    cfg.language = match data.get("language") {
+        None => None,
+        Some(Value::String(s)) if s == "auto" => None,
+        Some(v) => {
+            let found = lang::ALL.into_iter().find(|t| v.as_str() == Some(t.code));
+            if found.is_none() {
+                let codes = lang::ALL.map(|t| t.code).join(", ");
+                errs.push(format!(
+                    "language: must be \"auto\" or one of {codes}, not {}",
+                    repr_value(v)
+                ));
+            }
+            found
         }
     };
 

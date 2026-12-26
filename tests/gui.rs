@@ -91,7 +91,11 @@ impl Picker {
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         let window = loop {
-            let w = xdotool(display, &["search", "--onlyvisible", "--name", "^Open link with"]);
+            // By its class, as the title depends on the language.
+            let w = xdotool(
+                display,
+                &["search", "--onlyvisible", "--class", "^browser-picker"],
+            );
             if let Some(id) = w.lines().last().filter(|l| !l.is_empty()) {
                 break id.to_string();
             }
@@ -561,7 +565,8 @@ fn nothing_is_acquired_after_start_up() {
     let Some(d) = display() else { return };
     // Pick a row (browser launched, log written), then copy (and hold the
     // clipboard), each under strace. Then everything there is to see about a
-    // malformed link: its text mustn't need a font that isn't loaded yet.
+    // malformed link: its text mustn't need a font that isn't loaded yet, not
+    // even in Japanese, whose letters come from fonts that English never needs.
     let tour = [
         "1", "ctrl+l", "ctrl+i", "1", "2", "Down", "space", "ctrl+i", "ctrl+k", "ctrl+k", "2",
     ];
@@ -575,12 +580,21 @@ fn nothing_is_acquired_after_start_up() {
     let ask = |link: OsString| vec!["--ask".into(), link];
     for (what, args, keys) in [
         ("clipboard", vec!["--from-clipboard".into()], &clipboard[1..]),
+        (
+            "clipboard in ja",
+            vec!["--from-clipboard".into()],
+            &clipboard[1..],
+        ),
         ("clean and copy", vec!["--from-clipboard".into()], &clipboard[..1]),
         ("pick", ask(UNMATCHED.into()), &["2"][..]),
         ("copy", ask(UNMATCHED.into()), &["ctrl+c"][..]),
         ("clean up", ask(malformed()), &tour[..]),
+        ("clean up in ja", ask(malformed()), &tour[..]),
     ] {
-        let f = Fixture::with_rules(&rules);
+        let f = Fixture::with_rules(&match what.split_once(" in ") {
+            Some((_, lang)) => format!("language = '{lang}'\n{rules}"),
+            None => rules.clone(),
+        });
         let icons = f.home().join(".local/share/icons");
         std::fs::create_dir_all(&icons).unwrap();
         std::fs::copy("docs/picker-light.png", icons.join("no-such-icon.png")).unwrap();
@@ -812,6 +826,38 @@ fn a_link_given_is_used_instead_of_the_clipboard() {
     p.key("Return");
     assert_eq!(p.wait(), 0);
     assert_eq!(f.arg().as_deref(), Some(RULED.as_bytes()));
+}
+
+/// From the config, or else the environment.
+#[test]
+fn the_window_speaks_the_language_asked_for() {
+    let Some(d) = display() else { return };
+    // One font can't show Japanese, so the X11-only build doesn't try.
+    let ja = if cfg!(feature = "x11-only") {
+        "Open link with…"
+    } else {
+        "リンクを開くブラウザーの選択"
+    };
+    for (config, env, want) in [
+        ("auto", "C.UTF-8", "Open link with…"),
+        ("auto", "nl_NL.UTF-8", "Link openen met…"),
+        ("de", "nl_NL.UTF-8", "Link öffnen mit…"),
+        ("en", "nl_NL.UTF-8", "Open link with…"),
+        ("auto", "ja_JP.UTF-8", ja),
+    ] {
+        let f = Fixture::with_rules(&format!("language = '{config}'\n{}", common::FIXTURE_RULES));
+        // `open_via` clears the environment.
+        let mut cmd = Command::new("env");
+        cmd.arg(format!("LANG={env}")).arg(common::BIN);
+        let p = Picker::open_via(&f, &d, &[UNMATCHED], (640, 200), cmd);
+        assert_eq!(
+            xdotool(&d, &["getwindowname", &p.window]).trim(),
+            want,
+            "{config}, {env}"
+        );
+        p.key("Escape");
+        assert_eq!(p.wait(), 1);
+    }
 }
 
 /// A dock matches a window to a desktop entry by this name.

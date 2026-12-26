@@ -3,6 +3,7 @@
 use fltk::enums::{Key, Shortcut};
 
 use crate::keys::{Base, Chord};
+use crate::lang::KeyName;
 
 /// A key going down.
 pub struct Press<'a> {
@@ -59,12 +60,12 @@ impl Press<'_> {
 
 fn base(key: Key) -> Option<Base> {
     Some(match key {
-        Key::Enter | Key::KPEnter => Base::Enter,
-        Key::Insert => Base::Insert,
-        Key::Delete => Base::Delete,
-        Key::BackSpace => Base::Backspace,
-        Key::Left => Base::Left,
-        Key::Right => Base::Right,
+        Key::Enter | Key::KPEnter => Base::Named(KeyName::Enter),
+        Key::Insert => Base::Named(KeyName::Insert),
+        Key::Delete => Base::Named(KeyName::Delete),
+        Key::BackSpace => Base::Named(KeyName::Backspace),
+        Key::Left => Base::Named(KeyName::Left),
+        Key::Right => Base::Named(KeyName::Right),
         _ => {
             let f = key.bits() - Key::F1.bits();
             if (0..12).contains(&f) {
@@ -127,7 +128,7 @@ mod tests {
         let named = |k: Key| press(k.bits(), Shortcut::None, "", None).chord().map(|c| c.base);
         assert_eq!(named(Key::F1), Some(Base::F(1)));
         assert_eq!(named(Key::F12), Some(Base::F(12)));
-        assert_eq!(named(Key::KPEnter), Some(Base::Enter));
+        assert_eq!(named(Key::KPEnter), Some(Base::Named(KeyName::Enter)));
         assert_eq!(named(Key::Home), None);
         assert_eq!(press('c' as i32, Shortcut::Meta, "c", None).chord(), None);
     }

@@ -1001,6 +1001,48 @@ fn install_writes_desktop_entry() {
     );
 }
 
+/// Scripts and bug reports rely on it.
+#[test]
+fn the_command_line_stays_in_english() {
+    let f = Fixture::with_rules("language = 'nl'\nfallbak = 'ask'");
+    for args in [
+        &["--explain", "https://example.org/"][..],
+        &["--list"],
+        &["--help"],
+        &["mailto:me@example.com"],
+    ] {
+        let en = f.run_env(args, &[("LANG", "C.UTF-8")]);
+        let nl = f.run_env(args, &[("LANG", "nl_NL.UTF-8")]);
+        assert_eq!((&en.stdout, &en.stderr), (&nl.stdout, &nl.stderr), "{args:?}");
+        let all = String::from_utf8([en.stdout, en.stderr].concat()).unwrap();
+        assert!(!all.contains("regel") && !all.contains("geen"), "{all}");
+    }
+}
+
+/// The desktop picks the line for its own language.
+#[test]
+fn desktop_entries_come_in_every_language() {
+    let f = Fixture::new();
+    f.stdout(&["--install"]);
+    let read = |n: &str| std::fs::read_to_string(f.home().join(".local/share/applications").join(n)).unwrap();
+    let launcher = read("browser-picker-clipboard.desktop");
+    for line in [
+        "Name=Open Copied Link",
+        "Name[nl]=Gekopieerde link openen",
+        "Name[ja]=コピーしたリンクを開く",
+        "Name[fr]=Modifier les règles",
+        "Name[de]=Markierten Text öffnen",
+        "Keywords[es]=navegador;portapapeles;enlace;pegar;url;",
+    ] {
+        let found = launcher.lines().filter(|l| *l == line).count();
+        assert_eq!(found, 1, "{line:?} in:\n{launcher}");
+    }
+    assert!(
+        read("browser-picker.desktop").contains("\nComment[nl]=Kies in welk browserprofiel"),
+        "the handler's"
+    );
+}
+
 /// The launcher people see and pin, beside the hidden link handler.
 #[test]
 fn install_writes_a_launcher_for_the_clipboard() {

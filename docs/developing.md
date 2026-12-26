@@ -124,6 +124,8 @@ src/clipboard/     reading them, under Wayland and on X11
 src/holder.rs      keeping a copied link on the clipboard after the window
                    closes; src/holder/ claims it, under Wayland and on X11
 src/keys.rs        the picker's keys, from the config
+src/lang.rs        which language to use, and what each has to say;
+                   src/lang/ has one file for each
 src/order.rs       picker order, hiding, styles
 src/picker.rs      the window (with src/picker/, the only code that uses FLTK)
 src/picker/        its parts: state (what's shown, keys and clicks), look

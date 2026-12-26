@@ -36,6 +36,9 @@ found it, and raise needed cleanup unasked.
   only exceptions are ones the user asked for: `unwrap = "open"`, and
   the clean-ups they choose in the picker (`src/cleanup.rs`). A malformed
   link is never opened without asking, even by a rule.
+- **What people see goes in `src/lang/`**, in every language at once, as whole
+  messages. The command line, config mistakes, stderr and the log stay in
+  English. Why: docs/MAINTAINING.md.
 - **Public-release hygiene.** Examples, fixtures, tests and commit messages
   use only the neutral names in [docs/MAINTAINING.md](docs/MAINTAINING.md#hygiene).
   Never add real people, organisations, email addresses, or hints about

@@ -36,6 +36,7 @@ use crate::config::Config;
 use crate::discover::Targets;
 use crate::holder::{self, Owner};
 use crate::keys::us_letter;
+use crate::lang::{EN, Text};
 use crate::launch::TokenEnv;
 use crate::order::{picker_order, style_for};
 use crate::trace;
@@ -66,6 +67,8 @@ pub struct PickerArgs<'a> {
     pub app_id: &'static str,
     pub targets: &'a Targets,
     pub cfg: &'a Config,
+    /// What it says, in the user's language.
+    pub text: &'static Text,
 }
 
 /// How it ended, the window being gone unless there's a `Handover`.
@@ -252,7 +255,7 @@ pub fn run_picker(a: &PickerArgs) -> Result<End, String> {
     let bottom = (known && backend == Backend::X11).then_some(sy + sh);
 
     let sources = a.clipboard.map(Sources::new);
-    let state = State::new(pal, a.cfg.keys.clone(), a.asked, sources, rows, max_h);
+    let state = State::new(pal, a.text, a.cfg.keys.clone(), a.asked, sources, rows, max_h);
     let (width, height) = state.size();
     trace::mark("text laid out");
     let state = Rc::new(RefCell::new(state));
@@ -265,7 +268,7 @@ pub fn run_picker(a: &PickerArgs) -> Result<End, String> {
         (sx + (sw - width) / 2, sy + (sh - height) / 3)
     };
 
-    let mut win = Window::new(x, y, width, height, "Open link with…");
+    let mut win = Window::new(x, y, width, height, a.text.title);
     win.set_xclass(a.app_id);
     win.set_color(col(pal.window));
     win.make_resizable(false);
@@ -428,6 +431,8 @@ pub fn run_picker(a: &PickerArgs) -> Result<End, String> {
         *wl.borrow_mut() = wayland_activation(&win);
         trace::mark("activation ready");
     }
+    text::load_fonts(a.text.letters); // after the first frame, so as not to delay it
+    trace::mark("fonts loaded");
     // From here on the picker only uses what it already has: open
     // descriptors (display, D-Bus socket, log file) and fork/exec of paths
     // found at start-up. A sandbox (pledge and unveil, Landlock and seccomp)
@@ -450,7 +455,7 @@ pub fn run_picker(a: &PickerArgs) -> Result<End, String> {
             }
             while let Some((s, answer)) = reader.poll() {
                 let held = Held::from(answer);
-                trace::mark(&format!("{}: {}", s.label(), held.kind()));
+                trace::mark(&format!("{s:?}: {}", held.kind()));
                 if state.borrow_mut().hear(s, held) {
                     links = true;
                 } else {
@@ -495,18 +500,27 @@ pub fn run_picker(a: &PickerArgs) -> Result<End, String> {
     Ok(end)
 }
 
-/// Prints `summary`, and shows it with `detail` in a dialog if there's a
-/// display. Links go in `detail`: stderr often ends up in the journal.
-pub fn gui_error(summary: &str, detail: &str) {
-    eprintln!("browser-picker: {}", crate::quote::printable(summary));
-    let text = if detail.is_empty() {
-        summary.to_string()
-    } else {
-        format!("{summary}\n\n{detail}")
-    };
+/// Prints what `summary` makes of the English text, and shows what it makes of
+/// the user's, with `detail`, in a dialog if there's a display. Links go in
+/// `detail`: stderr often ends up in the journal.
+pub fn gui_error(t: &Text, summary: impl Fn(&Text) -> String, detail: &str) {
+    eprintln!("browser-picker: {}", crate::quote::printable(&summary(&EN)));
+    let mut text = summary(t);
+    if !detail.is_empty() {
+        text += &format!("\n\n{detail}");
+    }
     if init_display().is_err() {
         return;
     }
+    // FLTK's own way to translate a dialog's button, for which the crate has
+    // no function.
+    unsafe extern "C" {
+        static mut fl_close: *const std::ffi::c_char;
+    }
+    let close = std::ffi::CString::new(t.close).unwrap_or_default();
+    // SAFETY: FLTK's variable, only used from this thread. `into_raw` leaves
+    // the text there for as long as FLTK may use it.
+    unsafe { fl_close = close.into_raw() };
     fltk::dialog::message_title_default("browser-picker");
     fltk::dialog::alert_default(&text.replace('@', "@@"));
 }

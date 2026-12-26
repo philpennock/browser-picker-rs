@@ -13,6 +13,7 @@ use std::os::unix::ffi::OsStringExt;
 use std::time::Duration;
 
 use crate::cleanup;
+use crate::lang::{EN, Why};
 use crate::matching::Received;
 use crate::schemes;
 
@@ -50,13 +51,6 @@ impl Selection {
         match self {
             Selection::Clipboard => Selection::Primary,
             Selection::Primary => Selection::Clipboard,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Selection::Clipboard => "Clipboard",
-            Selection::Primary => "Primary",
         }
     }
 }
@@ -119,20 +113,20 @@ fn plan(types: &[String]) -> Plan {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Held {
     /// No link, and why not.
-    Not(&'static str),
+    Not(Why),
     /// Links, their `text` with any missing `https://` put in; `given` is
     /// always as copied.
     Links(Vec<Received>),
 }
 
-pub const READING: Held = Held::Not("reading…");
-pub const UNREAD: Held = Held::Not("click this window to read it");
+pub const READING: Held = Held::Not(Why::Reading);
+pub const UNREAD: Held = Held::Not(Why::Unread);
 
 impl Held {
-    /// What it is, without saying what's in it.
+    /// What it is, for the trace, without saying what's in it.
     pub fn kind(&self) -> &'static str {
         match self {
-            Held::Not(why) => why,
+            Held::Not(why) => (EN.why)(*why),
             Held::Links(l) if l.len() == 1 => "a link",
             Held::Links(_) => "links",
         }
@@ -144,15 +138,15 @@ impl From<Answer> for Held {
         Held::Not(match a {
             Answer::Text(t) => match links(&t) {
                 Some(l) => return Held::Links(l),
-                None if t.iter().all(u8::is_ascii_whitespace) => "empty",
-                None => "not a URL",
+                None if t.iter().all(u8::is_ascii_whitespace) => Why::Empty,
+                None => Why::NotLink,
             },
-            Answer::Empty => "empty",
-            Answer::Secret => "marked secret, so not read",
-            Answer::NotText => "not text",
-            Answer::TooLong => "too long to be a URL",
-            Answer::TimedOut => "no answer from the program it's in",
-            Answer::Missing => "not on this desktop",
+            Answer::Empty => Why::Empty,
+            Answer::Secret => Why::Secret,
+            Answer::NotText => Why::NotText,
+            Answer::TooLong => Why::TooLong,
+            Answer::TimedOut => Why::NoAnswer,
+            Answer::Missing => Why::Missing,
         })
     }
 }
@@ -372,7 +366,7 @@ mod tests {
             let Held::Not(why) = Held::from(a) else {
                 panic!("not a link")
             };
-            assert!(!why.contains("hunter2"));
+            assert!(!(EN.why)(why).contains("hunter2"));
         }
     }
 }

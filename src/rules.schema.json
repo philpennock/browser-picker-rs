@@ -40,6 +40,12 @@
       "enum": ["auto", "light", "dark"],
       "default": "auto"
     },
+    "language": {
+      "description": "The language of the picker's text. \"auto\" follows the desktop's.",
+      "type": "string",
+      "enum": ["auto", "en", "de", "es", "fr", "ja", "nl"],
+      "default": "auto"
+    },
     "style": {
       "description": "How picker buttons look, by target (\"vivaldi/Work\"), or by browser (\"vivaldi\") for all its profiles.",
       "type": "object",

@@ -40,6 +40,7 @@ mod files;
 mod fnmatch;
 mod holder;
 mod keys;
+mod lang;
 mod launch;
 mod matching;
 mod order;
@@ -351,7 +352,7 @@ fn cmd_explain(urls: &[Received], bad: &[(String, String)], targets: &Targets, c
         if !u.is_empty() {
             println!("normalised: {}", printable(&normalise(&d.match_url).text));
         }
-        println!("decision:   {}", printable(&d.reason));
+        println!("decision:   {}", printable(&d.reason.to_string()));
         if let Some(target) = &d.target {
             let open = if u.is_empty() {
                 vec![]
@@ -422,6 +423,7 @@ fn run() -> i32 {
         return cmd_explain(&urls, &bad, &targets, &cfg);
     }
 
+    let text = lang::choose(cfg.language);
     let log = Log::open(&cfg);
     if cfg.log {
         eprintln!("{}", launch::LOG_WARNING);
@@ -432,14 +434,14 @@ fn run() -> i32 {
     }
     if !bad.is_empty() && urls.is_empty() {
         let list: Vec<&str> = bad.iter().map(|(b, _)| b.as_str()).collect();
-        picker::gui_error("Not a web link, so not opening it.", &list.join("\n"));
+        picker::gui_error(text, |t| t.not_web_link.into(), &list.join("\n"));
         return 2;
     }
 
     let mut asked = Asked::new(urls, &cfg);
     asked
         .errors
-        .extend(bad.iter().map(|(b, _)| format!("ignored (not a web link): {b}")));
+        .extend(bad.iter().map(|(b, _)| format!("{}{b}", text.ignored)));
     let clipboard = match a.mode {
         Mode::FromClipboard(s) if asked.urls.is_empty() => Some(s),
         _ => None,
@@ -457,7 +459,7 @@ fn run() -> i32 {
             // Everything is open or found by now: from here, only the log
             // descriptor and exec of the browser (see picker.rs, "ready").
             trace::mark("ready");
-            (Some(t.clone()), asked.dec.reason.clone())
+            (Some(t.clone()), asked.dec.reason.to_string())
         }
         _ => {
             if a.mode == Mode::Normal && has_display() && !env_set("BROWSER_PICKER_FOREGROUND") {
@@ -469,6 +471,7 @@ fn run() -> i32 {
                 app_id,
                 targets: &targets,
                 cfg: &cfg,
+                text,
             };
             match picker::run_picker(&args) {
                 Ok(End::Picked(p)) => {
@@ -515,7 +518,8 @@ fn run() -> i32 {
         Ok(b) => b,
         Err(e) => {
             drop(handover);
-            picker::gui_error(&format!("Could not start {}: {e}", shell_join(&t.argv)), "");
+            let (command, e) = (shell_join(&t.argv), e.to_string());
+            picker::gui_error(text, |t| (t.could_not_start)(&command, &e), "");
             return 1;
         }
     };
