@@ -4,7 +4,7 @@ use std::ffi::OsString;
 
 use crate::cleanup;
 use crate::config::{Config, Unwrap};
-use crate::matching::{Decision, Received, decide};
+use crate::matching::{Decision, Reason, Received, decide};
 
 /// Links, and what the rules make of them.
 pub struct Asked {
@@ -38,7 +38,7 @@ impl Asked {
                 target: None,
                 choices: None,
                 suggest: dec.suggest.clone(),
-                reason: "these links match different rules".into(),
+                reason: Reason::Differ,
                 match_url: dec.match_url.clone(),
             };
         }

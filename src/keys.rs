@@ -1,12 +1,13 @@
 //! The picker's keys: what each command's are, from `[keys]` in rules.toml.
 //!
 //! A name in the config (`ctrl+k`) is always English. `Keys::name` makes the
-//! one the picker shows (`Ctrl+K`), separately, so that it can be translated.
+//! one the picker shows (`Ctrl+K`), in the user's language.
 
 use std::collections::HashSet;
 
 use toml::Value;
 
+use crate::lang::{KeyName, Text};
 use crate::quote::repr;
 
 /// What a key can be made to do.
@@ -28,7 +29,7 @@ pub enum Command {
 /// Each command, in the order declared: its name in the config, its default
 /// key, and the name of the key that always does it, whatever the config
 /// says. (The picker handles that kind itself.)
-const COMMANDS: [(Command, &str, Option<&str>, Option<&str>); 11] = [
+const COMMANDS: [(Command, &str, Option<&str>, Option<KeyName>); 11] = [
     (Command::Copy, "copy", Some("ctrl+c"), None),
     (Command::ShowLink, "show_link", Some("ctrl+l"), None),
     (Command::CleanUp, "clean_up", Some("ctrl+k"), None),
@@ -36,10 +37,10 @@ const COMMANDS: [(Command, &str, Option<&str>, Option<&str>); 11] = [
     (Command::OpenAsIs, "open_as_is", Some("ctrl+enter"), None),
     (Command::ReadClipboard, "read_clipboard", Some("ctrl+v"), None),
     (Command::SwitchClipboard, "switch_clipboard", Some("ctrl+p"), None),
-    (Command::Open, "open", None, Some("Enter")),
-    (Command::Cancel, "cancel", None, Some("Esc")),
-    (Command::Up, "up", None, Some("Up")),
-    (Command::Down, "down", None, Some("Down")),
+    (Command::Open, "open", None, Some(KeyName::Enter)),
+    (Command::Cancel, "cancel", None, Some(KeyName::Escape)),
+    (Command::Up, "up", None, Some(KeyName::Up)),
+    (Command::Down, "down", None, Some(KeyName::Down)),
 ];
 
 /// Keys whose use is fixed, so that no config can lock its user out.
@@ -75,21 +76,17 @@ pub enum Base {
     Letter(char),
     /// `F1` to `F12`.
     F(u8),
-    Enter,
-    Insert,
-    Delete,
-    Backspace,
-    Left,
-    Right,
+    Named(KeyName),
 }
 
-const NAMED: [(Base, &str); 6] = [
-    (Base::Enter, "Enter"),
-    (Base::Insert, "Insert"),
-    (Base::Delete, "Delete"),
-    (Base::Backspace, "Backspace"),
-    (Base::Left, "Left"),
-    (Base::Right, "Right"),
+/// Those with a name, as the config has it.
+const NAMED: [(KeyName, &str); 6] = [
+    (KeyName::Enter, "enter"),
+    (KeyName::Insert, "insert"),
+    (KeyName::Delete, "delete"),
+    (KeyName::Backspace, "backspace"),
+    (KeyName::Left, "left"),
+    (KeyName::Right, "right"),
 ];
 
 /// A key with the modifiers held for it.
@@ -130,8 +127,8 @@ impl Chord {
             (Some(c @ 'a'..='z'), None) => Some(Base::Letter(c)),
             _ => NAMED
                 .iter()
-                .find(|(_, n)| n.eq_ignore_ascii_case(key))
-                .map(|(b, _)| *b)
+                .find(|(_, n)| *n == key)
+                .map(|(k, _)| Base::Named(*k))
                 .or_else(|| {
                     let n = (1..=12).find(|n| key == format!("f{n}"))?;
                     Some(Base::F(n))
@@ -153,17 +150,22 @@ impl Chord {
     }
 
     /// As the picker shows it.
-    fn name(self) -> String {
+    fn name(self, t: &Text) -> String {
         let mut s = String::new();
-        for (held, name) in [(self.ctrl, "Ctrl+"), (self.alt, "Alt+"), (self.shift, "Shift+")] {
+        for (held, name) in [
+            (self.ctrl, KeyName::Ctrl),
+            (self.alt, KeyName::Alt),
+            (self.shift, KeyName::Shift),
+        ] {
             if held {
-                s.push_str(name);
+                s += (t.key)(name);
+                s.push('+');
             }
         }
         match self.base {
             Base::Letter(c) => s.push(c.to_ascii_uppercase()),
             Base::F(n) => s.push_str(&format!("F{n}")),
-            b => s.extend(NAMED.iter().filter(|(n, _)| *n == b).map(|(_, name)| *name)),
+            Base::Named(k) => s += (t.key)(k),
         }
         s
     }
@@ -236,9 +238,9 @@ impl Keys {
     }
 
     /// The name of the key to tell the user about, if there is one.
-    pub fn name(&self, cmd: Command) -> Option<String> {
-        let first = self.0[cmd as usize].first().map(|c| c.name());
-        first.or_else(|| COMMANDS[cmd as usize].3.map(String::from))
+    pub fn name(&self, cmd: Command, t: &Text) -> Option<String> {
+        let first = self.0[cmd as usize].first().map(|c| c.name(t));
+        first.or_else(|| COMMANDS[cmd as usize].3.map(|k| (t.key)(k).to_string()))
     }
 }
 
@@ -280,6 +282,7 @@ pub fn us_letter(code: u32) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::EN;
 
     /// The keys from this `[keys]` table, and what's wrong with it. There's
     /// a profile on W.
@@ -317,8 +320,8 @@ mod tests {
         assert_eq!(does(&k, "ctrl+shift+c"), Some(Command::Copy));
         assert_eq!(does(&k, "ctrl+alt+c"), None);
         assert_eq!(does(&k, "c"), None);
-        assert_eq!(k.name(Command::OpenAsIs).as_deref(), Some("Ctrl+Enter"));
-        assert_eq!(k.name(Command::Cancel).as_deref(), Some("Esc"));
+        assert_eq!(k.name(Command::OpenAsIs, &EN).as_deref(), Some("Ctrl+Enter"));
+        assert_eq!(k.name(Command::Cancel, &EN).as_deref(), Some("Esc"));
     }
 
     #[test]
@@ -331,9 +334,9 @@ mod tests {
         assert_eq!(does(&k, "ctrl+l"), None);
         assert_eq!(does(&k, "j"), Some(Command::Down));
         assert_eq!(does(&k, "shift+j"), Some(Command::Up));
-        assert_eq!(k.name(Command::Copy).as_deref(), Some("Ctrl+Y"));
-        assert_eq!(k.name(Command::ShowLink), None);
-        assert_eq!(k.name(Command::Up).as_deref(), Some("Shift+J"));
+        assert_eq!(k.name(Command::Copy, &EN).as_deref(), Some("Ctrl+Y"));
+        assert_eq!(k.name(Command::ShowLink, &EN), None);
+        assert_eq!(k.name(Command::Up, &EN).as_deref(), Some("Shift+J"));
     }
 
     #[test]
@@ -341,7 +344,7 @@ mod tests {
         let (k, errs) = keys("copy = 'ctrl+k'");
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(does(&k, "ctrl+k"), Some(Command::Copy));
-        assert_eq!(k.name(Command::CleanUp), None);
+        assert_eq!(k.name(Command::CleanUp, &EN), None);
         // Swapped, whichever comes first.
         let (k, errs) = keys("copy = 'ctrl+k'\nclean_up = 'ctrl+c'");
         assert!(errs.is_empty(), "{errs:?}");

@@ -14,12 +14,15 @@ use fltk::enums::{Font, Key, Shortcut};
 use super::keyboard::Press;
 use super::look::{Palette, col};
 use super::rows::{self, FixRow, ROW_GAP, ROW_H, ROW_PITCH, Row};
-use super::text::{BOLD, FONT, FONT_SIZE, MONO, MONO_SIZE, TextBlock, WRAP, hide_secrets, short, shown};
+use super::text::{
+    self, BOLD, FONT, FONT_SIZE, MONO, MONO_SIZE, TextBlock, WRAP, hide_secrets, short, shown,
+};
 use crate::asked::Asked;
-use crate::cleanup::{Cleaner, Found};
+use crate::cleanup::Cleaner;
 use crate::clipboard::{self, Held, Selection};
 use crate::colour::{self, Rgb};
 use crate::keys::{Command, Keys};
+use crate::lang::{self, Text};
 use crate::matching::Received;
 
 const PAD_X: i32 = 12; // window edge to content
@@ -28,23 +31,9 @@ const PAD_Y: i32 = 10;
 const PANEL_X: i32 = 7;
 const PANEL_Y: i32 = 6;
 
-// Text the picker draws itself keeps to Latin-1 and a few common
-// punctuation marks (see `fits_common_fonts`): the Xft build draws each
-// string in one font, with no fallback, so a glyph the desktop's font
-// lacks shows as a box. Ubuntu and Noto Sans have no arrows, for one.
-const HINT_SCROLL: &str = "\nPage Up/Down, Home/End: move through the list";
 /// Between two keys in the hint.
 const DOT: &str = "  ·  ";
 const MATCHED_AS: &str = "-> ";
-const WARNING: &str = "Warning: ";
-const FIXED: &str = "Cleaned up: ";
-const NO_LINK: &str = "(no link: just open the browser)";
-const NO_BROWSERS: &str = "No browsers found. Check BROWSERS in src/browsers.rs.";
-const CLEANED: &str = "This is the link cleaned up, as it will be opened.";
-const ADDED: &str = "https:// was added: the copied text has none.";
-const NOTHING_HERE: &str = "There's no link here, but the other has one.";
-const AS_RECEIVED: &str = "This is the link as it arrived.";
-
 /// Something to click that also has a key of its own, which its label gives.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Action {
@@ -59,15 +48,6 @@ enum Action {
     /// To the other of the desktop's two clipboards.
     Switch,
 }
-
-const CLEAN_UP: &str = "Clean up";
-const UNDO: &str = "Undo clean-up";
-const LOOK: &str = "Look closer";
-const OPTIONS: &str = "Clean-ups for this link";
-const OPEN_AS_IS: &str = "Open as it is";
-const USE_CLIPBOARD: &str = "Use the clipboard instead";
-const USE_PRIMARY: &str = "Use the primary selection instead";
-const BACK: &str = "Back to the browsers";
 
 impl Action {
     /// The command whose key does the same.
@@ -90,14 +70,22 @@ enum Note {
     Already,
 }
 
-/// What the picker says that names a key. Any key but the fixed ones may
-/// have been taken away, so each of these also has to make sense without.
-struct Says<'a>(&'a Keys);
+/// What the picker says that names a key, in the user's language. Any key but
+/// the fixed ones may have been taken away, so each of these also has to make
+/// sense without.
+struct Says<'a> {
+    keys: &'a Keys,
+    t: &'static Text,
+}
 
 impl Says<'_> {
+    fn key(&self, cmd: Command) -> Option<String> {
+        self.keys.name(cmd, self.t)
+    }
+
     /// `text`, and then the key in brackets.
     fn label(&self, text: &str, cmd: Command) -> String {
-        match self.0.name(cmd) {
+        match self.key(cmd) {
             Some(k) => format!("{text} ({k})"),
             None => text.into(),
         }
@@ -105,71 +93,64 @@ impl Says<'_> {
 
     /// `"Ctrl+C: copy link"`.
     fn does(&self, cmd: Command, what: &str) -> Option<String> {
-        Some(format!("{}: {what}", self.0.name(cmd)?))
+        Some(format!("{}{}{what}", self.key(cmd)?, self.t.colon))
     }
 
     /// A key that has a name whatever the config says.
     fn fixed(&self, cmd: Command) -> String {
-        self.0.name(cmd).unwrap_or_default()
+        self.key(cmd).unwrap_or_default()
     }
 
     fn note(&self, n: Note) -> String {
-        match (n, self.0.name(Command::Copy)) {
-            (Note::Already, _) => "Nothing to copy: that link is on the clipboard already.".into(),
-            (Note::NotCopied, Some(k)) => format!("Not copied: the desktop refused. Try {k} again."),
-            (Note::NotCopied, None) => "Not copied: the desktop refused.".into(),
+        match n {
+            Note::Already => self.t.already_copied.into(),
+            Note::NotCopied => (self.t.not_copied)(self.key(Command::Copy).as_deref()),
         }
     }
 
     fn not_opened(&self) -> String {
-        match self.0.name(Command::OpenAsIs) {
-            Some(k) => format!("Not opened yet: clean it up, or press {k} to open it as it is."),
-            None => "Not opened yet: clean it up, or use the button to open it as it is.".into(),
-        }
+        (self.t.not_opened)(self.key(Command::OpenAsIs).as_deref())
     }
 
     fn not_openable(&self) -> String {
-        self.label("Not opened: it needs https:// in front", Command::CleanUp) + "."
+        (self.t.not_openable)(self.key(Command::CleanUp).as_deref())
     }
 
     fn nothing(&self) -> String {
-        match self.0.name(Command::ReadClipboard) {
-            Some(k) => format!("Nothing to open yet. Copy a link, come back here and press {k}."),
-            None => "Nothing to open. Copy a link, then start this again.".into(),
-        }
+        (self.t.nothing_to_open)(self.key(Command::ReadClipboard).as_deref())
     }
 
     fn cancel(&self) -> String {
-        format!("{}: cancel", self.fixed(Command::Cancel))
+        format!(
+            "{}{}{}",
+            self.fixed(Command::Cancel),
+            self.t.colon,
+            self.t.to_cancel
+        )
     }
 
     /// What the keys do now, with `copy` for the key that copies.
-    fn hint(&self, view: View, cleaner: &Cleaner, copy: Option<String>) -> String {
+    fn hint(&self, view: View, cleaner: &Cleaner, copy: Option<String>) -> Vec<String> {
+        let t = self.t;
         let moves = format!("{}/{}", self.fixed(Command::Up), self.fixed(Command::Down));
         let open = self.fixed(Command::Open);
         let (rows, keys, end) = match view {
-            View::Browsers if !cleaner.openable() => {
-                // It can't be opened as it is.
-                ("1–9 / letter: select", Some(moves), self.cancel())
-            }
+            // It can't be opened as it is.
+            View::Browsers if !cleaner.openable() => (t.rows_select, Some(moves), self.cancel()),
             View::Browsers if cleaner.needs_confirming() => {
                 // Malformed: the usual keys only select.
-                let as_is = self.does(Command::OpenAsIs, "open");
-                ("1–9 / letter: select", as_is, self.cancel())
+                let as_is = self.does(Command::OpenAsIs, t.to_open);
+                (t.rows_select, as_is, self.cancel())
             }
-            View::Browsers => (
-                "1–9 / letter: open",
-                Some(format!("{moves}, {open}")),
-                self.cancel(),
-            ),
-            View::CleanUps => (
-                "1–9 or Space: tick",
-                Some(moves),
-                format!("{open} or {}: back", self.fixed(Command::Cancel)),
-            ),
+            View::Browsers => (t.rows_open, Some(format!("{moves}, {open}")), self.cancel()),
+            View::CleanUps => {
+                let cancel = self.fixed(Command::Cancel);
+                let back = format!("{open}{}{cancel}{}{}", t.or, t.colon, t.to_go_back);
+                (t.rows_tick, Some(moves), back)
+            }
         };
         let all = [Some(rows.to_string()), keys, copy, Some(end)];
-        all.into_iter().flatten().collect::<Vec<_>>().join(DOT)
+        all.into_iter().flatten().collect()
     }
 }
 
@@ -263,25 +244,26 @@ struct Words {
     errors: Vec<String>,
 }
 
-fn more(links: usize) -> String {
+/// After a link: how many more there are.
+fn more(links: usize, t: &Text) -> String {
     if links > 1 {
-        format!("   (+{} more)", links - 1)
+        format!("   {}", (t.more)(links - 1))
     } else {
         String::new()
     }
 }
 
 impl Words {
-    fn new(a: &Asked) -> Self {
+    fn new(a: &Asked, t: &Text) -> Self {
         let first = a.urls.first();
         Words {
             given: a.urls.iter().map(|u| u.given.clone()).collect(),
             opens_first: first.map(|u| &u.given) == a.open.first(),
-            more: more(a.urls.len()),
+            more: more(a.urls.len(), t),
             matched: first
                 .filter(|u| u.text != a.dec.match_url)
                 .map(|_| a.dec.match_url.clone()),
-            reason: a.dec.reason.clone(),
+            reason: (t.reason)(&a.dec.reason),
             errors: a.errors.clone(),
         }
     }
@@ -340,6 +322,7 @@ pub enum Outcome {
 
 pub struct State {
     pal: Palette,
+    t: &'static Text,
     keys: Keys,
     sources: Option<Sources>,
     words: Words,
@@ -383,6 +366,7 @@ pub struct State {
 impl State {
     pub fn new(
         pal: Palette,
+        t: &'static Text,
         keys: Keys,
         asked: &Asked,
         sources: Option<Sources>,
@@ -391,9 +375,10 @@ impl State {
     ) -> Self {
         let mut st = State {
             pal,
+            t,
             keys,
             sources,
-            words: Words::new(asked),
+            words: Words::new(asked, t),
             cleaner: Cleaner::new(asked.open.clone()),
             rows: Vec::new(),
             fixes: Vec::new(),
@@ -424,7 +409,7 @@ impl State {
 
     /// Starts afresh with these links.
     pub fn load(&mut self, asked: &Asked, rows: Vec<Row>) {
-        self.words = Words::new(asked);
+        self.words = Words::new(asked, self.t);
         self.cleaner = Cleaner::new(asked.open.clone());
         self.sel = asked
             .dec
@@ -470,6 +455,13 @@ impl State {
         }
     }
 
+    fn says(&self) -> Says<'_> {
+        Says {
+            keys: &self.keys,
+            t: self.t,
+        }
+    }
+
     pub fn size(&self) -> (i32, i32) {
         (self.width, self.height)
     }
@@ -512,7 +504,7 @@ impl State {
     pub fn set_opening(&mut self, i: usize) {
         self.sel = i;
         self.opening = true;
-        let text = opening_text(&self.rows[i].label);
+        let text = (self.t.opening)(&self.rows[i].label);
         self.hint = TextBlock::new(&text, BOLD, FONT_SIZE, self.pal.text, self.hint.y);
     }
 
@@ -542,9 +534,9 @@ impl State {
         self.list_top = c.y;
         self.above = c;
         self.empty_note = (self.view == View::Browsers && self.rows.is_empty())
-            .then(|| TextBlock::new(NO_BROWSERS, FONT, FONT_SIZE, self.pal.error, 0));
+            .then(|| TextBlock::new(self.t.no_browsers, FONT, FONT_SIZE, self.pal.error, 0));
         self.foot = (self.view == View::CleanUps).then(|| {
-            let label = Says(&self.keys).label(BACK, Action::Back.command());
+            let label = self.says().label(self.t.back, Action::Back.command());
             Button::new(Action::Back, label, PAD_X, 0)
         });
         self.set_hint(false);
@@ -564,7 +556,7 @@ impl State {
             .max();
         let widest_row = match self.view {
             View::Browsers => self.rows.iter().map(Row::natural_width).max(),
-            View::CleanUps => self.fixes.iter().map(FixRow::natural_width).max(),
+            View::CleanUps => self.fixes.iter().map(|f| f.natural_width(self.t)).max(),
         };
         let buttons = self.above.buttons.iter().map(|b| b.x + b.w - PAD_X).max();
         let need = widest_text.max(widest_row).max(buttons).unwrap_or(WRAP) + 2 * PAD_X;
@@ -575,6 +567,11 @@ impl State {
     /// Link lines start without their secrets (see `hide_secrets`);
     /// `Command::ShowLink` shows them whole.
     fn compose_links(&mut self, c: &mut Column) {
+        let t = self.t;
+        let named = |s: Selection| match s {
+            Selection::Clipboard => t.clipboard,
+            Selection::Primary => t.primary,
+        };
         self.hides = false;
         let mut line = |before: &str, link: &[u8], after: &str, colour| {
             let hidden = hide_secrets(link);
@@ -586,13 +583,13 @@ impl State {
         let w = &self.words;
         let mut before = String::new();
         if let Some(src) = &self.sources {
-            before = format!("{}: ", src.using.label());
+            before = format!("{}{}", named(src.using), t.colon);
             if let Held::Not(why) = src.held(src.using) {
-                line(&before, why.as_bytes(), "", self.pal.text);
+                line(&before, (t.why)(*why).as_bytes(), "", self.pal.text);
             }
         }
         match w.given.first() {
-            None if self.sources.is_none() => line("", NO_LINK.as_bytes(), "", self.pal.text),
+            None if self.sources.is_none() => line("", t.no_link.as_bytes(), "", self.pal.text),
             None => {}
             Some(first) => {
                 let cleaned = self.cleaner.links().first().filter(|_| self.cleaner.cleaned());
@@ -613,17 +610,17 @@ impl State {
         if let Some(src) = &self.sources {
             let other = src.using.other();
             let text = match src.held(other) {
-                Held::Not(why) => why.to_string(),
+                Held::Not(why) => (t.why)(*why).to_string(),
                 Held::Links(l) => {
                     let link = l[0].given.as_bytes();
                     // One line of it, and never its secrets: it's not what's
                     // being asked about.
                     let link = hide_secrets(link).unwrap_or_else(|| link.to_vec());
-                    short(&shown(&link), 44) + &more(l.len())
+                    short(&shown(&link), 44) + &more(l.len(), t)
                 }
             };
             c.text(
-                &format!("{}: {text}", other.label()),
+                &format!("{}{}{text}", named(other), t.colon),
                 MONO,
                 MONO_SIZE,
                 self.pal.url_grey,
@@ -632,20 +629,20 @@ impl State {
     }
 
     fn compose_browsers(&self, c: &mut Column) {
-        let pal = &self.pal;
-        let says = Says(&self.keys);
+        let (pal, t) = (&self.pal, self.t);
+        let says = self.says();
         let nothing_yet = says.nothing();
         c.y += 2;
         let switch = self.sources.as_ref().filter(|s| s.other_has_links()).map(|s| {
             let label = match s.using.other() {
-                Selection::Clipboard => USE_CLIPBOARD,
-                Selection::Primary => USE_PRIMARY,
+                Selection::Clipboard => t.use_clipboard,
+                Selection::Primary => t.use_primary,
             };
             (Action::Switch, label)
         });
         let reason = match switch {
             _ if !self.nothing() => &self.words.reason,
-            Some(_) => NOTHING_HERE,
+            Some(_) => t.nothing_here,
             // For a few milliseconds, usually: no words to flash past.
             None if self
                 .sources
@@ -668,15 +665,15 @@ impl State {
         }
         c.y += 6;
         for e in &self.words.errors {
-            c.text(&format!("{WARNING}{e}"), FONT, FONT_SIZE, pal.error);
+            c.text(&format!("{}{e}", t.warning), FONT, FONT_SIZE, pal.error);
         }
         if self.cleaner.found().is_empty() {
             return;
         }
         let toggle = if self.cleaner.toggles_off() {
-            Some((Action::Toggle, UNDO))
+            Some((Action::Toggle, t.undo))
         } else {
-            self.cleaner.can_toggle().then_some((Action::Toggle, CLEAN_UP))
+            self.cleaner.can_toggle().then_some((Action::Toggle, t.clean_up))
         };
         let bad = self.cleaner.needs_confirming();
         if bad {
@@ -684,7 +681,7 @@ impl State {
             c.y += PANEL_Y + 2;
             let top = c.y;
             c.text(
-                &format!("{WARNING}this link has {}.", summaries(self.cleaner.left(), true)),
+                &(t.malformed)(&t.summaries(self.cleaner.left(), true)),
                 BOLD,
                 FONT_SIZE,
                 pal.error,
@@ -698,51 +695,57 @@ impl State {
                 c.text(&why, BOLD, FONT_SIZE, pal.text);
             }
             c.y += 4;
-            let as_is = self.cleaner.openable().then_some((Action::OpenAsIs, OPEN_AS_IS));
-            let all = [toggle, Some((Action::Look, LOOK)), as_is];
+            let as_is = self
+                .cleaner
+                .openable()
+                .then_some((Action::OpenAsIs, t.open_as_is));
+            let all = [toggle, Some((Action::Look, t.look)), as_is];
             c.row(&says, &all.into_iter().flatten().collect::<Vec<_>>());
             c.panel = Some((top - PANEL_Y, c.y - top + 2 * PANEL_Y));
             c.y += PANEL_Y;
         } else if let Some(toggle) = toggle {
             if self.cleaner.cleaned() {
                 let what = if self.cleaner.only_scheme() {
-                    ADDED
+                    t.scheme_added
                 } else {
-                    CLEANED
+                    t.cleaned
                 };
                 c.text(what, FONT, FONT_SIZE, pal.text);
             } else {
-                let what = summaries(self.cleaner.left(), false);
-                c.text(&format!("This link has {what}."), FONT, FONT_SIZE, pal.text);
+                let what = t.summaries(self.cleaner.left(), false);
+                c.text(&(t.has)(&what), FONT, FONT_SIZE, pal.text);
             }
             c.y += 4;
-            c.row(&says, &[toggle, (Action::Look, LOOK)]);
+            c.row(&says, &[toggle, (Action::Look, t.look)]);
         } else {
             // Nothing wrong with it; there are only options.
-            c.row(&says, &[(Action::Look, OPTIONS)]);
+            c.row(&says, &[(Action::Look, t.options)]);
         }
         c.y += 6;
     }
 
     fn compose_clean_ups(&mut self, c: &mut Column) {
-        let pal = &self.pal;
+        let (pal, t) = (&self.pal, self.t);
         c.y += 2;
         let status = if self.cleaner.cleaned() {
-            CLEANED
+            t.cleaned
         } else {
-            AS_RECEIVED
+            t.as_received
         };
         c.text(status, FONT, FONT_SIZE, pal.text_grey);
         for f in self.cleaner.found() {
             c.y += 6;
             if self.cleaner.left().iter().all(|l| l.problem != f.problem) {
-                c.text(&format!("{FIXED}{}", f.summary()), FONT, FONT_SIZE, pal.text);
+                c.text(&format!("{}{}", t.fixed, t.summary(f)), FONT, FONT_SIZE, pal.text);
             } else if f.problem.serious() {
-                c.text(&format!("{WARNING}{}", f.detail()), BOLD, FONT_SIZE, pal.error);
+                c.text(
+                    &format!("{}{}", t.warning, t.detail(f)),
+                    BOLD,
+                    FONT_SIZE,
+                    pal.error,
+                );
             } else {
-                let mut detail = f.detail();
-                detail[..1].make_ascii_uppercase();
-                c.text(&detail, FONT, FONT_SIZE, pal.text);
+                c.text(&lang::capital(&t.detail(f)), FONT, FONT_SIZE, pal.text);
             }
         }
         c.y += 6;
@@ -760,36 +763,38 @@ impl State {
     }
 
     fn set_hint(&mut self, scrolls: bool) {
-        let says = Says(&self.keys);
+        let (says, t) = (self.says(), self.t);
         let copy = if self.nothing() || self.copy_is_idle() {
             None
         } else if self.sources.is_some() && self.cleaner.cleaned() {
-            says.does(Command::Copy, "copy cleaned link")
+            says.does(Command::Copy, t.to_copy_cleaned)
         } else {
-            says.does(Command::Copy, "copy link")
+            says.does(Command::Copy, t.to_copy)
         };
         // With `sources`, reading and copying get a line of their own.
         let (copy, more) = match self.sources {
             None => (copy, None),
             Some(_) => {
-                let read = says.does(Command::ReadClipboard, "read the clipboard again");
+                let read = says.does(Command::ReadClipboard, t.to_read_again);
                 (None, Some([copy, read]))
             }
         };
+        draw::set_font(FONT, FONT_SIZE);
+        let fill = |items: &[String]| text::fill(items, DOT, WRAP.into(), text::width);
         let mut text = match self.note {
             Some(note) => says.note(note),
             None if self.nothing() => says.cancel(),
-            None => says.hint(self.view, &self.cleaner, copy),
+            None => fill(&says.hint(self.view, &self.cleaner, copy)),
         };
         let more: Vec<String> = more.into_iter().flatten().flatten().collect();
         if !more.is_empty() {
-            text += &format!("\n{}", more.join(DOT));
+            text += &format!("\n{}", fill(&more));
         }
         if scrolls {
-            text += HINT_SCROLL;
+            text += &format!("\n{}", t.scroll);
         }
         if self.hides
-            && let Some(show) = says.does(Command::ShowLink, "show or hide the whole link")
+            && let Some(show) = says.does(Command::ShowLink, t.to_show_link)
         {
             text += &format!("\n{show}");
         }
@@ -1157,7 +1162,7 @@ impl State {
             if y + ROW_H > self.list_top && y < self.list_top + self.view_h {
                 match self.view {
                     View::Browsers => self.rows[i].draw(PAD_X, y, bar_w, i == self.sel, pal),
-                    View::CleanUps => self.fixes[i].draw(PAD_X, y, bar_w, i == self.fix_sel, pal),
+                    View::CleanUps => self.fixes[i].draw(PAD_X, y, bar_w, i == self.fix_sel, pal, self.t),
                 }
             }
         }
@@ -1179,45 +1184,21 @@ impl State {
     }
 }
 
-fn opening_text(label: &str) -> String {
-    format!("Opening in {label}…")
-}
-
-/// The problems in words, the serious ones or the others that are worth a
-/// clean-up: "a, b and c".
-fn summaries(found: &[Found], serious: bool) -> String {
-    let all: Vec<String> = found
-        .iter()
-        .filter(|f| f.problem.serious() == serious && f.problem.recommended())
-        .map(Found::summary)
-        .collect();
-    match all.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => all.concat(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cleanup::Fix;
-
-    /// Every one of these is in Ubuntu, Noto Sans, Cantarell, DejaVu Sans,
-    /// Liberation Sans and Inter, and their mono faces. Arrows (↑↓→) and
-    /// ⚠ aren't: the Xft build has no fallback font, so they drew as boxes.
-    fn fits_common_fonts(s: &str) -> bool {
-        s.chars().all(|c| c <= '\u{ff}' || "–—…".contains(c))
-    }
+    use crate::lang::{ALL, EN};
 
     #[test]
     fn the_hint_offers_to_open_only_when_the_keys_do() {
         let cleaner = |l: &str| Cleaner::new(vec![l.into()]);
         let keys = Keys::default();
-        let says = Says(&keys);
-        let hint = |view, cleaner: &Cleaner| says.hint(view, cleaner, None);
+        let says = Says { keys: &keys, t: &EN };
+        let hint = |view, cleaner: &Cleaner| says.hint(view, cleaner, None).join(DOT);
         let sound = cleaner("https://example.org/");
         assert_eq!(
-            says.hint(View::Browsers, &sound, says.does(Command::Copy, "copy link")),
+            says.hint(View::Browsers, &sound, says.does(Command::Copy, EN.to_copy))
+                .join(DOT),
             "1–9 / letter: open  ·  Up/Down, Enter  ·  Ctrl+C: copy link  ·  Esc: cancel"
         );
         let bad = cleaner("https://example.org/\u{1}a");
@@ -1243,11 +1224,12 @@ mod tests {
             k
         };
         let all = |k: &Keys| {
-            let says = Says(k);
+            let says = Says { keys: k, t: &EN };
             let bad = Cleaner::new(vec!["https://example.org/\u{1}a".into()]);
             [
-                says.hint(View::Browsers, &bad, says.does(Command::Copy, "copy link")),
-                says.label(CLEAN_UP, Command::CleanUp),
+                says.hint(View::Browsers, &bad, says.does(Command::Copy, EN.to_copy))
+                    .join(DOT),
+                says.label(EN.clean_up, Command::CleanUp),
                 says.note(Note::NotCopied),
                 says.not_opened(),
                 says.not_openable(),
@@ -1280,59 +1262,23 @@ mod tests {
                 "Nothing to open yet. Copy a link, come back here and press F5.",
             ]
         );
-        for s in all(&Keys::default())
-            .iter()
-            .chain(&all(&none))
-            .chain(&all(&other))
-        {
-            assert!(fits_common_fonts(s), "{s:?} has a glyph that common fonts lack");
-        }
     }
 
+    /// Key names follow the language; names in the config don't.
     #[test]
-    fn picker_text_avoids_glyphs_common_fonts_lack() {
-        for s in [
-            HINT_SCROLL,
-            ADDED,
-            NOTHING_HERE,
-            USE_CLIPBOARD,
-            USE_PRIMARY,
-            MATCHED_AS,
-            WARNING,
-            FIXED,
-            NO_BROWSERS,
-            NO_LINK,
-            CLEANED,
-            AS_RECEIVED,
-            CLEAN_UP,
-            UNDO,
-            LOOK,
-            OPTIONS,
-            OPEN_AS_IS,
-            BACK,
-            &opening_text("Work"),
-        ] {
-            assert!(fits_common_fonts(s), "{s:?} has a glyph that common fonts lack");
-        }
-        assert!(!fits_common_fonts("↑↓ Enter"));
-
-        // What's said about a link with everything wrong with it.
-        let link = b" https://example.org/\xe9\n \x01\t\xe2\x80\xae\xc2\xad?utm_id=1&fbclid=2".to_vec();
-        let c = Cleaner::new(vec![std::os::unix::ffi::OsStringExt::from_vec(link)]);
-        assert_eq!(c.found().len(), 7);
-        for f in c.found() {
-            assert!(fits_common_fonts(&f.detail()), "{}", f.detail());
-        }
-        for f in c.offered() {
-            assert!(fits_common_fonts(Fix::label(f)));
-        }
+    fn every_language_names_the_keys_its_own_way() {
+        let keys = Keys::default();
+        let label = |code: &str| {
+            let t = ALL.into_iter().find(|t| t.code == code).unwrap();
+            Says { keys: &keys, t }.label(t.open_as_is, Command::OpenAsIs)
+        };
+        assert_eq!(label("de"), "Unverändert öffnen (Strg+Eingabe)");
+        assert_eq!(label("ja"), "そのまま開く (Ctrl+Enter)");
+        let fr = ALL.into_iter().find(|t| t.code == "fr").unwrap();
+        let says = Says { keys: &keys, t: fr };
         assert_eq!(
-            summaries(c.found(), true),
-            "malformed UTF-8 in 1 place, 1 line break with spaces beside it, 1 control character and 2 invisible characters"
-        );
-        assert_eq!(
-            summaries(c.found(), false),
-            "1 line break or tab inside it and spaces or the like at the start"
+            says.hint(View::CleanUps, &Cleaner::new(vec![]), None).join(DOT),
+            "1–9 ou Espace\u{a0}: cocher  ·  Haut/Bas  ·  Entrée ou Échap\u{a0}: retour"
         );
     }
 }

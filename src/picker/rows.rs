@@ -12,6 +12,7 @@ use super::text::{BOLD, FONT, FONT_SIZE};
 use crate::browsers::ICON_SIZE;
 use crate::cleanup::Fix;
 use crate::colour::{self, Rgb};
+use crate::lang::Text;
 
 pub const BORDER: i32 = 3; // selection frame round each row
 pub const ROW_PAD_X: i32 = 6;
@@ -116,7 +117,6 @@ impl Row {
 
 /// Side of a clean-up's tick box.
 const BOX: i32 = 16;
-const RECOMMENDED: &str = "Recommended";
 
 /// A clean-up to tick or untick.
 pub struct FixRow {
@@ -126,15 +126,15 @@ pub struct FixRow {
 }
 
 impl FixRow {
-    pub fn natural_width(&self) -> i32 {
+    pub fn natural_width(&self, t: &Text) -> i32 {
         draw::set_font(FONT, FONT_SIZE);
-        let label = draw::width(self.fix.label()).ceil() as i32;
+        let label = draw::width((t.fix)(self.fix)).ceil() as i32;
         draw::set_font(BOLD, FONT_SIZE);
-        let tag = draw::width(RECOMMENDED).ceil() as i32;
+        let tag = draw::width(t.recommended).ceil() as i32;
         2 * BORDER + 2 * ROW_PAD_X + number_width() + 4 + BOX + 10 + label + 24 + tag
     }
 
-    pub fn draw(&self, x: i32, y: i32, w: i32, selected: bool, pal: &Palette) {
+    pub fn draw(&self, x: i32, y: i32, w: i32, selected: bool, pal: &Palette, t: &Text) {
         draw_bar(x, y, w, pal.row, selected, pal);
         let fg = colour::contrast(pal.row);
         let right = x + w - BORDER - ROW_PAD_X;
@@ -153,8 +153,8 @@ impl FixRow {
             }
             let ty = baseline(BOLD, y);
             draw::set_draw_color(col(fg));
-            let tw = draw::width(RECOMMENDED).ceil() as i32;
-            draw::draw_text(RECOMMENDED, right - RIM - tw, ty);
+            let tw = draw::width(t.recommended).ceil() as i32;
+            draw::draw_text(t.recommended, right - RIM - tw, ty);
         }
         let mut cx = x + BORDER + ROW_PAD_X;
         draw_centred(&self.number, cx, y, fg);
@@ -171,6 +171,6 @@ impl FixRow {
         draw::set_line_style(LineStyle::Solid, 0);
         let ty = baseline(FONT, y);
         draw::set_draw_color(col(fg));
-        draw::draw_text(self.fix.label(), cx + BOX + 10, ty);
+        draw::draw_text((t.fix)(self.fix), cx + BOX + 10, ty);
     }
 }

@@ -104,7 +104,7 @@ DISPLAY=:99 xdotool keyup Escape   # or whichever key
 or restart your Xvfb and openbox. In new test code, focus the window and
 use plain `xdotool key` rather than `--window`, and never pass an empty
 id: find windows with
-`xdotool search --onlyvisible --name '^Open link with' | tail -1`
+`xdotool search --onlyvisible --class '^browser-picker' | tail -1`
 and check the result is non-empty.
 
 **"picker didn't exit" under strace.** `strace -f` waits for every traced

@@ -14,6 +14,7 @@ use crate::browsers::LOG_MAX_BYTES;
 use crate::config::{Config, SCHEMA_JSON};
 use crate::discover::{Target, expand_user, home, self_exe, which};
 use crate::files::{OTHERS_MAX, read_regular, text};
+use crate::lang::{self, Entry, Text};
 use crate::quote::{repr, shell_join, shell_quote};
 use crate::schemes;
 
@@ -268,8 +269,7 @@ const DESKTOP_ENTRY: &str = "\
 [Desktop Entry]
 Type=Application
 Name=Browser Picker
-Comment=Choose which browser profile opens a link
-Exec={exec} -- %U
+{comment}Exec={exec} -- %U
 Icon={icon}
 Terminal=false
 StartupNotify=true
@@ -284,24 +284,19 @@ MimeType={types};
 const CLIPBOARD_ENTRY: &str = "\
 [Desktop Entry]
 Type=Application
-Name=Open Copied Link
-Comment=Choose which browser profile opens the link you copied
-Exec={exec} --from-clipboard -- %U
+{launcher}{launcher_comment}Exec={exec} --from-clipboard -- %U
 Icon={icon}
 Terminal=false
 StartupNotify=true
 StartupWMClass=browser-picker-clipboard
 Categories=Network;
-Keywords=browser;clipboard;link;paste;url;
-Actions=primary;edit;
+{keywords}Actions=primary;edit;
 
 [Desktop Action primary]
-Name=Open Selected Text
-Exec={exec} --from-clipboard=primary
+{selected}Exec={exec} --from-clipboard=primary
 
 [Desktop Action edit]
-Name=Edit Rules
-Exec=xdg-open {rules}
+{edit_rules}Exec=xdg-open {rules}
 ";
 
 fn is_executable(p: &Path) -> bool {
@@ -335,6 +330,16 @@ fn desktop_exec_arg(s: &str) -> Option<String> {
     }
     q.push('"');
     Some(q.replace('\\', "\\\\"))
+}
+
+/// The lines for `key` in every language, the plain one in English: the
+/// desktop picks.
+fn localised(key: &str, text: fn(&Entry) -> &'static str) -> String {
+    let line = |t: &Text| match t.code {
+        "en" => format!("{key}={}\n", text(&t.entry)),
+        code => format!("{key}[{code}]={}\n", text(&t.entry)),
+    };
+    lang::ALL.into_iter().map(line).collect()
 }
 
 /// Fills in an entry's `{name}`s in one pass, as a value could itself hold one.
@@ -449,6 +454,12 @@ pub fn cmd_install() -> i32 {
         ("rules", &rules),
         ("icon", &icon_value),
         ("types", &joined),
+        ("comment", &localised("Comment", |e| e.handler_comment)),
+        ("launcher", &localised("Name", |e| e.launcher)),
+        ("launcher_comment", &localised("Comment", |e| e.launcher_comment)),
+        ("keywords", &localised("Keywords", |e| e.keywords)),
+        ("selected", &localised("Name", |e| e.selected)),
+        ("edit_rules", &localised("Name", |e| e.edit_rules)),
     ];
     let entry = fill(DESKTOP_ENTRY, &values);
     for (file, data) in [

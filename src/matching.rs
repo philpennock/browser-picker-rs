@@ -143,6 +143,21 @@ pub fn rule_matches(r: &Rule, link: &Link) -> bool {
     true
 }
 
+/// What a decision rests on. `lang` puts it in words.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reason {
+    NoLink,
+    /// The rule's number, and its note or "".
+    Rule {
+        n: usize,
+        note: String,
+    },
+    Fallback,
+    NoMatch,
+    /// Several links, for different rules.
+    Differ,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Decision {
     /// Open here without asking.
@@ -151,7 +166,7 @@ pub struct Decision {
     pub choices: Option<Vec<String>>,
     /// Preselected in the picker.
     pub suggest: Option<String>,
-    pub reason: String,
+    pub reason: Reason,
     /// The URL rules were checked against.
     pub match_url: String,
 }
@@ -162,7 +177,7 @@ pub fn decide(url: &str, cfg: &Config) -> Decision {
             target: None,
             choices: None,
             suggest: None,
-            reason: "no URL given".into(),
+            reason: Reason::NoLink,
             match_url: String::new(),
         };
     }
@@ -174,10 +189,9 @@ pub fn decide(url: &str, cfg: &Config) -> Decision {
     let link = normalise(&match_url);
     for r in &cfg.rules {
         if rule_matches(r, &link) {
-            let reason = if r.note.is_empty() {
-                format!("rule {}", r.n)
-            } else {
-                format!("rule {}: {}", r.n, r.note)
+            let reason = Reason::Rule {
+                n: r.n,
+                note: r.note.clone(),
             };
             return match &r.target {
                 Some(t) => Decision {
@@ -202,14 +216,14 @@ pub fn decide(url: &str, cfg: &Config) -> Decision {
             target: Some(fb.clone()),
             choices: None,
             suggest: Some(fb.clone()),
-            reason: "no rule matched (fallback)".into(),
+            reason: Reason::Fallback,
             match_url,
         },
         None => Decision {
             target: None,
             choices: None,
             suggest: None,
-            reason: "no rule matched".into(),
+            reason: Reason::NoMatch,
             match_url,
         },
     }

@@ -1,0 +1,169 @@
+//! German. Formal, but without "Sie" where a plain infinitive will do.
+
+use super::{Entry, KeyName, Place, Text, Why, count};
+use crate::cleanup::{Fix, Problem};
+use crate::matching::Reason;
+
+pub static DE: Text = Text {
+    code: "de",
+    letters: "",
+
+    comma: ", ",
+    and: " und ",
+    or: " oder ",
+    colon: ": ",
+    stop: ". ",
+
+    title: "Link öffnen mit…",
+    no_link: "(kein Link: nur den Browser öffnen)",
+    no_browsers: "Keiner der Browser, die browser-picker kennt, wurde gefunden.",
+    more: |n| format!("(+{n} weitere)"),
+    warning: "Achtung: ",
+    opening: |browser| format!("Wird geöffnet in {browser}…"),
+    reason: |r| match r {
+        Reason::NoLink => "kein Link angegeben".into(),
+        Reason::Rule { n, note } if note.is_empty() => format!("Regel {n}"),
+        Reason::Rule { n, note } => format!("Regel {n}: {note}"),
+        Reason::Fallback => "keine passende Regel (Standardauswahl)".into(),
+        Reason::NoMatch => "keine passende Regel".into(),
+        Reason::Differ => "für diese Links gelten verschiedene Regeln".into(),
+    },
+
+    clean_up: "Bereinigen",
+    undo: "Bereinigung rückgängig machen",
+    look: "Genauer ansehen",
+    options: "Bereinigungen für diesen Link",
+    open_as_is: "Unverändert öffnen",
+    use_clipboard: "Stattdessen die Zwischenablage verwenden",
+    use_primary: "Stattdessen die primäre Auswahl verwenden",
+    back: "Zurück zu den Browsern",
+
+    rows_open: "1–9 / Buchstabe: öffnen",
+    rows_select: "1–9 / Buchstabe: auswählen",
+    rows_tick: "1–9 oder Leertaste: ankreuzen",
+    scroll: "Bild auf/ab, Pos1/Ende: durch die Liste blättern",
+    to_open: "öffnen",
+    to_cancel: "abbrechen",
+    to_go_back: "zurück",
+    to_copy: "Link kopieren",
+    to_copy_cleaned: "bereinigten Link kopieren",
+    to_read_again: "Zwischenablage neu lesen",
+    to_show_link: "ganzen Link ein- oder ausblenden",
+    key: |k| match k {
+        KeyName::Ctrl => "Strg",
+        KeyName::Alt => "Alt",
+        KeyName::Shift => "Umschalt",
+        KeyName::Enter => "Eingabe",
+        KeyName::Escape => "Esc",
+        KeyName::Insert => "Einfg",
+        KeyName::Delete => "Entf",
+        KeyName::Backspace => "Rücktaste",
+        KeyName::Left => "Links",
+        KeyName::Right => "Rechts",
+        KeyName::Up => "Auf",
+        KeyName::Down => "Ab",
+    },
+
+    recommended: "Empfohlen",
+    fixed: "Bereinigt: ",
+    cleaned: "Das ist der bereinigte Link, so wie er geöffnet wird.",
+    as_received: "Das ist der Link, so wie er ankam.",
+    scheme_added: "https:// wurde ergänzt: Im kopierten Text fehlt es.",
+    has: |what| format!("Dieser Link enthält {what}."),
+    malformed: |what| format!("Achtung: Dieser Link enthält {what}."),
+    not_opened: |key| match key {
+        Some(k) => format!("Noch nicht geöffnet: Link bereinigen oder mit {k} unverändert öffnen."),
+        None => "Noch nicht geöffnet: Link bereinigen oder mit der Schaltfläche unverändert öffnen.".into(),
+    },
+    not_openable: |key| match key {
+        Some(k) => format!("Nicht geöffnet: Davor muss https:// stehen ({k})."),
+        None => "Nicht geöffnet: Davor muss https:// stehen.".into(),
+    },
+    fix: |f| match f {
+        Fix::Scheme => "https:// voranstellen",
+        Fix::EscapeBytes => "Ungültige Bytes als %XX schreiben",
+        Fix::ReplaceBytes => "Ungültige Bytes durch U+FFFD ersetzen",
+        Fix::Breaks => "Zeilenumbrüche und Tabs entfernen",
+        Fix::Controls => "Steuerzeichen entfernen",
+        Fix::Invisible => "Unsichtbare Zeichen entfernen",
+        Fix::Ends => "Leerzeichen an den Enden entfernen",
+        Fix::Tracking => "Tracking-Parameter entfernen",
+    },
+    // After "enthält" and on their own, so in words that are the same in both.
+    problem: |p, n, places| match p {
+        Problem::NoScheme => "kein https:// am Anfang".into(),
+        Problem::BadBytes => format!("ungültiges UTF-8 an {}", count(n, "Stelle", "Stellen")),
+        Problem::Wrapped => count(
+            n,
+            "Zeilenumbruch mit Leerzeichen daneben",
+            "Zeilenumbrüche mit Leerzeichen daneben",
+        ),
+        Problem::Breaks => count(n, "Zeilenumbruch oder Tab", "Zeilenumbrüche oder Tabs"),
+        Problem::Controls => count(n, "Steuerzeichen", "Steuerzeichen"),
+        Problem::Invisible => count(n, "unsichtbares Zeichen", "unsichtbare Zeichen"),
+        Problem::Ends => format!("Leerzeichen oder Ähnliches {places}"),
+        Problem::Tracking => count(n, "Tracking-Parameter", "Tracking-Parameter"),
+    },
+    about: |p| match p {
+        Problem::NoScheme => {
+            "Viele Programme lassen es weg, aber ohne https:// lässt sich der Link nicht öffnen."
+        }
+        Problem::BadBytes => "Browser setzen dafür manchmal U+FFFD ein, und was dort stand, geht verloren.",
+        Problem::Wrapped => {
+            "Das kommt vom Umbrechen und Einrücken eines Links. Browser behalten die Leerzeichen bei, und damit ist es eine andere Adresse."
+        }
+        Problem::Breaks => "Browser überspringen das.",
+        Problem::Controls => "Steuerzeichen haben in Links nichts zu suchen.",
+        Problem::Invisible => "Der Link ist vielleicht nicht das, wonach er aussieht.",
+        Problem::Ends => "Browser ignorieren das meistens.",
+        Problem::Tracking => "Daran erkennt die Website, wo der Link gefunden wurde.",
+    },
+    within: |what, places| format!("{what}, in {places}"),
+    place: |p| match p {
+        Place::Start => "am Anfang",
+        Place::End => "am Ende",
+        Place::Address => "der Adresse",
+        Place::Query => "der Abfrage",
+        Place::Fragment => "dem Fragment",
+    },
+
+    clipboard: "Zwischenablage",
+    primary: "Primäre Auswahl",
+    why: |w| match w {
+        Why::Reading => "wird gelesen…",
+        Why::Unread => "zum Lesen in dieses Fenster klicken",
+        Why::Empty => "leer",
+        Why::NotLink => "kein Link",
+        Why::Secret => "als geheim markiert, daher nicht gelesen",
+        Why::NotText => "kein Text",
+        Why::TooLong => "zu lang für einen Link",
+        Why::NoAnswer => "keine Antwort vom Programm, aus dem es stammt",
+        Why::Missing => "auf diesem Desktop nicht vorhanden",
+    },
+    nothing_here: "Hier ist kein Link, aber in der anderen Quelle.",
+    nothing_to_open: |key| match key {
+        Some(k) => {
+            format!("Noch nichts zu öffnen. Einen Link kopieren, hierher zurückkehren und {k} drücken.")
+        }
+        None => "Nichts zu öffnen. Einen Link kopieren und dann neu starten.".into(),
+    },
+    not_copied: |key| match key {
+        Some(k) => format!("Nicht kopiert: Der Desktop hat es abgelehnt. Bitte {k} noch einmal drücken."),
+        None => "Nicht kopiert: Der Desktop hat es abgelehnt.".into(),
+    },
+    already_copied: "Nichts zu kopieren: Dieser Link ist schon in der Zwischenablage.",
+
+    not_web_link: "Das ist kein Weblink und wird deshalb nicht geöffnet.",
+    ignored: "ignoriert (kein Weblink): ",
+    could_not_start: |command, error| format!("{command} konnte nicht gestartet werden: {error}"),
+    close: "Schließen",
+
+    entry: Entry {
+        handler_comment: "Auswählen, in welchem Browserprofil ein Link geöffnet wird",
+        launcher: "Kopierten Link öffnen",
+        launcher_comment: "Auswählen, in welchem Browserprofil der kopierte Link geöffnet wird",
+        keywords: "Browser;Zwischenablage;Link;Einfügen;URL;",
+        selected: "Markierten Text öffnen",
+        edit_rules: "Regeln bearbeiten",
+    },
+};
