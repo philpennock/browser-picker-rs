@@ -40,6 +40,7 @@ mod files;
 mod fnmatch;
 mod holder;
 mod keys;
+mod lang;
 mod launch;
 mod matching;
 mod order;
@@ -377,7 +378,7 @@ fn cmd_explain(urls: &[Received], bad: &[Rejected], targets: &Targets, cfg: &Con
         if !u.is_empty() {
             println!("normalised: {}", printable(&normalise(&d.match_url).text));
         }
-        println!("decision:   {}", printable(&d.reason));
+        println!("decision:   {}", printable(&d.reason.to_string()));
         if let Some(target) = &d.target {
             let open = if u.is_empty() {
                 vec![]
@@ -448,6 +449,7 @@ fn run() -> i32 {
         return cmd_explain(&urls, &bad, &targets, &cfg);
     }
 
+    let text = lang::choose(cfg.language);
     let log = Log::open(&cfg);
     if cfg.log {
         eprintln!("{}", launch::LOG_WARNING);
@@ -459,19 +461,20 @@ fn run() -> i32 {
     if !bad.is_empty() && urls.is_empty() {
         // An alert doesn't wrap its text.
         let list: Vec<String> = bad.iter().map(|b| excerpt(&b.text, 80)).collect();
-        let why = if bad.iter().all(|b| b.too_long) {
-            "This link is too long, so not opening it."
-        } else {
-            "Not a web link, so not opening it."
-        };
-        picker::gui_error(why, &list.join("\n"));
+        let too_long = bad.iter().all(|b| b.too_long);
+        let why = |t: &lang::Text| if too_long { t.link_too_long } else { t.not_web_link }.into();
+        picker::gui_error(text, why, &list.join("\n"));
         return 2;
     }
 
     let mut asked = Asked::new(urls, &cfg);
     asked.errors.extend(bad.iter().map(|b| {
-        let why = if b.too_long { "too long" } else { "not a web link" };
-        format!("ignored ({why}): {}", excerpt(&b.text, 300))
+        let why = if b.too_long {
+            text.ignored_too_long
+        } else {
+            text.ignored
+        };
+        format!("{why}{}", excerpt(&b.text, 300))
     }));
     let clipboard = match a.mode {
         Mode::FromClipboard(s) if asked.urls.is_empty() => Some(s),
@@ -490,7 +493,7 @@ fn run() -> i32 {
             // Everything is open or found by now: from here, only the log
             // descriptor and exec of the browser (see picker.rs, "ready").
             trace::mark("ready");
-            (Some(t.clone()), asked.dec.reason.clone())
+            (Some(t.clone()), asked.dec.reason.to_string())
         }
         _ => {
             if a.mode == Mode::Normal && has_display() && !env_set("BROWSER_PICKER_FOREGROUND") {
@@ -502,6 +505,7 @@ fn run() -> i32 {
                 app_id,
                 targets: &targets,
                 cfg: &cfg,
+                text,
             };
             match picker::run_picker(&args) {
                 Ok(End::Picked(p)) => {
@@ -548,7 +552,8 @@ fn run() -> i32 {
         Ok(b) => b,
         Err(e) => {
             drop(handover);
-            picker::gui_error(&format!("Could not start {}: {e}", shell_join(&t.argv)), "");
+            let (command, e) = (shell_join(&t.argv), e.to_string());
+            picker::gui_error(text, |t| (t.could_not_start)(&command, &e), "");
             return 1;
         }
     };

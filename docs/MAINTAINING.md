@@ -205,7 +205,7 @@ maintainer agreed them in December 2026):
 - **What the picker says is made from the keys** (`Says` in
   `src/picker/state.rs`). Anything that names a key has to read well without
   one. Names in the config stay English; `Chord::name` makes the ones shown,
-  apart from them, for when they're translated.
+  apart from them, in the user's language.
 - **Left out**: sequences such as `g g`, ready-made sets, and the Super key,
   which desktops keep. Any could be added without breaking a config.
 
@@ -213,6 +213,39 @@ A key that types no ASCII goes by its place on a US keyboard, when what it
 types means nothing to the picker. FLTK only says what a key types. X11's own
 event has its place; under Wayland `src/activation.rs` hears each press
 as well and keeps them in order, as FLTK keeps no event we could look at.
+
+### What people see is translated, what they paste isn't
+
+`src/lang.rs` picks the language and `src/lang/` has one file for each. The
+choices behind it (the maintainer agreed them in December 2026):
+
+- **The window, its dialogs and the desktop entries are translated.** The
+  command line, mistakes in the config, stderr and the log aren't: scripts,
+  searches and bug reports depend on them. A mistake in the config shows in
+  English in the window too, as it quotes the config.
+- **Compiled in**, as `cargo install` can't install message files, and reading
+  one would take time at start-up. It's a struct of messages for each
+  language, so the compiler refuses one that's missing.
+- **Whole messages, not pieces.** Whatever depends on a number or a key is a
+  function, so each language has its own word order and plurals. The one
+  list that's put together, of a link's problems, is of phrases that can
+  also stand alone, so that they needn't be inflected.
+- **The locale comes from the environment** as GNU gettext reads it
+  (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`), without `setlocale`.
+- **Japanese is there to test what isn't Latin**: other fonts, no spaces to
+  wrap at. `nothing_is_acquired_after_start_up` runs in it as well. Its level
+  of politeness, and what's in kanji or kana, are described in `ja.rs`.
+- **The X11-only build has only languages that common fonts can show**
+  (those with no `letters`), and is in English instead of the others.
+- **A language lists the letters that need other fonts** (`letters`). Pango
+  opens fonts as it looks for a letter, so the picker measures them all
+  after the first frame and before `ready`. It showed only where no font has
+  Japanese, as on CI, where Pango tries every font there is.
+- **Left to right only.** Arabic or Hebrew would need the window mirrored.
+
+A new message goes into every language at once. Translations by an agent are
+unchecked until someone who speaks the language has read them; the README
+says so and asks for corrections.
 
 ### Ctrl+C leaves a process behind
 

@@ -276,6 +276,24 @@ A style's `bg` colours that row in every appearance. Its `fg` is used
 where it reads on that `bg`; otherwise the row gets black or white text,
 whichever reads better, so one `fg` serves light, dark and high contrast.
 
+### Language
+
+The picker speaks Dutch, English, French, German, Japanese and Spanish. It
+follows your desktop, or `language` in the config: `"nl"`, `"en"`, `"fr"`,
+`"de"`, `"ja"` or `"es"`. To try one without changing anything:
+
+```bash
+LANG=nl_NL.UTF-8 browser-picker --ask https://example.org/
+```
+
+The command line, mistakes in the config and the log stay in English. So
+does the X11-only build where it would be Japanese, as it draws with one
+font, which may not have the letters.
+
+An AI wrote the translations, and no native speaker has checked them yet.
+Corrections are very welcome, in an issue or a
+pull request: each language is one file in [`src/lang/`](src/lang/).
+
 ### Keys
 
 The picker says what its keys are. To change them, list the ones you want

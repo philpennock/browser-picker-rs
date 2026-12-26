@@ -37,6 +37,10 @@ log = false
 # contrast always follows the desktop.
 appearance = "auto"
 
+# The picker's language: "auto" follows the desktop's; or "en", "de", "es",
+# "fr", "ja" or "nl".
+language = "auto"
+
 # ---- Picker buttons ----------------------------------------------------------
 # By target, or by browser for all its profiles.
 #   bg, fg        colours: "#rrggbb" or a name like "firebrick". fg is

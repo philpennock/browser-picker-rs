@@ -28,7 +28,7 @@ while [ "$i" -lt "$runs" ]; do
 	"$@" --ask https://example.org/browser-picker-bench >/dev/null 2>&1 &
 	pid=$!
 	while :; do
-		w=$(xdotool search --onlyvisible --name '^Open link with' 2>/dev/null | tail -1) || true
+		w=$(xdotool search --onlyvisible --class '^browser-picker' 2>/dev/null | tail -1) || true
 		[ -n "$w" ] && break
 		kill -0 "$pid" 2>/dev/null || { echo "picker exited without a window" >&2; exit 1; }
 	done

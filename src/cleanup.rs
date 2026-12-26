@@ -12,6 +12,7 @@ use std::ops::Range;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 use crate::browsers::TRACKING;
+use crate::lang::Place;
 use crate::schemes;
 
 /// What a link copied without its scheme most likely had.
@@ -53,6 +54,18 @@ pub enum Fix {
     Ends,
     Tracking,
 }
+
+#[cfg(test)]
+pub const FIXES: [Fix; 8] = [
+    Fix::Scheme,
+    Fix::EscapeBytes,
+    Fix::ReplaceBytes,
+    Fix::Breaks,
+    Fix::Controls,
+    Fix::Invisible,
+    Fix::Ends,
+    Fix::Tracking,
+];
 
 const PROBLEMS: [Problem; 8] = [
     Problem::NoScheme,
@@ -99,19 +112,6 @@ impl Fix {
     /// something.
     pub fn recommended(self) -> bool {
         !matches!(self, Fix::ReplaceBytes | Fix::Tracking)
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Fix::Scheme => "Put https:// in front",
-            Fix::EscapeBytes => "Write bad bytes as %XX",
-            Fix::ReplaceBytes => "Replace bad bytes with U+FFFD",
-            Fix::Breaks => "Join up at line breaks and tabs",
-            Fix::Controls => "Remove control characters",
-            Fix::Invisible => "Remove invisible characters",
-            Fix::Ends => "Trim the ends",
-            Fix::Tracking => "Remove tracking tags",
-        }
     }
 }
 
@@ -291,23 +291,20 @@ fn apply(link: &[u8], fixes: Fixes) -> Vec<u8> {
     out
 }
 
-/// A problem found, with how often and where, over all the links.
+/// A problem found, with how often and where, over all the links. Putting it
+/// in words is for `lang`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
     pub problem: Problem,
-    count: usize,
+    pub count: usize,
     /// Parts of the link it's in, each once.
-    places: Vec<&'static str>,
+    pub places: Vec<Place>,
     /// The bytes, characters or names, each once.
-    items: Vec<String>,
-}
-
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
+    pub items: Vec<String>,
 }
 
 impl Found {
-    fn add(&mut self, place: &'static str, items: impl IntoIterator<Item = String>) {
+    fn add(&mut self, place: Place, items: impl IntoIterator<Item = String>) {
         self.count += 1;
         if !self.places.contains(&place) {
             self.places.push(place);
@@ -316,55 +313,6 @@ impl Found {
             if !self.items.contains(&i) {
                 self.items.push(i);
             }
-        }
-    }
-
-    /// The problem in a few words: "a link with ...".
-    pub fn summary(&self) -> String {
-        let n = self.count;
-        match self.problem {
-            Problem::NoScheme => "no https:// at the start".into(),
-            Problem::BadBytes => format!("malformed UTF-8 in {}", plural(n, "place", "places")),
-            Problem::Wrapped => plural(
-                n,
-                "line break with spaces beside it",
-                "line breaks with spaces beside them",
-            ),
-            Problem::Breaks => plural(n, "line break or tab inside it", "line breaks or tabs inside it"),
-            Problem::Controls => plural(n, "control character", "control characters"),
-            Problem::Invisible => plural(n, "invisible character", "invisible characters"),
-            Problem::Ends => format!("spaces or the like at the {}", self.places.join(" and ")),
-            Problem::Tracking => plural(n, "tracking tag", "tracking tags"),
-        }
-    }
-
-    /// The whole story: what it is, where, and what it does. Says nothing of
-    /// the link's text, which may be secret and hidden.
-    pub fn detail(&self) -> String {
-        const MOST: usize = 6;
-        let mut items = self.items[..self.items.len().min(MOST)].join(", ");
-        if self.items.len() > MOST {
-            items += ", …";
-        }
-        let what = self.summary();
-        let places = self.places.join(" and ");
-        match self.problem {
-            Problem::NoScheme => {
-                format!("{what}, which many programs leave out. It can't be opened without.")
-            }
-            Problem::BadBytes => format!(
-                "{what}, in the {places}: {items}. Browsers may put U+FFFD in place of each, which loses what was there."
-            ),
-            Problem::Wrapped => format!(
-                "{what}, in the {places}, as when a link is wrapped and indented. Browsers keep the spaces, which makes it a different address."
-            ),
-            Problem::Breaks => format!("{what}, in the {places}. Browsers skip these."),
-            Problem::Controls => format!("{what}, in the {places}: {items}. Links shouldn't have any."),
-            Problem::Invisible => {
-                format!("{what}, in the {places}: {items}. The link may not be what it looks like.")
-            }
-            Problem::Ends => format!("{what}: {items}. Browsers mostly ignore them."),
-            Problem::Tracking => format!("{what}: {items}. They tell the site where you found the link."),
         }
     }
 }
@@ -381,7 +329,7 @@ fn survey(links: &[OsString]) -> Vec<Found> {
         let link = link.as_bytes();
         let query = query(link);
         if !has_scheme(link) {
-            all[Problem::NoScheme as usize].add("start", []);
+            all[Problem::NoScheme as usize].add(Place::Start, []);
         }
         for (kind, r) in scan(link) {
             let Some(kind) = kind else { continue };
@@ -399,22 +347,23 @@ fn survey(links: &[OsString]) -> Vec<Found> {
             let place = match &query {
                 _ if kind == Problem::Ends => {
                     if r.start == 0 {
-                        "start"
+                        Place::Start
                     } else {
-                        "end"
+                        Place::End
                     }
                 }
-                Some(q) if r.start >= q.start && r.start < q.end => "query",
-                Some(q) if r.start < q.start => "address",
-                None if !link[..r.start].contains(&b'#') => "address",
-                _ => "fragment",
+                Some(q) if r.start >= q.start && r.start < q.end => Place::Query,
+                Some(q) if r.start < q.start => Place::Address,
+                None if !link[..r.start].contains(&b'#') => Place::Address,
+                _ => Place::Fragment,
             };
             all[kind as usize].add(place, items);
         }
         for p in query.map_or(&[][..], |q| &link[q]).split(|&b| b == b'&') {
             if is_tracking(p) {
                 let name = p.split(|&b| b == b'=').next().unwrap_or_default();
-                all[Problem::Tracking as usize].add("query", [String::from_utf8_lossy(name).into_owned()]);
+                all[Problem::Tracking as usize]
+                    .add(Place::Query, [String::from_utf8_lossy(name).into_owned()]);
             }
         }
     }
@@ -730,29 +679,6 @@ mod tests {
         ] {
             assert!(cleaner(&[link.as_bytes()]).offered().is_empty(), "{link}");
         }
-    }
-
-    #[test]
-    fn details_say_what_and_where_without_quoting_the_link() {
-        let c = cleaner(&[
-            b"https://example.org/a\xe9?token=s3cret\xff\xe9&utm_id=s3cret",
-            b" https://example.org/#a\x1bb",
-        ]);
-        let all: Vec<String> = c.found().iter().map(Found::detail).collect();
-        assert!(
-            all[0].starts_with("malformed UTF-8 in 3 places, in the address and query: E9, FF."),
-            "{all:?}"
-        );
-        assert!(
-            all[1].starts_with("1 control character, in the fragment: U+001B."),
-            "{all:?}"
-        );
-        assert!(
-            all[2].starts_with("spaces or the like at the start: U+0020."),
-            "{all:?}"
-        );
-        assert!(all[3].starts_with("1 tracking tag: utm_id."), "{all:?}");
-        assert!(!all.concat().contains("s3cret"));
     }
 
     /// Whatever is ticked, the link still leads to the same host: a clean-up
