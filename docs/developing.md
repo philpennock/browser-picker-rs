@@ -10,16 +10,16 @@ the reasons for them are in [MAINTAINING.md](MAINTAINING.md).
 [Task](https://taskfile.dev/). `task -l` lists them; `task --summary NAME`
 says what one runs. The ones used most:
 
-| Task | Runs |
-|---|---|
-| `task check` | formatting, lints on both builds, the tests that need no display |
-| `task test:gui:x11` | the X11 window tests, on an Xvfb and openbox it starts and stops |
-| `task test:gui:wayland` | every test on the Wayland build, window tests in headless sway and its X11 fallback on Xvfb |
-| `task test:all` | all of the above |
-| `task build:x11`, `task build:wayland` | a debug build, in `target-x11/` or `target-wayland/` |
-| `task install:wayland`, `task install:x11` | an optimised build, installed to `~/.cargo/bin` |
-| `task bench:compare BASE=origin/main` | start-up time against a base revision, alternating rounds |
-| `task report:tools` | which of the needed tools are installed |
+| Task                                       | Runs                                                                                        |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `task check`                               | formatting, lints on both builds, the tests that need no display                            |
+| `task test:gui:x11`                        | the X11 window tests, on an Xvfb and openbox it starts and stops                            |
+| `task test:gui:wayland`                    | every test on the Wayland build, window tests in headless sway and its X11 fallback on Xvfb |
+| `task test:all`                            | all of the above                                                                            |
+| `task build:x11`, `task build:wayland`     | a debug build, in `target-x11/` or `target-wayland/`                                        |
+| `task install:wayland`, `task install:x11` | an optimised build, installed to `~/.cargo/bin`                                             |
+| `task bench:compare BASE=origin/main`      | start-up time against a base revision, alternating rounds                                   |
+| `task report:tools`                        | which of the needed tools are installed                                                     |
 
 Each build target uses its own target directory, so the two builds don't
 replace each other, and is stamped and checked with `--version`.

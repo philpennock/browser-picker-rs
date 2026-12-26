@@ -286,17 +286,17 @@ down = "j"                   # as well as the Down arrow
 up = "k"
 ```
 
-| Action | What it does | Key |
-|---|---|---|
-| `copy` | copies the link | Ctrl+C |
-| `show_link` | shows the whole link, or hides part of it again | Ctrl+L |
-| `clean_up` | cleans up the link, or undoes that | Ctrl+K |
-| `look_closer` | lists the clean-ups | Ctrl+I |
-| `open_as_is` | opens a malformed link untouched | Ctrl+Enter |
-| `read_clipboard` | reads the clipboard again | Ctrl+V |
-| `switch_clipboard` | goes to the other clipboard | Ctrl+P |
-| `open`, `cancel` | as Enter and Escape do | extra keys only |
-| `up`, `down` | as the arrows do | extra keys only |
+| Action             | What it does                                    | Key             |
+| ------------------ | ----------------------------------------------- | --------------- |
+| `copy`             | copies the link                                 | Ctrl+C          |
+| `show_link`        | shows the whole link, or hides part of it again | Ctrl+L          |
+| `clean_up`         | cleans up the link, or undoes that              | Ctrl+K          |
+| `look_closer`      | lists the clean-ups                             | Ctrl+I          |
+| `open_as_is`       | opens a malformed link untouched                | Ctrl+Enter      |
+| `read_clipboard`   | reads the clipboard again                       | Ctrl+V          |
+| `switch_clipboard` | goes to the other clipboard                     | Ctrl+P          |
+| `open`, `cancel`   | as Enter and Escape do                          | extra keys only |
+| `up`, `down`       | as the arrows do                                | extra keys only |
 
 A key is a letter from a to z, `f1` to `f12`, `enter`, `insert`, `delete`,
 `backspace`, `left` or `right`, with any of `ctrl+`, `alt+` and `shift+` in
@@ -453,17 +453,17 @@ questions without a log.
 
 For testing, or for a desktop that answers wrongly or slowly:
 
-| Variable | Effect |
-|---|---|
-| `BROWSER_PICKER_APPEARANCE=light`, `dark` or `auto` | overrides the desktop and `appearance` in rules.toml |
-| `BROWSER_PICKER_HIGH_CONTRAST=1` or `0` | forces high contrast on or off |
-| `BROWSER_PICKER_TEXT_SCALE=1.25` | the text scale to use under Wayland in place of the desktop's; `1` for none |
-| `BROWSER_PICKER_PORTAL=off` | doesn't ask the desktop portal at all (no D-Bus); the three above still apply |
-| `FLTK_BACKEND=x11` | X11 (XWayland) even in a Wayland session |
-| `FLTK_SCALING_FACTOR=1.25` | scales the picker further, on any backend |
-| `BROWSER_PICKER_TRACE=1` | prints how long each start-up step took, and what the desktop said |
-| `BROWSER_PICKER_FOREGROUND=1` | stays in the foreground instead of detaching while the picker is open |
-| `BROWSER_PICKER_EDITOR` | the editor for `--edit`, before `$VISUAL` and `$EDITOR` |
+| Variable                                            | Effect                                                                        |
+| --------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `BROWSER_PICKER_APPEARANCE=light`, `dark` or `auto` | overrides the desktop and `appearance` in rules.toml                          |
+| `BROWSER_PICKER_HIGH_CONTRAST=1` or `0`             | forces high contrast on or off                                                |
+| `BROWSER_PICKER_TEXT_SCALE=1.25`                    | the text scale to use under Wayland in place of the desktop's; `1` for none   |
+| `BROWSER_PICKER_PORTAL=off`                         | doesn't ask the desktop portal at all (no D-Bus); the three above still apply |
+| `FLTK_BACKEND=x11`                                  | X11 (XWayland) even in a Wayland session                                      |
+| `FLTK_SCALING_FACTOR=1.25`                          | scales the picker further, on any backend                                     |
+| `BROWSER_PICKER_TRACE=1`                            | prints how long each start-up step took, and what the desktop said            |
+| `BROWSER_PICKER_FOREGROUND=1`                       | stays in the foreground instead of detaching while the picker is open         |
+| `BROWSER_PICKER_EDITOR`                             | the editor for `--edit`, before `$VISUAL` and `$EDITOR`                       |
 
 A value it doesn't understand is reported on stderr and ignored.
 
