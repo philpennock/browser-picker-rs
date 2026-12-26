@@ -265,10 +265,19 @@ fn file_uri(p: &Path) -> String {
     out
 }
 
-/// Links to open, and rejected arguments with the reason.
-fn split_urls(args: &[OsString]) -> (Vec<Received>, Vec<(String, String)>) {
-    let mut good = Vec::new();
+/// An argument we won't open.
+struct Rejected {
+    text: String,
+    why: String,
+    /// It's a link, but over `launch::LONGEST` with those before it.
+    too_long: bool,
+}
+
+/// Links to open, and rejected arguments.
+fn split_urls(args: &[OsString]) -> (Vec<Received>, Vec<Rejected>) {
+    let mut good: Vec<Received> = Vec::new();
     let mut bad = Vec::new();
+    let mut size = 0;
     for a in args {
         let mut link = Received::new(a.clone());
         if schemes::raw(&link.text).is_empty()
@@ -277,15 +286,32 @@ fn split_urls(args: &[OsString]) -> (Vec<Received>, Vec<(String, String)>) {
         {
             link = Received::new(file_uri(&p).into());
         }
-        if !schemes::accepted(&schemes::raw(&link.text)) {
-            bad.push((link.text, format!("not one of {}", schemes::accepted_list())));
+        let too_long = size + link.given.len() > launch::LONGEST;
+        let (why, too_long) = if !schemes::accepted(&schemes::raw(&link.text)) {
+            (format!("not one of {}", schemes::accepted_list()), false)
         } else if url::Url::parse(&link.text).is_err() {
-            bad.push((link.text, "not a valid link".into()));
+            ("not a valid link".into(), false)
+        } else if too_long {
+            let why = format!("too long: the most is {} bytes in all", launch::LONGEST);
+            (why, true)
         } else {
+            size += link.given.len();
             good.push(link);
-        }
+            continue;
+        };
+        bad.push(Rejected {
+            text: link.text,
+            why,
+            too_long,
+        });
     }
     (good, bad)
+}
+
+/// A rejected argument as a window shows it: anything can be in one, so on
+/// one line, and cut short lest the window outgrow the screen.
+fn excerpt(rejected: &str, most: usize) -> String {
+    picker::short(&printable(rejected), most)
 }
 
 // ---- --list and --explain -------------------------------------------------------
@@ -325,12 +351,12 @@ fn lossy(args: &[OsString]) -> Vec<String> {
     args.iter().map(|a| a.to_string_lossy().into_owned()).collect()
 }
 
-fn cmd_explain(urls: &[Received], bad: &[(String, String)], targets: &Targets, cfg: &Config) -> i32 {
+fn cmd_explain(urls: &[Received], bad: &[Rejected], targets: &Targets, cfg: &Config) -> i32 {
     for e in &cfg.errors {
         println!("config error: {e}");
     }
-    for (b, why) in bad {
-        println!("rejected:   {} ({why})", printable(b));
+    for b in bad {
+        println!("rejected:   {} ({})", printable(&b.text), b.why);
     }
     let none = [Received::new(OsString::new())];
     let urls = if urls.is_empty() { &none[..] } else { urls };
@@ -427,19 +453,26 @@ fn run() -> i32 {
         eprintln!("{}", launch::LOG_WARNING);
     }
     launch::prepare();
-    for (b, _) in &bad {
-        log.write(&format!("rejected {}", repr(b)));
+    for b in &bad {
+        log.write(&format!("rejected {}", repr(&b.text)));
     }
     if !bad.is_empty() && urls.is_empty() {
-        let list: Vec<&str> = bad.iter().map(|(b, _)| b.as_str()).collect();
-        picker::gui_error("Not a web link, so not opening it.", &list.join("\n"));
+        // An alert doesn't wrap its text.
+        let list: Vec<String> = bad.iter().map(|b| excerpt(&b.text, 80)).collect();
+        let why = if bad.iter().all(|b| b.too_long) {
+            "This link is too long, so not opening it."
+        } else {
+            "Not a web link, so not opening it."
+        };
+        picker::gui_error(why, &list.join("\n"));
         return 2;
     }
 
     let mut asked = Asked::new(urls, &cfg);
-    asked
-        .errors
-        .extend(bad.iter().map(|(b, _)| format!("ignored (not a web link): {b}")));
+    asked.errors.extend(bad.iter().map(|b| {
+        let why = if b.too_long { "too long" } else { "not a web link" };
+        format!("ignored ({why}): {}", excerpt(&b.text, 300))
+    }));
     let clipboard = match a.mode {
         Mode::FromClipboard(s) if asked.urls.is_empty() => Some(s),
         _ => None,

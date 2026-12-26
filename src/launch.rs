@@ -110,6 +110,11 @@ pub fn detach() {
     }
 }
 
+/// The most bytes of links the browser is given at once: 24 KiB. A running
+/// Chromium takes 32 KiB from a new one, working directory and options
+/// included, and is killed for more (docs/MAINTAINING.md).
+pub const LONGEST: usize = 24 * 1024;
+
 /// Starts the browser detached: its own session, no inherited descriptors,
 /// stdio on /dev/null, never through a shell. Spawn failures (such as a
 /// missing executable) are returned.
@@ -119,6 +124,12 @@ pub fn launch(t: &Target, urls: &[OsString], token: &TokenEnv) -> std::io::Resul
     // one as an option. The error goes to stderr, so it doesn't show the link.
     if urls.iter().any(|u| u.as_bytes().starts_with(b"-")) {
         return Err(std::io::Error::other("not a link: it starts with '-'"));
+    }
+    // Refused on arrival, but a clean-up can make a link longer.
+    let size: usize = urls.iter().map(|u| u.len()).sum();
+    if size > LONGEST {
+        let e = format!("too much to open: {size} bytes of links, and the most is {LONGEST}");
+        return Err(std::io::Error::other(e));
     }
     let argv = t.command(urls);
     // The path found at start-up, under the name the browser expects.

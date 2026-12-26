@@ -18,7 +18,8 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
-use super::{Answer, Clipboards, MOST, PATIENCE, Plan, Selection, plan};
+use super::{Answer, Clipboards, PATIENCE, Plan, Selection, plan};
+use crate::launch::LONGEST;
 use crate::wayland::*;
 
 /// How long after we have the focus the compositor has to say what's on
@@ -397,7 +398,7 @@ impl Reader {
         loop {
             match pipe.read(&mut buf) {
                 Ok(0) => return Some(Answer::Text(std::mem::take(got))),
-                Ok(n) if got.len() + n > MOST => return Some(Answer::TooLong),
+                Ok(n) if got.len() + n > LONGEST => return Some(Answer::TooLong),
                 Ok(n) => got.extend(&buf[..n]),
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(e) if e.kind() == ErrorKind::WouldBlock && since.elapsed() < PATIENCE => return None,

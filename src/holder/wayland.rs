@@ -152,3 +152,25 @@ impl super::Owner for Owner {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program that asks for the clipboard and then reads nothing mustn't
+    /// stop the others. (Here and not in tests/wayland.rs, as no link we take
+    /// is long enough to fill the pipes on the way to a real program.)
+    #[test]
+    fn a_reader_that_stops_is_given_up_on() {
+        let mut fds = [0; 2];
+        // SAFETY: a plain system call; both ends are owned by the Files.
+        let (_unread, pipe) = unsafe {
+            assert_eq!(libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC), 0);
+            (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1]))
+        };
+        let started = std::time::Instant::now();
+        let r = send(pipe, &vec![b'a'; 1 << 20]);
+        assert_eq!(r.unwrap_err().kind(), ErrorKind::TimedOut);
+        assert!(started.elapsed().as_millis() < 5000);
+    }
+}

@@ -11,7 +11,7 @@
 //! window manager test runs an `Xvfb` of its own.
 
 mod common;
-use common::Fixture;
+use common::{Fixture, link_of};
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStringExt;
@@ -57,6 +57,11 @@ impl Picker {
         Self::open_via(f, display, args, pointer, Command::new(common::BIN))
     }
 
+    /// As `open`, but waits for a window whose title matches `title`.
+    fn open_titled<S: AsRef<OsStr>>(f: &Fixture, display: &str, args: &[S], title: &str) -> Picker {
+        Self::open_as(f, display, args, (640, 200), Command::new(common::BIN), title)
+    }
+
     /// The picker started by `cmd` (the binary, or a wrapper that runs it
     /// with `args`).
     fn open_via<S: AsRef<OsStr>>(
@@ -64,7 +69,18 @@ impl Picker {
         display: &str,
         args: &[S],
         pointer: (i32, i32),
+        cmd: Command,
+    ) -> Picker {
+        Self::open_as(f, display, args, pointer, cmd, "^Open link with")
+    }
+
+    fn open_as<S: AsRef<OsStr>>(
+        f: &Fixture,
+        display: &str,
+        args: &[S],
+        pointer: (i32, i32),
         mut cmd: Command,
+        title: &str,
     ) -> Picker {
         xdotool(
             display,
@@ -91,7 +107,7 @@ impl Picker {
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         let window = loop {
-            let w = xdotool(display, &["search", "--onlyvisible", "--name", "^Open link with"]);
+            let w = xdotool(display, &["search", "--onlyvisible", "--name", title]);
             if let Some(id) = w.lines().last().filter(|l| !l.is_empty()) {
                 break id.to_string();
             }
@@ -371,6 +387,42 @@ fn config_errors_show_the_picker() {
         f.launched(1),
         ["--profile-directory=Profile 1 -- https://github.com/example-oss/x"]
     );
+}
+
+/// A link we won't open must never vanish without a word, whatever the
+/// rules say about it.
+#[test]
+fn a_link_over_the_limit_is_refused_in_a_window() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    // Matched by a rule that would open it.
+    let link = format!("https://github.com/example-oss/{}", "a".repeat(24_576));
+    let p = Picker::open_titled(&f, &d, &[&link], "^browser-picker$");
+    p.key("Return");
+    assert_eq!(p.wait(), 2);
+    assert!(f.launched(0).is_empty());
+}
+
+/// However long an argument we refuse is, the window that says so fits on
+/// the screen (1280x800).
+#[test]
+fn a_long_refused_argument_does_not_outgrow_the_screen() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    for nope in [format!("nope:{}", "W".repeat(100_000)), "nope:\n".repeat(1000)] {
+        let p = Picker::open(&f, &d, &[&nope, UNMATCHED]);
+        let (_, _, w, h) = p.geometry();
+        assert!(w <= 1280 && h <= 800, "the picker is {w}x{h}");
+        p.key("Escape");
+        assert_eq!(p.wait(), 1);
+
+        // Nothing else to open: an alert instead.
+        let p = Picker::open_titled(&f, &d, &[&nope], "^browser-picker$");
+        let (_, _, w, h) = p.geometry();
+        assert!(w <= 1280 && h <= 800, "the alert is {w}x{h}");
+        p.key("Return");
+        assert_eq!(p.wait(), 2);
+    }
 }
 
 /// Root y of the centre of row `n` counting back from the last (0 = last),
@@ -844,6 +896,42 @@ fn a_cleaned_up_copied_link_can_be_copied_back() {
     p.check_copied(b"https://example.org/a");
 }
 
+#[test]
+fn the_longest_copied_link_there_can_be_is_opened() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    f.record_arg();
+    let link = link_of(24_576);
+    let _c = Owner::new(&d, "clipboard", &[], &link);
+    let p = open_clipboard(&f, &d, "--from-clipboard");
+    std::thread::sleep(Duration::from_millis(200));
+    p.key("Return");
+    assert_eq!(p.wait(), 0);
+    assert!(f.arg().as_deref() == Some(&link[..]), "not opened whole");
+}
+
+/// Putting in `https://` takes this one over the limit.
+#[test]
+fn a_link_that_a_clean_up_makes_too_long_is_not_opened() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    f.record_arg();
+    let link = &link_of(24_576 + 8)[8..];
+    let _c = Owner::new(&d, "clipboard", &[], link);
+    let p = open_clipboard(&f, &d, "--from-clipboard");
+    std::thread::sleep(Duration::from_millis(200));
+    p.key("Return");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while xdotool(&d, &["search", "--onlyvisible", "--name", "^browser-picker$"]).is_empty() {
+        assert!(Instant::now() < deadline, "nothing said that it wasn't opened");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(150));
+    p.key("Return");
+    assert_eq!(p.wait(), 1);
+    assert!(!f.root().join("arg").exists(), "opened");
+}
+
 /// Whatever is in the clipboards, the picker says what kind of thing it is,
 /// never what it says, and doesn't wait long for it.
 #[test]
@@ -862,7 +950,9 @@ fn clipboards_that_hold_no_link() {
             false,
             "marked secret, so not read",
         ),
-        (&[], &long_link, false, "too long to be a URL"),
+        (&[], &long_link, false, "too long to open"),
+        // One byte more than we take.
+        (&[], &link_of(24_577), false, "too long to open"),
         (
             &[],
             b"https://example.org/",

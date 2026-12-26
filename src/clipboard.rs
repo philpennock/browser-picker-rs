@@ -16,10 +16,6 @@ use crate::cleanup;
 use crate::matching::Received;
 use crate::schemes;
 
-/// The most that's read: what Linux takes for one command-line argument,
-/// which is how the browser gets it.
-pub const MOST: usize = 128 * 1024;
-
 /// How long the program that owns a clipboard has to hand it over.
 const PATIENCE: Duration = Duration::from_secs(2);
 
@@ -150,7 +146,7 @@ impl From<Answer> for Held {
             Answer::Empty => "empty",
             Answer::Secret => "marked secret, so not read",
             Answer::NotText => "not text",
-            Answer::TooLong => "too long to be a URL",
+            Answer::TooLong => "too long to open",
             Answer::TimedOut => "no answer from the program it's in",
             Answer::Missing => "not on this desktop",
         })

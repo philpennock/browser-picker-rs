@@ -390,6 +390,9 @@ treats them carefully:
 - **Your links aren't edited.** The browser gets each one exactly as it
   arrived, unless you [clean it up](#cleaning-up-a-link) in the picker or
   set `unwrap = "open"` in your rules.
+- **Very long links are refused.** The browser is given at most 24 KiB
+  (24,576 bytes) of links at a time. Much beyond that, a Chromium-based
+  browser that's already running can be killed by its own hand-over.
 - **A link is only ever a link.** Each is parsed the way browsers parse
   them; anything but http, https and file links is refused, and none can
   start with `-`, so a link can't turn into a browser option. The desktop

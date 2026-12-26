@@ -9,7 +9,8 @@ use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c
 use std::ptr::{null, null_mut};
 use std::time::Instant;
 
-use super::{Answer, Clipboards, MOST, PATIENCE, Plan, Selection, plan};
+use super::{Answer, Clipboards, PATIENCE, Plan, Selection, plan};
+use crate::launch::LONGEST;
 
 type D = *mut c_void;
 type Atom = c_ulong;
@@ -206,10 +207,12 @@ impl Reader {
             Step::Idle => return None,
             Step::Types(since) => since,
             Step::Text(_) => {
-                return Some(match self.take(property, MOST) {
+                return Some(match self.take(property, LONGEST) {
                     _ if refused => Answer::NotText,
                     // It would come in pieces: only done for what's long.
                     Ok((t, _)) if t == self.incr => Answer::TooLong,
+                    // Properties are read four bytes at a time.
+                    Ok((_, text)) if text.len() > LONGEST => Answer::TooLong,
                     Ok((_, text)) => Answer::Text(text),
                     Err(a) => a,
                 });

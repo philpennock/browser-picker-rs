@@ -51,6 +51,7 @@ use look::{
 };
 use rows::Row;
 use state::{Outcome, Sources, State};
+pub use text::short;
 use wl::Wl;
 #[cfg(feature = "wayland")]
 use wl::wayland_activation;

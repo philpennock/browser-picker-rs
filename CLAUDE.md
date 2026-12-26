@@ -36,6 +36,10 @@ found it, and raise needed cleanup unasked.
   only exceptions are ones the user asked for: `unwrap = "open"`, and
   the clean-ups they choose in the picker (`src/cleanup.rs`). A malformed
   link is never opened without asking, even by a rule.
+- **Never silently discard a link.** Whatever we're asked to open, and
+  whatever is wrong with it, the user must see what became of it: if it
+  can't be opened, open a window that says so, even if all it does is
+  refuse. An error on stderr doesn't count.
 - **Public-release hygiene.** Examples, fixtures, tests and commit messages
   use only the neutral names in [docs/MAINTAINING.md](docs/MAINTAINING.md#hygiene).
   Never add real people, organisations, email addresses, or hints about

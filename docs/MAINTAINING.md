@@ -262,7 +262,7 @@ plain X11 the clipboard is then empty.
   argument without a scheme is refused, or is a file.
 - **We read it ourselves**, not through FLTK, which can't read PRIMARY
   under Wayland, sets no limit on size or time, and changes line ends. The
-  limits are 128 KB (Linux's for one argument) and two seconds.
+  limits are `launch::LONGEST` (see below) and two seconds.
 - **Under Wayland the window must come first.** A client is only told what's
   on offer once it has the focus; GNOME turned down the protocols that
   don't need it. The reader's device has to exist before the window has
@@ -279,6 +279,35 @@ plain X11 the clipboard is then empty.
   (X11), so nothing is opened after `ready`. Icons for every target are
   loaded first, as the link may call for any. One gap: a link in a
   script whose font isn't loaded yet makes Pango open the font.
+
+### Links have a length limit
+
+The browser is given at most 24 KiB of links at a time (`launch::LONGEST`),
+however they arrived and whichever browser it is. The maintainer wants a
+limit of our own, well clear of anyone else's, as bugs live near those.
+
+The nearest one is Chromium's. A new process hands its command line to the
+one already running through a 32 KiB buffer (`kMaxMessageLength` in its
+`process_singleton_posix.cc`), which also holds the working directory (up to
+4 KiB), the program's path and its options. When it doesn't fit, the new
+process takes the running one for hung and kills it, windows and all.
+Checked with Chrome for Testing 159, 2026-12: from a short directory, a link
+of 32,560 bytes was cut short and one of 32,700 killed the browser; from a
+directory of 3,896 bytes, 27,000 arrived whole and 32,000 killed it.
+
+So 32 KiB itself, the most Chromium's address bar shows, is too much. 24 KiB
+leaves 8 KiB for the rest, and is three times the 8,000 bytes that RFC 9110
+(section 4.1) wants supported. Linux's own limit, 131,071 bytes for one
+argument, is far off.
+
+A link that's too long is refused, not cut: the browser gets all of it or
+nothing. The refusal is always a window, whatever the rules say: a link that
+vanishes looks like a bug. `launch` checks again, as putting in `https://` or cleaning up can
+make a link longer.
+
+To do: limits for each browser, as others may take more. And a refusal that
+offers a way on: clean the link up if that brings it under the limit, or else
+copy it, exactly as received.
 
 ### A link can't borrow another site's rule
 

@@ -754,6 +754,46 @@ fn links_are_opened_exactly_as_received() {
     }
 }
 
+/// The limit is on all the links together, as the browser gets them at once.
+#[test]
+fn links_that_are_too_long_are_rejected() {
+    let link = |len| String::from_utf8(common::link_of(len)).unwrap();
+    let f = Fixture::new();
+    let longest = link(24_576);
+    assert!(
+        f.opened(longest.as_ref()) == longest.as_bytes(),
+        "not opened whole"
+    );
+
+    let f = Fixture::new();
+    let over = link(24_577);
+    let out = f.run(&[&over]);
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("too long") && !stderr.contains("aaaa"),
+        "{stderr}"
+    );
+    assert!(f.launched(0).is_empty());
+    assert!(f.log().contains(&format!("rejected '{over}'")));
+
+    let short = "https://github.com/example-oss/x";
+    let out = f.run(&[short, &longest]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        f.launched(1),
+        [format!("--profile-directory=Profile 1 -- {short}")]
+    );
+
+    let out = f.stdout(&["--explain", &over]);
+    let want = format!("rejected:   {over} (too long: the most is 24576 bytes in all)\n");
+    assert!(
+        out.starts_with(&want),
+        "{}",
+        &out[out.len().saturating_sub(200)..]
+    );
+}
+
 #[test]
 fn rejected_links() {
     let f = Fixture::new();
