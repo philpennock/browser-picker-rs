@@ -930,6 +930,132 @@ fn install_writes_a_launcher_for_the_clipboard() {
     assert!(std::fs::read_to_string(&icon).unwrap().starts_with("<svg "));
 }
 
+/// A schema saved beside the rules is kept in step with the program, but
+/// nobody is given one they didn't ask for.
+#[test]
+fn install_updates_a_saved_schema() {
+    let f = Fixture::with_rules("");
+    let schema = f.rules_path().with_file_name("rules.schema.json");
+    let install = || {
+        let out = f.run(&["--install"]);
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert_eq!(out.status.code(), Some(0), "{stdout}");
+        stdout
+    };
+    let stdout = install();
+    assert!(!schema.exists(), "made a schema nobody asked for");
+    assert!(!stdout.contains("schema"), "{stdout}");
+
+    // A symlink, as people keep it with their dotfiles: it must stay one.
+    let real = f.home().join("dotfiles.json");
+    std::fs::write(&real, "{}").unwrap();
+    std::os::unix::fs::symlink(&real, &schema).unwrap();
+    let stdout = install();
+    assert!(
+        stdout.contains(&format!("\nupdated {}\n", schema.display())),
+        "{stdout}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&real).unwrap(),
+        f.stdout(&["--schema-json"])
+    );
+    assert!(schema.is_symlink(), "the symlink was replaced");
+    assert_eq!(std::fs::read_to_string(f.rules_path()).unwrap(), "");
+
+    let stdout = install();
+    assert!(
+        stdout.contains(&format!("\nalready up to date: {}\n", schema.display())),
+        "{stdout}"
+    );
+
+    // Can't be written (a directory, as tests may run as root): only a warning.
+    std::fs::remove_file(&schema).unwrap();
+    std::fs::create_dir(&schema).unwrap();
+    let stdout = install();
+    assert!(
+        stdout.contains(&format!("\nwarning: cannot update {}: ", schema.display())),
+        "{stdout}"
+    );
+}
+
+/// Whatever is where the schema should be, --install neither hangs on it nor
+/// reads it all.
+#[test]
+fn install_survives_an_odd_schema() {
+    use std::os::unix::process::CommandExt;
+    use std::time::{Duration, Instant};
+    let f = Fixture::with_rules("");
+    let schema = f.rules_path().with_file_name("rules.schema.json");
+    let install = || {
+        let stdout = f.root().join("stdout");
+        let mut cmd = std::process::Command::new(common::BIN);
+        // So a bug here can't eat all the memory.
+        let limit = libc::rlimit {
+            rlim_cur: 1 << 30,
+            rlim_max: 1 << 30,
+        };
+        // SAFETY: setrlimit is a plain system call.
+        unsafe {
+            cmd.pre_exec(move || match libc::setrlimit(libc::RLIMIT_AS, &limit) {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            });
+        }
+        let mut child = cmd
+            .env_clear()
+            .env("HOME", f.home())
+            .env("PATH", f.bin())
+            .arg("--install")
+            .stdout(std::fs::File::create(&stdout).unwrap())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(s) = child.try_wait().unwrap() {
+                break s;
+            }
+            if Instant::now() > deadline {
+                child.kill().unwrap();
+                panic!("--install hung on {}", schema.display());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let stdout = std::fs::read_to_string(&stdout).unwrap();
+        assert_eq!(status.code(), Some(0), "{stdout}");
+        stdout
+    };
+    let refused = format!(
+        "\nwarning: cannot update {}: not a regular file\n",
+        schema.display()
+    );
+
+    // A pipe nobody writes to: just opening it would block.
+    let path = std::ffi::CString::new(schema.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: a valid NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    let stdout = install();
+    assert!(stdout.contains(&refused), "{stdout}");
+
+    // A device that never ends.
+    std::fs::remove_file(&schema).unwrap();
+    std::os::unix::fs::symlink("/dev/zero", &schema).unwrap();
+    let stdout = install();
+    assert!(stdout.contains(&refused), "{stdout}");
+
+    // A terabyte, all of it a hole: too big to read whole.
+    std::fs::remove_file(&schema).unwrap();
+    std::fs::File::create(&schema).unwrap().set_len(1 << 40).unwrap();
+    let stdout = install();
+    assert!(
+        stdout.contains(&format!("\nupdated {}\n", schema.display())),
+        "{stdout}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&schema).unwrap(),
+        f.stdout(&["--schema-json"])
+    );
+}
+
 /// `xdg-settings set default-web-browser` also registers `about` and
 /// `unknown`, which we refuse, in mimeapps.list and in our desktop entry.
 #[test]

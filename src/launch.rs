@@ -2,7 +2,7 @@
 //! `--install` and `--edit`.
 
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
@@ -11,7 +11,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::Instant;
 
 use crate::browsers::LOG_MAX_BYTES;
-use crate::config::Config;
+use crate::config::{Config, SCHEMA_JSON};
 use crate::discover::{Target, expand_user, home, self_exe, which};
 use crate::quote::{repr, shell_join, shell_quote};
 use crate::schemes;
@@ -387,6 +387,40 @@ fn unregister_refused(file: &Path, app: &str) -> std::io::Result<Vec<String>> {
     Ok(removed)
 }
 
+/// Brings a copy of the schema that sits beside the rules file up to date:
+/// one from an older version marks new settings as mistakes. Only a copy
+/// that's there already, as only some people want one. Written in place, so
+/// a symlinked copy stays a symlink.
+fn update_schema(rules: &Path) {
+    let file = rules.with_file_name("rules.schema.json");
+    match replace_if_different(&file, SCHEMA_JSON.as_bytes()) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(true) => println!("updated {}", file.display()),
+        Ok(false) => println!("already up to date: {}", file.display()),
+        // Not worth failing the install for: links don't depend on it.
+        Err(e) => println!("warning: cannot update {}: {e}", file.display()),
+    }
+}
+
+/// Makes an existing file hold `data`. Returns whether it had to change.
+/// The path could lead anywhere, so its type is checked before opening it (a
+/// pipe would block, and a device never end), and no more is read than it
+/// takes to see a difference.
+fn replace_if_different(file: &Path, data: &[u8]) -> std::io::Result<bool> {
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    let mut old = Vec::new();
+    std::fs::File::open(file)?
+        .take(data.len() as u64 + 1)
+        .read_to_end(&mut old)?;
+    if old == data {
+        return Ok(false);
+    }
+    std::fs::write(file, data)?;
+    Ok(true)
+}
+
 pub fn cmd_install() -> i32 {
     let me = self_exe().unwrap_or_else(|| PathBuf::from("browser-picker"));
     let me_s = me.to_string_lossy().into_owned();
@@ -433,6 +467,7 @@ pub fn cmd_install() -> i32 {
         }
         println!("wrote {}", file.display());
     }
+    update_schema(&config_path());
     let dir_s = dir.to_string_lossy().into_owned();
     let run = |c: &[&str]| {
         if which(c[0]).is_none() {

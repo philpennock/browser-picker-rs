@@ -93,7 +93,9 @@ the binary you run, so run the installed one:
 It runs `xdg-settings`, `xdg-mime` and `update-desktop-database` for you,
 naming each command before it runs and saying how it went and how long it
 took. The first can take several seconds. It also adds an application,
-[Open Copied Link](#a-launcher-and-a-hotkey), which you can ignore.
+[Open Copied Link](#a-launcher-and-a-hotkey), which you can ignore. If
+you've saved the `--schema-json` output beside your rules file, as
+`rules.schema.json`, it brings that copy up to date.
 
 To undo the install, choose another default browser in your desktop's
 settings, then delete what it wrote:
@@ -105,8 +107,8 @@ rm ~/.local/share/icons/hicolor/scalable/apps/browser-picker.svg
 
 To update later, run the same `cargo install` command again (after a
 `git pull` in the copy of the repository), then
-`~/.cargo/bin/browser-picker --install`, in case the desktop entries have
-changed.
+`~/.cargo/bin/browser-picker --install`, in case the desktop entries or
+the schema have changed.
 
 ### Wayland and X11
 
