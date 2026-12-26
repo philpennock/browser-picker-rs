@@ -2,7 +2,7 @@
 //! go through here; `picker.rs` does what the returned `Outcome` says.
 //!
 //! There are two views in the one window: the browsers, and the clean-ups
-//! for a link (Ctrl+I). Each is text, a list, and a hint, laid out afresh by
+//! for a link (`Command::LookCloser`). Each is text, a list, and a hint, laid out afresh by
 //! `compose` whenever something other than the selection changes.
 
 use std::ffi::OsString;
@@ -11,6 +11,7 @@ use std::os::unix::ffi::OsStrExt;
 use fltk::draw;
 use fltk::enums::{Font, Key, Shortcut};
 
+use super::keyboard::Press;
 use super::look::{Palette, col};
 use super::rows::{self, FixRow, ROW_GAP, ROW_H, ROW_PITCH, Row};
 use super::text::{BOLD, FONT, FONT_SIZE, MONO, MONO_SIZE, TextBlock, WRAP, hide_secrets, short, shown};
@@ -18,6 +19,7 @@ use crate::asked::Asked;
 use crate::cleanup::{Cleaner, Found};
 use crate::clipboard::{self, Held, Selection};
 use crate::colour::{self, Rgb};
+use crate::keys::{Command, Keys};
 use crate::matching::Received;
 
 const PAD_X: i32 = 12; // window edge to content
@@ -30,31 +32,16 @@ const PANEL_Y: i32 = 6;
 // punctuation marks (see `fits_common_fonts`): the Xft build draws each
 // string in one font, with no fallback, so a glyph the desktop's font
 // lacks shows as a box. Ubuntu and Noto Sans have no arrows, for one.
-const HINT: &str = "1–9 / letter: open  ·  Up/Down, Enter  ·  ";
-/// With a malformed link, when the usual keys only select.
-const HINT_CONFIRM: &str = "1–9 / letter: select  ·  Ctrl+Enter: open  ·  ";
-/// With a link that can't be opened as it is.
-const HINT_SELECT: &str = "1–9 / letter: select  ·  Up/Down  ·  ";
-const HINT_FIXES: &str = "1–9 or Space: tick  ·  Up/Down  ·  ";
-const HINT_COPY: &str = "Ctrl+C: copy link  ·  ";
-const HINT_COPY_CLEANED: &str = "Ctrl+C: copy cleaned link  ·  ";
-const HINT_CANCEL: &str = "Esc: cancel";
-const HINT_BACK: &str = "Enter or Esc: back";
-const HINT_READ: &str = "Ctrl+V: read the clipboard again";
 const HINT_SCROLL: &str = "\nPage Up/Down, Home/End: move through the list";
-const HINT_HIDDEN: &str = "\nCtrl+L: show or hide the whole link";
+/// Between two keys in the hint.
+const DOT: &str = "  ·  ";
 const MATCHED_AS: &str = "-> ";
 const WARNING: &str = "Warning: ";
 const FIXED: &str = "Cleaned up: ";
 const NO_LINK: &str = "(no link: just open the browser)";
 const NO_BROWSERS: &str = "No browsers found. Check BROWSERS in src/browsers.rs.";
-const NOT_COPIED: &str = "Not copied: the desktop refused. Try Ctrl+C again.";
-const NOT_OPENED: &str = "Not opened yet: clean it up, or press Ctrl+Enter to open it as it is.";
 const CLEANED: &str = "This is the link cleaned up, as it will be opened.";
-const NOT_OPENABLE: &str = "Not opened: it needs https:// in front (Ctrl+K).";
 const ADDED: &str = "https:// was added: the copied text has none.";
-const ALREADY: &str = "Nothing to copy: that link is on the clipboard already.";
-const NOTHING: &str = "Nothing to open yet. Copy a link, come back here and press Ctrl+V.";
 const NOTHING_HERE: &str = "There's no link here, but the other has one.";
 const AS_RECEIVED: &str = "This is the link as it arrived.";
 
@@ -73,19 +60,123 @@ enum Action {
     Switch,
 }
 
-const CLEAN_UP: &str = "Clean up (Ctrl+K)";
-const UNDO: &str = "Undo clean-up (Ctrl+K)";
-const LOOK: &str = "Look closer (Ctrl+I)";
-const OPTIONS: &str = "Clean-ups for this link (Ctrl+I)";
-const OPEN_AS_IS: &str = "Open as it is (Ctrl+Enter)";
-const USE_CLIPBOARD: &str = "Use the clipboard instead (Ctrl+P)";
-const USE_PRIMARY: &str = "Use the primary selection instead (Ctrl+P)";
-const BACK: &str = "Back to the browsers (Enter)";
+const CLEAN_UP: &str = "Clean up";
+const UNDO: &str = "Undo clean-up";
+const LOOK: &str = "Look closer";
+const OPTIONS: &str = "Clean-ups for this link";
+const OPEN_AS_IS: &str = "Open as it is";
+const USE_CLIPBOARD: &str = "Use the clipboard instead";
+const USE_PRIMARY: &str = "Use the primary selection instead";
+const BACK: &str = "Back to the browsers";
+
+impl Action {
+    /// The command whose key does the same.
+    fn command(self) -> Command {
+        match self {
+            Action::Toggle => Command::CleanUp,
+            Action::Look => Command::LookCloser,
+            Action::Back => Command::Open,
+            Action::OpenAsIs => Command::OpenAsIs,
+            Action::Switch => Command::SwitchClipboard,
+        }
+    }
+}
+
+/// Said in place of the keys, after a copy.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Note {
+    NotCopied,
+    /// It's on the clipboard already.
+    Already,
+}
+
+/// What the picker says that names a key. Any key but the fixed ones may
+/// have been taken away, so each of these also has to make sense without.
+struct Says<'a>(&'a Keys);
+
+impl Says<'_> {
+    /// `text`, and then the key in brackets.
+    fn label(&self, text: &str, cmd: Command) -> String {
+        match self.0.name(cmd) {
+            Some(k) => format!("{text} ({k})"),
+            None => text.into(),
+        }
+    }
+
+    /// `"Ctrl+C: copy link"`.
+    fn does(&self, cmd: Command, what: &str) -> Option<String> {
+        Some(format!("{}: {what}", self.0.name(cmd)?))
+    }
+
+    /// A key that has a name whatever the config says.
+    fn fixed(&self, cmd: Command) -> String {
+        self.0.name(cmd).unwrap_or_default()
+    }
+
+    fn note(&self, n: Note) -> String {
+        match (n, self.0.name(Command::Copy)) {
+            (Note::Already, _) => "Nothing to copy: that link is on the clipboard already.".into(),
+            (Note::NotCopied, Some(k)) => format!("Not copied: the desktop refused. Try {k} again."),
+            (Note::NotCopied, None) => "Not copied: the desktop refused.".into(),
+        }
+    }
+
+    fn not_opened(&self) -> String {
+        match self.0.name(Command::OpenAsIs) {
+            Some(k) => format!("Not opened yet: clean it up, or press {k} to open it as it is."),
+            None => "Not opened yet: clean it up, or use the button to open it as it is.".into(),
+        }
+    }
+
+    fn not_openable(&self) -> String {
+        self.label("Not opened: it needs https:// in front", Command::CleanUp) + "."
+    }
+
+    fn nothing(&self) -> String {
+        match self.0.name(Command::ReadClipboard) {
+            Some(k) => format!("Nothing to open yet. Copy a link, come back here and press {k}."),
+            None => "Nothing to open. Copy a link, then start this again.".into(),
+        }
+    }
+
+    fn cancel(&self) -> String {
+        format!("{}: cancel", self.fixed(Command::Cancel))
+    }
+
+    /// What the keys do now, with `copy` for the key that copies.
+    fn hint(&self, view: View, cleaner: &Cleaner, copy: Option<String>) -> String {
+        let moves = format!("{}/{}", self.fixed(Command::Up), self.fixed(Command::Down));
+        let open = self.fixed(Command::Open);
+        let (rows, keys, end) = match view {
+            View::Browsers if !cleaner.openable() => {
+                // It can't be opened as it is.
+                ("1–9 / letter: select", Some(moves), self.cancel())
+            }
+            View::Browsers if cleaner.needs_confirming() => {
+                // Malformed: the usual keys only select.
+                let as_is = self.does(Command::OpenAsIs, "open");
+                ("1–9 / letter: select", as_is, self.cancel())
+            }
+            View::Browsers => (
+                "1–9 / letter: open",
+                Some(format!("{moves}, {open}")),
+                self.cancel(),
+            ),
+            View::CleanUps => (
+                "1–9 or Space: tick",
+                Some(moves),
+                format!("{open} or {}: back", self.fixed(Command::Cancel)),
+            ),
+        };
+        let all = [Some(rows.to_string()), keys, copy, Some(end)];
+        all.into_iter().flatten().collect::<Vec<_>>().join(DOT)
+    }
+}
 
 #[derive(Clone)]
 struct Button {
     action: Action,
-    label: &'static str,
+    label: String,
     x: i32,
     y: i32,
     w: i32,
@@ -97,15 +188,15 @@ const BUTTON_PAD: (i32, i32) = (8, 4);
 const BUTTON_GAP: i32 = 6;
 
 impl Button {
-    fn new(action: Action, label: &'static str, x: i32, y: i32) -> Self {
+    fn new(action: Action, label: String, x: i32, y: i32) -> Self {
         draw::set_font(FONT, FONT_SIZE);
         Button {
             action,
+            w: draw::width(&label).ceil() as i32 + 2 * BUTTON_PAD.0,
+            h: draw::height() + 2 * BUTTON_PAD.1,
             label,
             x,
             y,
-            w: draw::width(label).ceil() as i32 + 2 * BUTTON_PAD.0,
-            h: draw::height() + 2 * BUTTON_PAD.1,
         }
     }
 
@@ -116,7 +207,7 @@ impl Button {
         draw::set_font(FONT, FONT_SIZE);
         draw::set_draw_color(col(colour::contrast(pal.row)));
         let base = self.y + BUTTON_PAD.1 + draw::height() - draw::descent();
-        draw::draw_text(self.label, self.x + BUTTON_PAD.0, base);
+        draw::draw_text(&self.label, self.x + BUTTON_PAD.0, base);
     }
 
     fn hit(&self, (x, y): (i32, i32)) -> bool {
@@ -142,11 +233,11 @@ impl Column {
     }
 
     /// Buttons in a line, going on to another past the text's width.
-    fn row(&mut self, buttons: &[(Action, &'static str)]) {
+    fn row(&mut self, says: &Says, buttons: &[(Action, &str)]) {
         let mut x = PAD_X;
         let mut bottom = self.y;
         for &(action, label) in buttons {
-            let mut b = Button::new(action, label, x, self.y);
+            let mut b = Button::new(action, says.label(label, action.command()), x, self.y);
             if x > PAD_X && b.x + b.w > PAD_X + WRAP {
                 self.y = bottom + BUTTON_GAP;
                 (b.x, b.y) = (PAD_X, self.y);
@@ -249,6 +340,7 @@ pub enum Outcome {
 
 pub struct State {
     pal: Palette,
+    keys: Keys,
     sources: Option<Sources>,
     words: Words,
     cleaner: Cleaner,
@@ -263,8 +355,7 @@ pub struct State {
     /// Whether an ordinary key or click just now tried to open a malformed
     /// link.
     held_back: bool,
-    /// Said in place of the keys, after a copy.
-    note: Option<&'static str>,
+    note: Option<Note>,
     /// Something was picked, and its browser is taking over.
     opening: bool,
 
@@ -290,9 +381,17 @@ pub struct State {
 }
 
 impl State {
-    pub fn new(pal: Palette, asked: &Asked, sources: Option<Sources>, rows: Vec<Row>, max_h: i32) -> Self {
+    pub fn new(
+        pal: Palette,
+        keys: Keys,
+        asked: &Asked,
+        sources: Option<Sources>,
+        rows: Vec<Row>,
+        max_h: i32,
+    ) -> Self {
         let mut st = State {
             pal,
+            keys,
             sources,
             words: Words::new(asked),
             cleaner: Cleaner::new(asked.open.clone()),
@@ -409,7 +508,7 @@ impl State {
     }
 
     /// Shows that row `i` was picked, in place of the hint, so that nothing
-    /// moves. Only Escape does anything after this.
+    /// moves. Only cancelling does anything after this.
     pub fn set_opening(&mut self, i: usize) {
         self.sel = i;
         self.opening = true;
@@ -423,7 +522,7 @@ impl State {
 
     /// Says that copying didn't work.
     pub fn note_not_copied(&mut self) {
-        self.note = Some(NOT_COPIED);
+        self.note = Some(Note::NotCopied);
         self.compose();
     }
 
@@ -444,7 +543,10 @@ impl State {
         self.above = c;
         self.empty_note = (self.view == View::Browsers && self.rows.is_empty())
             .then(|| TextBlock::new(NO_BROWSERS, FONT, FONT_SIZE, self.pal.error, 0));
-        self.foot = (self.view == View::CleanUps).then(|| Button::new(Action::Back, BACK, PAD_X, 0));
+        self.foot = (self.view == View::CleanUps).then(|| {
+            let label = Says(&self.keys).label(BACK, Action::Back.command());
+            Button::new(Action::Back, label, PAD_X, 0)
+        });
         self.set_hint(false);
         self.height = self.layout();
         if self.scrolls() {
@@ -470,8 +572,8 @@ impl State {
         self.width = self.width.max(need);
     }
 
-    /// Link lines start without their secrets (see `hide_secrets`); Ctrl+L
-    /// shows them whole.
+    /// Link lines start without their secrets (see `hide_secrets`);
+    /// `Command::ShowLink` shows them whole.
     fn compose_links(&mut self, c: &mut Column) {
         self.hides = false;
         let mut line = |before: &str, link: &[u8], after: &str, colour| {
@@ -531,6 +633,8 @@ impl State {
 
     fn compose_browsers(&self, c: &mut Column) {
         let pal = &self.pal;
+        let says = Says(&self.keys);
+        let nothing_yet = says.nothing();
         c.y += 2;
         let switch = self.sources.as_ref().filter(|s| s.other_has_links()).map(|s| {
             let label = match s.using.other() {
@@ -550,17 +654,17 @@ impl State {
             {
                 " "
             }
-            None => NOTHING,
+            None => &nothing_yet,
         };
         if let Some(s) = switch.filter(|_| !self.nothing()) {
             c.y += 4;
-            c.row(&[s]);
+            c.row(&says, &[s]);
             c.y += 6;
         }
         c.text(reason, FONT, FONT_SIZE, pal.text_grey);
         if let Some(s) = switch.filter(|_| self.nothing()) {
             c.y += 4;
-            c.row(&[s]);
+            c.row(&says, &[s]);
         }
         c.y += 6;
         for e in &self.words.errors {
@@ -587,16 +691,16 @@ impl State {
             );
             if self.held_back {
                 let why = if self.cleaner.openable() {
-                    NOT_OPENED
+                    says.not_opened()
                 } else {
-                    NOT_OPENABLE
+                    says.not_openable()
                 };
-                c.text(why, BOLD, FONT_SIZE, pal.text);
+                c.text(&why, BOLD, FONT_SIZE, pal.text);
             }
             c.y += 4;
             let as_is = self.cleaner.openable().then_some((Action::OpenAsIs, OPEN_AS_IS));
             let all = [toggle, Some((Action::Look, LOOK)), as_is];
-            c.row(&all.into_iter().flatten().collect::<Vec<_>>());
+            c.row(&says, &all.into_iter().flatten().collect::<Vec<_>>());
             c.panel = Some((top - PANEL_Y, c.y - top + 2 * PANEL_Y));
             c.y += PANEL_Y;
         } else if let Some(toggle) = toggle {
@@ -612,10 +716,10 @@ impl State {
                 c.text(&format!("This link has {what}."), FONT, FONT_SIZE, pal.text);
             }
             c.y += 4;
-            c.row(&[toggle, (Action::Look, LOOK)]);
+            c.row(&says, &[toggle, (Action::Look, LOOK)]);
         } else {
             // Nothing wrong with it; there are only options.
-            c.row(&[(Action::Look, OPTIONS)]);
+            c.row(&says, &[(Action::Look, OPTIONS)]);
         }
         c.y += 6;
     }
@@ -656,28 +760,39 @@ impl State {
     }
 
     fn set_hint(&mut self, scrolls: bool) {
+        let says = Says(&self.keys);
         let copy = if self.nothing() || self.copy_is_idle() {
-            ""
+            None
         } else if self.sources.is_some() && self.cleaner.cleaned() {
-            HINT_COPY_CLEANED
+            says.does(Command::Copy, "copy cleaned link")
         } else {
-            HINT_COPY
+            says.does(Command::Copy, "copy link")
         };
-        let keys = match self.note {
-            Some(note) => note.to_string(),
-            None if self.nothing() => HINT_CANCEL.to_string(),
-            // With two of these, they get a line of their own.
-            None if self.sources.is_some() => hint(self.view, &self.cleaner, ""),
-            None => hint(self.view, &self.cleaner, copy),
+        // With `sources`, reading and copying get a line of their own.
+        let (copy, more) = match self.sources {
+            None => (copy, None),
+            Some(_) => {
+                let read = says.does(Command::ReadClipboard, "read the clipboard again");
+                (None, Some([copy, read]))
+            }
         };
-        let read = if self.sources.is_some() {
-            format!("\n{copy}{HINT_READ}")
-        } else {
-            String::new()
+        let mut text = match self.note {
+            Some(note) => says.note(note),
+            None if self.nothing() => says.cancel(),
+            None => says.hint(self.view, &self.cleaner, copy),
         };
-        let scroll = if scrolls { HINT_SCROLL } else { "" };
-        let hidden = if self.hides { HINT_HIDDEN } else { "" };
-        let text = format!("{keys}{read}{scroll}{hidden}");
+        let more: Vec<String> = more.into_iter().flatten().flatten().collect();
+        if !more.is_empty() {
+            text += &format!("\n{}", more.join(DOT));
+        }
+        if scrolls {
+            text += HINT_SCROLL;
+        }
+        if self.hides
+            && let Some(show) = says.does(Command::ShowLink, "show or hide the whole link")
+        {
+            text += &format!("\n{show}");
+        }
         self.hint = TextBlock::new(&text, FONT, FONT_SIZE, self.pal.text_grey, 0);
     }
 
@@ -774,7 +889,7 @@ impl State {
     // ---- Doing things ----
 
     fn recompose(&mut self) -> Outcome {
-        if self.note == Some(ALREADY) {
+        if self.note == Some(Note::Already) {
             self.note = None;
         }
         self.compose();
@@ -788,7 +903,7 @@ impl State {
     }
 
     /// Opens row `i`, unless the link is malformed: then that takes
-    /// Ctrl+Enter or its button, and this only selects the row and says so.
+    /// `Command::OpenAsIs` or its button, and this only selects the row and says so.
     fn choose(&mut self, i: usize) -> Outcome {
         if self.nothing() {
             return Outcome::Nothing;
@@ -839,13 +954,14 @@ impl State {
     /// A key went down, or repeats as it's held. Only moving repeats: after
     /// Ctrl+C, a C held longer than its Ctrl would open the browser whose
     /// letter that is.
-    pub fn press(&mut self, key: Key, mods: Shortcut, text: &str) -> Outcome {
-        let again = self.held.replace(key) == Some(key);
-        let moves = [Key::Up, Key::Down, Key::Tab, Key::PageUp, Key::PageDown];
-        if again && !moves.contains(&key) {
+    pub fn press(&mut self, p: &Press) -> Outcome {
+        let again = self.held.replace(p.key) == Some(p.key);
+        let moves = [Key::Up, Key::Down, Key::Tab, Key::PageUp, Key::PageDown].contains(&p.key)
+            || matches!(self.command(p), Some(Command::Up | Command::Down));
+        if again && !moves {
             return Outcome::Nothing;
         }
-        self.key(key, mods, text)
+        self.key(p)
     }
 
     pub fn release(&mut self, key: Key) {
@@ -854,101 +970,123 @@ impl State {
         }
     }
 
-    pub fn key(&mut self, key: Key, mods: Shortcut, text: &str) -> Outcome {
+    pub fn holding(&self, key: Key) -> bool {
+        self.held == Some(key)
+    }
+
+    /// The command this key is for. By its place only if what it types does
+    /// nothing here.
+    fn command(&self, p: &Press) -> Option<Command> {
+        let typed = p.chord().and_then(|c| self.keys.command(c));
+        typed.or_else(|| {
+            let c = p.chord_by_place()?;
+            (c.ctrl || c.alt || self.row_typed(p).is_none())
+                .then(|| self.keys.command(c))
+                .flatten()
+        })
+    }
+
+    /// The row whose number or letter this key types.
+    fn row_typed(&self, p: &Press) -> Option<usize> {
+        let mut cs = p.text.chars();
+        let (Some(c), None) = (cs.next(), cs.next()) else {
+            return None;
+        };
+        match c {
+            '1'..='9' => Some(c as usize - '1' as usize).filter(|&i| i < self.count()),
+            _ => self.row_lettered(c),
+        }
+    }
+
+    fn row_lettered(&self, c: char) -> Option<usize> {
+        if self.view != View::Browsers {
+            return None;
+        }
+        let c = c.to_lowercase().to_string();
+        // The last, if two rows have the same letter.
+        self.rows.iter().rposition(|r| r.key.as_ref() == Some(&c))
+    }
+
+    pub fn key(&mut self, p: &Press) -> Outcome {
+        let fixed = || match p.key {
+            Key::Escape => Some(Command::Cancel),
+            Key::Enter | Key::KPEnter => Some(Command::Open),
+            Key::Up => Some(Command::Up),
+            Key::Tab if p.holds(Shortcut::Shift) => Some(Command::Up),
+            Key::Down | Key::Tab => Some(Command::Down),
+            _ => None,
+        };
+        let command = self.command(p).or_else(fixed);
         if self.opening {
-            return if key == Key::Escape {
-                Outcome::Cancel
-            } else {
-                Outcome::Nothing
+            return match command {
+                Some(Command::Cancel) => Outcome::Cancel,
+                _ => Outcome::Nothing,
             };
         }
-        let ctrl = mods.contains(Shortcut::Ctrl);
-        let is = |c: char| key == Key::from_char(c);
-        let browsers = self.view == View::Browsers;
-        if ctrl && is('c') {
-            if self.nothing() {
-                return Outcome::Nothing;
-            }
-            if self.copy_is_idle() {
-                self.note = Some(ALREADY);
-                self.compose();
-                return Outcome::Resize;
-            }
-            return Outcome::Copy;
-        }
-        if ctrl && is('v') && self.sources.is_some() {
-            return Outcome::Read;
-        }
-        if ctrl && is('p') {
-            return self.act(Action::Switch);
-        }
-        if ctrl && is('l') {
-            if !self.hides {
-                return Outcome::Nothing;
-            }
-            self.revealed = !self.revealed;
-            return self.recompose();
-        }
-        if ctrl && is('k') {
-            return self.act(Action::Toggle);
-        }
-        if ctrl && is('i') {
-            return self.act(if browsers { Action::Look } else { Action::Back });
-        }
-
-        let enter = key == Key::Enter || key == Key::KPEnter;
-        if key == Key::Escape && browsers {
-            return Outcome::Cancel;
-        }
-        if !browsers && (enter || key == Key::Escape) {
-            return self.act(Action::Back);
+        if let Some(c) = command {
+            return self.run(c);
         }
         let n = self.count();
         if n == 0 {
             return Outcome::Nothing;
         }
-        if enter {
-            return if ctrl {
-                self.act(Action::OpenAsIs)
-            } else {
-                self.choose(self.sel)
-            };
-        }
-        // Up and Down wrap round; the page keys stop at the ends.
+        // Up and Down wrap round; these stop at the ends.
         let at = *self.selected();
-        let back = key == Key::Up || (key == Key::Tab && mods.contains(Shortcut::Shift));
-        if back {
-            return self.select((at + n - 1) % n);
-        } else if key == Key::Down || key == Key::Tab {
-            return self.select((at + 1) % n);
-        } else if key == Key::PageDown {
-            return self.select((at + self.page()).min(n - 1));
-        } else if key == Key::PageUp {
-            return self.select(at.saturating_sub(self.page()));
-        } else if key == Key::Home {
-            return self.select(0);
-        } else if key == Key::End {
-            return self.select(n - 1);
+        match p.key {
+            Key::PageDown => return self.select((at + self.page()).min(n - 1)),
+            Key::PageUp => return self.select(at.saturating_sub(self.page())),
+            Key::Home => return self.select(0),
+            Key::End => return self.select(n - 1),
+            _ => {}
         }
-
-        if ctrl || mods.contains(Shortcut::Alt) || mods.contains(Shortcut::Meta) {
+        if [Shortcut::Ctrl, Shortcut::Alt, Shortcut::Meta]
+            .iter()
+            .any(|m| p.holds(*m))
+        {
             return Outcome::NotOurs;
         }
-        let mut cs = text.chars();
-        let (Some(c), None) = (cs.next(), cs.next()) else {
-            return Outcome::NotOurs;
-        };
-        let digit = c.to_digit(10).filter(|d| (1..=9).contains(d));
-        let row = match digit {
-            Some(d) => Some(d as usize - 1).filter(|&i| i < n),
-            None if !browsers => (c == ' ').then_some(at),
-            // The last, if two rows have the same letter.
-            None => {
-                let c = c.to_lowercase().to_string();
-                self.rows.iter().rposition(|r| r.key.as_ref() == Some(&c))
-            }
-        };
+        let row = self
+            .row_typed(p)
+            .or_else(|| (self.view == View::CleanUps && p.text == " ").then_some(at))
+            .or_else(|| self.row_lettered(p.letter_by_place()?))
+            .or_else(|| p.number_by_place().map(|d| d - 1).filter(|&i| i < n));
         row.map_or(Outcome::NotOurs, |i| self.activate(i))
+    }
+
+    fn run(&mut self, c: Command) -> Outcome {
+        let browsers = self.view == View::Browsers;
+        let n = self.count();
+        match c {
+            Command::Copy if self.nothing() => Outcome::Nothing,
+            Command::Copy if self.copy_is_idle() => {
+                self.note = Some(Note::Already);
+                self.compose();
+                Outcome::Resize
+            }
+            Command::Copy => Outcome::Copy,
+            Command::ReadClipboard if self.sources.is_some() => Outcome::Read,
+            Command::SwitchClipboard => self.act(Action::Switch),
+            Command::ShowLink if self.hides => {
+                self.revealed = !self.revealed;
+                self.recompose()
+            }
+            Command::CleanUp => self.act(Action::Toggle),
+            Command::LookCloser if browsers => self.act(Action::Look),
+            Command::Cancel if browsers => Outcome::Cancel,
+            Command::LookCloser | Command::Cancel => self.act(Action::Back),
+            Command::Open | Command::OpenAsIs if !browsers => self.act(Action::Back),
+            Command::OpenAsIs => self.act(Action::OpenAsIs),
+            Command::Open if n > 0 => self.choose(self.sel),
+            Command::Up if n > 0 => {
+                let at = *self.selected();
+                self.select((at + n - 1) % n)
+            }
+            Command::Down if n > 0 => {
+                let at = *self.selected();
+                self.select((at + 1) % n)
+            }
+            _ => Outcome::Nothing,
+        }
     }
 
     pub fn click(&mut self, at: (i32, i32)) -> Outcome {
@@ -1045,17 +1183,6 @@ fn opening_text(label: &str) -> String {
     format!("Opening in {label}…")
 }
 
-/// What the keys do now, with `copy` for Ctrl+C.
-fn hint(view: View, cleaner: &Cleaner, copy: &str) -> String {
-    let (keys, end) = match view {
-        View::Browsers if !cleaner.openable() => (HINT_SELECT, HINT_CANCEL),
-        View::Browsers if cleaner.needs_confirming() => (HINT_CONFIRM, HINT_CANCEL),
-        View::Browsers => (HINT, HINT_CANCEL),
-        View::CleanUps => (HINT_FIXES, HINT_BACK),
-    };
-    format!("{keys}{copy}{end}")
-}
-
 /// The problems in words, the serious ones or the others that are worth a
 /// clean-up: "a, b and c".
 fn summaries(found: &[Found], serious: bool) -> String {
@@ -1085,50 +1212,96 @@ mod tests {
     #[test]
     fn the_hint_offers_to_open_only_when_the_keys_do() {
         let cleaner = |l: &str| Cleaner::new(vec![l.into()]);
+        let keys = Keys::default();
+        let says = Says(&keys);
+        let hint = |view, cleaner: &Cleaner| says.hint(view, cleaner, None);
         let sound = cleaner("https://example.org/");
         assert_eq!(
-            hint(View::Browsers, &sound, HINT_COPY),
+            says.hint(View::Browsers, &sound, says.does(Command::Copy, "copy link")),
             "1–9 / letter: open  ·  Up/Down, Enter  ·  Ctrl+C: copy link  ·  Esc: cancel"
         );
         let bad = cleaner("https://example.org/\u{1}a");
-        let confirm = hint(View::Browsers, &bad, "");
+        let confirm = hint(View::Browsers, &bad);
         assert!(confirm.contains("letter: select") && confirm.contains("Ctrl+Enter: open"));
         assert!(!confirm.contains(", Enter"));
         let mut none = cleaner("example.org");
-        assert!(hint(View::Browsers, &none, "").starts_with("1–9 / letter: open"));
+        assert!(hint(View::Browsers, &none).starts_with("1–9 / letter: open"));
         none.toggle();
-        assert!(!hint(View::Browsers, &none, "").contains("open"));
-        assert!(hint(View::CleanUps, &bad, "").ends_with("back"));
+        assert!(!hint(View::Browsers, &none).contains("open"));
+        assert!(hint(View::CleanUps, &bad).ends_with("back"));
+    }
+
+    /// With every key taken away that can be, nothing names one or leaves a
+    /// gap for it.
+    #[test]
+    fn what_it_says_follows_the_keys() {
+        let keys = |toml: &str| {
+            let mut errs = vec![];
+            let table = toml.parse::<toml::Table>().unwrap();
+            let k = Keys::from_config(&toml::Value::Table(table), &Default::default(), &mut errs);
+            assert!(errs.is_empty(), "{errs:?}");
+            k
+        };
+        let all = |k: &Keys| {
+            let says = Says(k);
+            let bad = Cleaner::new(vec!["https://example.org/\u{1}a".into()]);
+            [
+                says.hint(View::Browsers, &bad, says.does(Command::Copy, "copy link")),
+                says.label(CLEAN_UP, Command::CleanUp),
+                says.note(Note::NotCopied),
+                says.not_opened(),
+                says.not_openable(),
+                says.nothing(),
+            ]
+        };
+        let none = keys("copy = []\nclean_up = []\nopen_as_is = []\nread_clipboard = []");
+        assert_eq!(
+            all(&none),
+            [
+                "1–9 / letter: select  ·  Esc: cancel",
+                "Clean up",
+                "Not copied: the desktop refused.",
+                "Not opened yet: clean it up, or use the button to open it as it is.",
+                "Not opened: it needs https:// in front.",
+                "Nothing to open. Copy a link, then start this again.",
+            ]
+        );
+        let other = keys(
+            "copy = 'ctrl+y'\nclean_up = 'f2'\nopen_as_is = 'alt+o'\nread_clipboard = 'f5'\ncancel = 'q'",
+        );
+        assert_eq!(
+            all(&other),
+            [
+                "1–9 / letter: select  ·  Alt+O: open  ·  Ctrl+Y: copy link  ·  Q: cancel",
+                "Clean up (F2)",
+                "Not copied: the desktop refused. Try Ctrl+Y again.",
+                "Not opened yet: clean it up, or press Alt+O to open it as it is.",
+                "Not opened: it needs https:// in front (F2).",
+                "Nothing to open yet. Copy a link, come back here and press F5.",
+            ]
+        );
+        for s in all(&Keys::default())
+            .iter()
+            .chain(&all(&none))
+            .chain(&all(&other))
+        {
+            assert!(fits_common_fonts(s), "{s:?} has a glyph that common fonts lack");
+        }
     }
 
     #[test]
     fn picker_text_avoids_glyphs_common_fonts_lack() {
         for s in [
-            HINT,
-            HINT_CONFIRM,
-            HINT_FIXES,
-            HINT_SELECT,
-            HINT_COPY,
-            HINT_COPY_CLEANED,
-            HINT_CANCEL,
-            HINT_BACK,
-            HINT_READ,
             HINT_SCROLL,
-            HINT_HIDDEN,
-            NOT_OPENABLE,
             ADDED,
-            ALREADY,
-            NOTHING,
             NOTHING_HERE,
             USE_CLIPBOARD,
             USE_PRIMARY,
-            NOT_COPIED,
             MATCHED_AS,
             WARNING,
             FIXED,
             NO_BROWSERS,
             NO_LINK,
-            NOT_OPENED,
             CLEANED,
             AS_RECEIVED,
             CLEAN_UP,

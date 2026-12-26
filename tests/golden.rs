@@ -322,6 +322,20 @@ url = "https://k.example/*"
 target = "vivaldi/Personal"
 "#
         .into(),
+        // The style's letter is Work's; the last of these is fine.
+        r#"
+[style."vivaldi/Work"]
+key = "w"
+[keys]
+cpoy = "f2"
+copy = "ctrl+space"
+down = "W"
+show_link = "f2"
+look_closer = ["f3", "f2"]
+open_as_is = "o"
+clean_up = "ctrl+c"
+"#
+        .into(),
     ];
     for (i, c) in bad_configs.iter().enumerate() {
         t.note(&format!("bad config {}", i + 1));

@@ -60,6 +60,23 @@ bg = "#c62828"
 label = "Social media"
 key = "s"
 
+# ---- Keys ----------------------------------------------------------------------
+# What each action's key is: one key, or a list, of which the picker shows the
+# first ([] for no key). These are the defaults:
+#
+# [keys]
+# copy = "ctrl+c"
+# show_link = "ctrl+l"         # show the whole link
+# clean_up = "ctrl+k"
+# look_closer = "ctrl+i"       # list the clean-ups
+# open_as_is = "ctrl+enter"    # open a malformed link untouched
+# read_clipboard = "ctrl+v"
+# switch_clipboard = "ctrl+p"
+#
+# Four more take extra keys, as well as Enter, Escape and the arrows:
+#   open, cancel, up, down     for example down = "j"
+# A letter can't be both here and a button's key above.
+
 # ---- Rules: the first match wins -----------------------------------------------
 # Match on any of these (a string or a list; give several kinds and all must
 # match):

@@ -38,6 +38,7 @@ mod dbus;
 mod discover;
 mod fnmatch;
 mod holder;
+mod keys;
 mod launch;
 mod matching;
 mod order;

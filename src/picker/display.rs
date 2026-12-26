@@ -2,7 +2,7 @@
 //! and taking the focus.
 
 use std::cell::RefCell;
-use std::ffi::{c_char, c_int, c_long, c_ulong, c_void};
+use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
 
 use fltk::app;
 
@@ -27,6 +27,8 @@ unsafe extern "C" {
     static mut fl_display: *mut c_void;
     /// The server's time at the last key press or click.
     static mut fl_event_time: c_ulong;
+    /// The event FLTK is handling, or a stale pointer between events.
+    static fl_xevent: *const XKeyEvent;
 }
 
 /// An `XClientMessageEvent`, padded to the size of an `XEvent`.
@@ -152,6 +154,37 @@ pub fn x_display() -> *mut c_void {
 pub fn x_event_time() -> c_ulong {
     // SAFETY: as above; only FLTK's event loop writes it, on this thread.
     unsafe { fl_event_time }
+}
+
+/// The start of Xlib's `XKeyEvent`.
+#[repr(C)]
+struct XKeyEvent {
+    type_: c_int,
+    serial: c_ulong,
+    send_event: c_int,
+    display: *mut c_void,
+    window: c_ulong,
+    root: c_ulong,
+    subwindow: c_ulong,
+    time: c_ulong,
+    pos: [c_int; 4],
+    state: c_uint,
+    keycode: c_uint,
+}
+
+/// The evdev code of the key press FLTK is handling. (X servers on Linux
+/// number keys 8 higher.)
+pub fn x_key_code() -> Option<u32> {
+    const KEY_PRESS: c_int = 2;
+    // SAFETY: FLTK points this at the event it's handling, and we're called
+    // from its handler. Every X event starts with its type.
+    unsafe {
+        let ev = fl_xevent;
+        if ev.is_null() || (*ev).type_ != KEY_PRESS {
+            return None;
+        }
+        (*ev).keycode.checked_sub(8)
+    }
 }
 
 /// `_NET_WM_STATE_ABOVE`, as Tk's `-topmost` does.

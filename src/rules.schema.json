@@ -56,6 +56,57 @@
         "^(vivaldi|chrome|chromium|brave|opera|firefox)/": { "$ref": "#/definitions/style" }
       }
     },
+    "keys": {
+      "description": "The picker's keys, by what they do: a key, or a list of them, of which the picker shows the first. [] is no key. Enter, Escape, Tab, Space, the arrows and 1 to 9 always work and can't be used here.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "copy": {
+          "description": "Copy the link. Default: ctrl+c.",
+          "$ref": "#/definitions/keys"
+        },
+        "show_link": {
+          "description": "Show the whole link, or hide its query again. Default: ctrl+l.",
+          "$ref": "#/definitions/keys"
+        },
+        "clean_up": {
+          "description": "Clean up the link, or undo that. Default: ctrl+k.",
+          "$ref": "#/definitions/keys"
+        },
+        "look_closer": {
+          "description": "Say what's wrong with the link and list the clean-ups. Default: ctrl+i.",
+          "$ref": "#/definitions/keys"
+        },
+        "open_as_is": {
+          "description": "Open a malformed link untouched. Needs ctrl+ or alt+. Default: ctrl+enter.",
+          "$ref": "#/definitions/keys"
+        },
+        "read_clipboard": {
+          "description": "With --from-clipboard: read the clipboard again. Default: ctrl+v.",
+          "$ref": "#/definitions/keys"
+        },
+        "switch_clipboard": {
+          "description": "With --from-clipboard: go to the other clipboard. Default: ctrl+p.",
+          "$ref": "#/definitions/keys"
+        },
+        "open": {
+          "description": "Open in the selected browser, as well as Enter, which always does.",
+          "$ref": "#/definitions/keys"
+        },
+        "cancel": {
+          "description": "Close the picker, or go back, as well as Escape, which always does.",
+          "$ref": "#/definitions/keys"
+        },
+        "up": {
+          "description": "Select the row above, as well as the Up arrow, which always does.",
+          "$ref": "#/definitions/keys"
+        },
+        "down": {
+          "description": "Select the row below, as well as the Down arrow, which always does.",
+          "$ref": "#/definitions/keys"
+        }
+      }
+    },
     "rules": {
       "description": "The first rule that matches a link wins.",
       "type": "array",
@@ -98,6 +149,17 @@
       "description": "\"#rrggbb\" or an X11 colour name such as \"firebrick\".",
       "type": "string",
       "pattern": "^#([0-9A-Fa-f]{3}){1,4}$|^[A-Za-z][0-9A-Za-z ]*$"
+    },
+    "key": {
+      "description": "A letter from a to z, f1 to f12, enter, insert, delete, backspace, left or right, with any of ctrl+, alt+ and shift+ before it: \"ctrl+k\".",
+      "type": "string",
+      "pattern": "^(([Cc][Tt][Rr][Ll]|[Aa][Ll][Tt]|[Ss][Hh][Ii][Ff][Tt])\\+)*([A-Za-z]|[Ff]([1-9]|1[0-2])|[Ee][Nn][Tt][Ee][Rr]|[Ii][Nn][Ss][Ee][Rr][Tt]|[Dd][Ee][Ll][Ee][Tt][Ee]|[Bb][Aa][Cc][Kk][Ss][Pp][Aa][Cc][Ee]|[Ll][Ee][Ff][Tt]|[Rr][Ii][Gg][Hh][Tt])$"
+    },
+    "keys": {
+      "anyOf": [
+        { "$ref": "#/definitions/key" },
+        { "type": "array", "items": { "$ref": "#/definitions/key" } }
+      ]
     },
     "style": {
       "type": "object",

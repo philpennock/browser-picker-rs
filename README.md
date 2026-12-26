@@ -17,6 +17,7 @@ and answers to one key press.
 - **Keyboard first:** number keys, a letter per profile, arrows and Enter,
   Page Up/Down and Home/End in a long list, Escape to cancel, Ctrl+C to
   copy the link instead, Ctrl+L to show the part of it that's hidden.
+  Most of these [can be changed](#keys).
 - **Opens a link you copied:** `browser-picker --from-clipboard`, on a
   hotkey, say. See [Links from the clipboard](#links-from-the-clipboard).
 - **Spots a broken link** (bad characters, a line break from a wrapped
@@ -270,6 +271,47 @@ in the environment scales it further.
 A style's `bg` colours that row in every appearance. Its `fg` is used
 where it reads on that `bg`; otherwise the row gets black or white text,
 whichever reads better, so one `fg` serves light, dark and high contrast.
+
+### Keys
+
+The picker says what its keys are. To change them, list the ones you want
+by what they do:
+
+```toml
+[keys]
+copy = "ctrl+y"              # instead of Ctrl+C
+clean_up = ["ctrl+k", "f2"]  # either; the picker shows the first
+switch_clipboard = []        # no key; its button still works
+down = "j"                   # as well as the Down arrow
+up = "k"
+```
+
+| Action | What it does | Key |
+|---|---|---|
+| `copy` | copies the link | Ctrl+C |
+| `show_link` | shows the whole link, or hides part of it again | Ctrl+L |
+| `clean_up` | cleans up the link, or undoes that | Ctrl+K |
+| `look_closer` | lists the clean-ups | Ctrl+I |
+| `open_as_is` | opens a malformed link untouched | Ctrl+Enter |
+| `read_clipboard` | reads the clipboard again | Ctrl+V |
+| `switch_clipboard` | goes to the other clipboard | Ctrl+P |
+| `open`, `cancel` | as Enter and Escape do | extra keys only |
+| `up`, `down` | as the arrows do | extra keys only |
+
+A key is a letter from a to z, `f1` to `f12`, `enter`, `insert`, `delete`,
+`backspace`, `left` or `right`, with any of `ctrl+`, `alt+` and `shift+` in
+front. Enter (without Ctrl or Alt), Escape, Tab, Space, the arrows, Page
+Up/Down, Home, End and 1 to 9 always do what they do now and can't be given
+to anything else.
+
+A key you set is taken from whatever has it by default. Setting one key for
+two actions, or a letter that a profile has as its `key`, is a mistake, and
+so is `open_as_is` without `ctrl+` or `alt+`: habit shouldn't open a
+malformed link.
+
+If your keyboard types another alphabet, keys go by their place on a US
+keyboard: on a Russian one, Ctrl and the C key copy. Number keys that need
+Shift, as on a French keyboard, work without it too.
 
 ### Cleaning up a link
 

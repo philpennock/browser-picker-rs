@@ -8,6 +8,7 @@
 
 mod display;
 mod icons;
+mod keyboard;
 mod look;
 mod rows;
 mod state;
@@ -34,13 +35,16 @@ use crate::colour;
 use crate::config::Config;
 use crate::discover::Targets;
 use crate::holder::{self, Owner};
+use crate::keys::us_letter;
 use crate::launch::TokenEnv;
 use crate::order::{picker_order, style_for};
 use crate::trace;
 use display::{
-    Backend, FOCUS_TRIES, init_display, x_display, x_event_time, x11_raise_and_focus, x11_set_on_top,
+    Backend, FOCUS_TRIES, init_display, x_display, x_event_time, x_key_code, x11_raise_and_focus,
+    x11_set_on_top,
 };
 use icons::load_icon;
+use keyboard::Press;
 use look::{
     Knobs, Palette, apply_text_scale, ask_desktop, choose_palette, choose_palette_from, col, desktop_answer,
     row_fg,
@@ -248,7 +252,7 @@ pub fn run_picker(a: &PickerArgs) -> Result<End, String> {
     let bottom = (known && backend == Backend::X11).then_some(sy + sh);
 
     let sources = a.clipboard.map(Sources::new);
-    let state = State::new(pal, a.asked, sources, rows, max_h);
+    let state = State::new(pal, a.cfg.keys.clone(), a.asked, sources, rows, max_h);
     let (width, height) = state.size();
     trace::mark("text laid out");
     let state = Rc::new(RefCell::new(state));
@@ -296,8 +300,26 @@ pub fn run_picker(a: &PickerArgs) -> Result<End, String> {
                     Outcome::Nothing
                 }
                 Event::Unfocus => Outcome::Nothing,
-                Event::KeyDown => st.press(app::event_key(), app::event_state(), &app::event_text()),
-                Event::Shortcut => st.key(app::event_key(), app::event_state(), &app::event_text()),
+                Event::KeyDown | Event::Shortcut => {
+                    let key = app::event_key();
+                    // A key that wasn't for us comes back as a shortcut.
+                    let back = ev == Event::Shortcut && st.holding(key);
+                    let code = match backend {
+                        Backend::X11 => x_key_code(),
+                        Backend::Wayland => wl.borrow().key_code(back),
+                    };
+                    let press = Press {
+                        key,
+                        mods: app::event_state(),
+                        text: &app::event_text(),
+                        us: code.and_then(us_letter),
+                    };
+                    if ev == Event::KeyDown {
+                        st.press(&press)
+                    } else {
+                        st.key(&press)
+                    }
+                }
                 Event::KeyUp => {
                     st.release(app::event_key());
                     Outcome::NotOurs

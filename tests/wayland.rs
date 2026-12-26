@@ -435,6 +435,34 @@ fn escape_closes_a_window_that_is_waiting_for_the_browser() {
     assert_eq!(f.launched(1), ["started"]);
 }
 
+/// As on X11 (`keys_on_other_keyboard_layouts` in tests/gui.rs), but wtype
+/// has a keyboard of its own, numbered from X11's key code 9 in the order
+/// its keys are first used. So the C key, 54, is the 46th.
+#[test]
+fn russian_keys_work_by_place() {
+    // Nothing that has a use in the picker; ASCII, so not used by place.
+    // Letters go first, over the numbers' keys.
+    let filler = "abdefghijklmnopqrstuvyz-=[];'#,./!$%^&*()_+{}";
+    assert_eq!(filler.len(), 45);
+    let Some(sway) = Sway::start() else { return };
+    let f = Fixture::new();
+    let picker = sway.picker(&f, &[]);
+    let _typist = sway.typist(&[filler, "-M", "ctrl", "-k", "Cyrillic_es", "-m", "ctrl"]);
+    sway.check_clipboard(b"https://example.org/page");
+    let _other = sway.copy(&[], b"something else");
+    assert_eq!(wait_exit(picker), 1);
+    assert!(f.launched(0).is_empty());
+
+    // Without Ctrl it's Consulting's letter.
+    let picker = sway.picker(&f, &[]);
+    let _typist = sway.typist(&[filler, "-k", "Cyrillic_es"]);
+    assert_eq!(
+        f.launched(1),
+        ["--profile-directory=Profile 2 -- https://example.org/page"]
+    );
+    assert_eq!(wait_exit(picker), 0);
+}
+
 #[test]
 fn token_we_were_given_is_used_not_passed_on() {
     let Some(sway) = Sway::start() else { return };

@@ -1,5 +1,5 @@
 //! Activation tokens on native Wayland, so the browser's window can come
-//! forward. On X11, and in the X11-only build, there are none to handle.
+//! forward, and which key was pressed. On X11, and in the X11-only build, there are none to handle.
 
 #[cfg(feature = "wayland")]
 use std::ffi::c_void;
@@ -22,6 +22,16 @@ pub struct Wl {
 }
 
 impl Wl {
+    /// The evdev code of the key that FLTK is telling us about, `back` if
+    /// for the second time.
+    #[cfg_attr(not(feature = "wayland"), allow(unused_variables))]
+    pub fn key_code(&self, back: bool) -> Option<u32> {
+        #[cfg(feature = "wayland")]
+        return self.activation?.key_code(back);
+        #[cfg(not(feature = "wayland"))]
+        None
+    }
+
     #[cfg_attr(not(feature = "wayland"), allow(unused_variables))]
     pub fn token_for(&self, win: &Window) -> TokenEnv {
         #[cfg(feature = "wayland")]

@@ -1524,3 +1524,100 @@ fn ctrl_l_shows_the_hidden_query() {
     p.key("Escape");
     assert_eq!(p.wait(), 1);
 }
+
+/// Keys of the user's own, a default taken over by another action, and one
+/// taken away.
+#[test]
+fn keys_from_the_config() {
+    let Some(d) = display() else { return };
+    let rules = |keys: &str| format!("{}\n[keys]\n{keys}\n", common::FIXTURE_RULES);
+    let config =
+        rules("copy = ['f2', 'ctrl+y']\ndown = 'j'\nup = 'shift+j'\nshow_link = 'ctrl+c'\ncancel = 'q'");
+    let f = Fixture::with_rules(&config);
+
+    // Ctrl+C shows the link now, which leaves the window open.
+    let mut p = Picker::open(&f, &d, &[UNMATCHED]);
+    p.key("ctrl+c");
+    assert!(p.waiting(), "Ctrl+C still copies");
+    p.key("ctrl+y");
+    p.check_copied(UNMATCHED.as_bytes());
+
+    // Down twice and up once is the second row.
+    let p = Picker::open(&f, &d, &[UNMATCHED]);
+    for k in ["j", "j", "shift+j", "Return"] {
+        p.key(k);
+    }
+    assert_eq!(p.wait(), 0);
+    let p = Picker::open(&f, &d, &[UNMATCHED]);
+    p.key("2");
+    assert_eq!(p.wait(), 0);
+    let l = f.launched(2);
+    assert_eq!(l[0], l[1]);
+
+    for k in ["q", "Escape"] {
+        let p = Picker::open(&f, &d, &[UNMATCHED]);
+        p.key(k);
+        assert_eq!(p.wait(), 1, "{k}");
+    }
+}
+
+/// The display's keyboard layout, put back to US when dropped.
+struct Layout<'a>(&'a str);
+
+impl Layout<'_> {
+    fn set(&self, layout: &str) {
+        let ok = Command::new("setxkbmap")
+            .args(["-display", self.0, layout])
+            .status()
+            .expect("setxkbmap (package x11-xkb-utils)");
+        assert!(ok.success(), "setxkbmap {layout}");
+    }
+}
+
+impl Drop for Layout<'_> {
+    fn drop(&mut self) {
+        self.set("us");
+    }
+}
+
+/// Keys pressed by place, as X11 key codes: 54 is C on a US keyboard, 25 W,
+/// and 11 the number 2.
+#[test]
+fn keys_on_other_keyboard_layouts() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    let layout = Layout(&d);
+    for l in ["ru", "gr"] {
+        layout.set(l);
+        let p = Picker::open(&f, &d, &[UNMATCHED]);
+        xdotool(&d, &["keydown", "37", "key", "54", "keyup", "37"]);
+        p.check_copied(UNMATCHED.as_bytes());
+    }
+    let work = format!("--profile-directory=Profile 1 -- {UNMATCHED}");
+    let mut n = 0;
+    for (l, code) in [("ru", "25"), ("us", "25")] {
+        layout.set(l);
+        let p = Picker::open(&f, &d, &[UNMATCHED]);
+        p.key(code);
+        assert_eq!(p.wait(), 0);
+        n += 1;
+        assert_eq!(f.launched(n)[n - 1], work, "{l}");
+    }
+    layout.set("us");
+    let p = Picker::open(&f, &d, &[UNMATCHED]);
+    p.key("2");
+    assert_eq!(p.wait(), 0);
+    layout.set("fr");
+    let p = Picker::open(&f, &d, &[UNMATCHED]);
+    p.key("11");
+    assert_eq!(p.wait(), 0);
+    let l = f.launched(n + 2);
+    assert_eq!(l[n], l[n + 1], "the 2 key on a French keyboard");
+    // Dvorak has a comma in W's place, which is no letter of ours.
+    layout.set("us(dvorak)");
+    let mut p = Picker::open(&f, &d, &[UNMATCHED]);
+    p.key("25");
+    assert!(p.waiting(), "a Dvorak comma opened Work");
+    p.key("Escape");
+    assert_eq!(p.wait(), 1);
+}

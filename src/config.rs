@@ -5,6 +5,7 @@
 //! on top, so a typo never silently sends a link to the wrong profile. Bad
 //! rules are skipped; the rest still apply.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use regex::{Regex, RegexBuilder};
@@ -13,6 +14,7 @@ use toml::{Table, Value};
 use crate::browsers::{BROWSERS, HIDE};
 use crate::colour;
 use crate::discover::Targets;
+use crate::keys::Keys;
 use crate::order::resolve_hidden;
 use crate::quote::{repr, repr_value, str_value};
 use crate::urlpattern::{UrlPattern, parse_host};
@@ -58,6 +60,7 @@ pub struct Config {
     pub order: Vec<String>,
     /// Style tables by target id or browser key, in file order.
     pub style: Vec<(String, Table)>,
+    pub keys: Keys,
     pub rules: Vec<Rule>,
     pub log: bool,
     /// As written.
@@ -76,6 +79,7 @@ impl Config {
             unwrap: Unwrap::Match,
             order: vec![],
             style: vec![],
+            keys: Keys::default(),
             rules: vec![],
             log: false,
             hide: vec![],
@@ -100,6 +104,7 @@ const TOP_KEYS: &[&str] = &[
     "unwrap",
     "order",
     "style",
+    "keys",
     "rules",
     "log",
     "hide",
@@ -118,7 +123,7 @@ const RULE_KEYS: &[&str] = &[
 const STYLE_KEYS: &[&str] = &["bg", "fg", "label", "icon", "key", "browser_icon"];
 
 /// A string or a list of strings. `None` (with an error) for anything else.
-fn strlist(v: Option<&Value>, what: &str, errs: &mut Vec<String>) -> Option<Vec<String>> {
+pub fn strlist(v: Option<&Value>, what: &str, errs: &mut Vec<String>) -> Option<Vec<String>> {
     match v {
         None => Some(vec![]),
         Some(Value::String(s)) => Some(vec![s.clone()]),
@@ -327,6 +332,16 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
         cfg.style.push((sid, kept));
     }
 
+    if let Some(v) = data.get("keys") {
+        let letters: HashSet<String> = cfg
+            .style
+            .iter()
+            .filter_map(|(_, st)| st.get("key")?.as_str())
+            .map(str::to_lowercase)
+            .collect();
+        cfg.keys = Keys::from_config(v, &letters, errs);
+    }
+
     let rules = match data.get("rules") {
         None => vec![],
         Some(Value::Array(a)) => a.clone(),
@@ -501,12 +516,13 @@ mod tests {
             sorted(BROWSERS.iter().map(|b| b.key)),
             "the styles in src/rules.schema.json and src/browsers.rs differ"
         );
-        // The patterns for target ids name them all again.
+        // The patterns for target ids name them all again. (The other pattern
+        // that starts with a group is for `keys`.)
         let names: Vec<&str> = BROWSERS.iter().map(|b| b.key).collect();
         let group = format!("^({})/", names.join("|"));
         assert_eq!(
             SCHEMA_JSON.matches(&group).count(),
-            SCHEMA_JSON.matches("^(").count(),
+            SCHEMA_JSON.matches("^(").count() - 1,
             "every list of browsers in src/rules.schema.json should be {group}, as in src/browsers.rs"
         );
         assert_eq!(SCHEMA_JSON.matches(&group).count(), 3);

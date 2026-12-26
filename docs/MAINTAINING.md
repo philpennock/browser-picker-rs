@@ -189,6 +189,31 @@ are the other way (next section). An argument that is a file's path, not a link,
 - What the picker says about a problem names bytes, characters and tag
   names, and never quotes the link, whose query may be hidden.
 
+### Keys can be changed, within limits
+
+`[keys]` in the config, read by `src/keys.rs`. The choices behind it (the
+maintainer agreed them in December 2026):
+
+- **By action, not by key** (`copy = "ctrl+y"`), so moving one is one line.
+- **Enter, Escape, Tab, Space, the arrows and the digits are fixed**: no
+  config can lock its user out, and it keeps the picker usable by someone
+  who hasn't read it. Settings for `open`, `cancel`, `up` and `down` only add.
+- **A key that's set beats a default.** So a later version can add a default
+  key without breaking a config that uses it already.
+- **`open_as_is` needs Ctrl or Alt**, as a malformed link mustn't open by
+  habit (see the section before this).
+- **What the picker says is made from the keys** (`Says` in
+  `src/picker/state.rs`). Anything that names a key has to read well without
+  one. Names in the config stay English; `Chord::name` makes the ones shown,
+  apart from them, for when they're translated.
+- **Left out**: sequences such as `g g`, ready-made sets, and the Super key,
+  which desktops keep. Any could be added without breaking a config.
+
+A key that types no ASCII goes by its place on a US keyboard, when what it
+types means nothing to the picker. FLTK only says what a key types. X11's own
+event has its place; under Wayland `src/activation.rs` hears each press
+as well and keeps them in order, as FLTK keeps no event we could look at.
+
 ### Ctrl+C leaves a process behind
 
 On X11 and Wayland the program that copied something hands it over at each

@@ -18,9 +18,11 @@
 //!
 //! To know which input event the token is for, this listens to the seat's
 //! keyboard and pointer itself: FLTK keeps the serial private. Claiming the
-//! clipboard (`holder::wayland`) takes one too, so it goes through here.
+//! clipboard (`holder::wayland`) takes one too, so it goes through here. So
+//! does which key it was: FLTK only says what the key types.
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::{null, null_mut};
 
@@ -207,11 +209,13 @@ unsafe extern "C" fn on_keymap(_: P, _: P, _: u32, fd: i32, _: u32) {
 }
 unsafe extern "C" fn on_kb_enter(data: P, _: P, serial: u32, _: P, _: P) {
     state(data).latest.set(serial);
+    state(data).codes.borrow_mut().clear();
 }
 unsafe extern "C" fn on_kb_leave(_: P, _: P, _: u32, _: P) {}
-unsafe extern "C" fn on_key(data: P, _: P, serial: u32, _: u32, _: u32, pressed: u32) {
+unsafe extern "C" fn on_key(data: P, _: P, serial: u32, _: u32, code: u32, pressed: u32) {
     if pressed == 1 {
         state(data).pressed(serial);
+        state(data).codes.borrow_mut().push_back(code);
     }
 }
 unsafe extern "C" fn on_modifiers(_: P, _: P, _: u32, _: u32, _: u32, _: u32, _: u32) {}
@@ -268,6 +272,9 @@ pub struct Activation {
     serial: Cell<u32>,
     /// The same, or that of the keyboard's focus coming to us since.
     latest: Cell<u32>,
+    /// Keys pressed that FLTK hasn't told us about yet, and the last it did.
+    codes: RefCell<VecDeque<u32>>,
+    code: Cell<Option<u32>>,
     token: RefCell<Option<String>>,
 }
 
@@ -293,6 +300,8 @@ impl Activation {
                 pointer: Cell::new(false),
                 serial: Cell::new(0),
                 latest: Cell::new(0),
+                codes: RefCell::default(),
+                code: Cell::new(None),
                 token: RefCell::new(None),
             }));
             let data = st as *const Activation as P;
@@ -376,6 +385,17 @@ impl Activation {
             wl_display_flush(self.display);
             self.token.borrow_mut().take()
         }
+    }
+
+    /// The evdev code of the key press FLTK is telling us about, after a
+    /// `pump`. Both hear of each press once, in the same order. `again` if
+    /// it's telling us a second time; so it is too when there's no new
+    /// press, as FLTK repeats a held key by itself.
+    pub fn key_code(&self, again: bool) -> Option<u32> {
+        if !again && let Some(c) = self.codes.borrow_mut().pop_front() {
+            self.code.set(Some(c));
+        }
+        self.code.get()
     }
 
     fn pressed(&self, serial: u32) {
