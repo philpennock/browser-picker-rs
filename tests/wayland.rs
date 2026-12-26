@@ -14,7 +14,7 @@
 #![cfg(feature = "wayland")]
 
 mod common;
-use common::Fixture;
+use common::{Fixture, link_of};
 
 #[allow(dead_code)]
 #[path = "../src/activation.rs"]
@@ -672,6 +672,8 @@ fn clipboards_that_hold_no_link_on_wayland() {
             "marked secret, so not read",
         ),
         (&[], &long_link, false, "too long to be a URL"),
+        // One more than fits in an argument.
+        (&[], &link_of(131_072), false, "too long to be a URL"),
         (
             &[],
             b"https://example.org/",

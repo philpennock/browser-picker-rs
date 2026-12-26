@@ -288,6 +288,12 @@ fn split_urls(args: &[OsString]) -> (Vec<Received>, Vec<(String, String)>) {
     (good, bad)
 }
 
+/// A rejected argument as a window shows it: anything can be in one, so on
+/// one line, and cut short lest the window outgrow the screen.
+fn excerpt(rejected: &str, most: usize) -> String {
+    picker::short(&printable(rejected), most)
+}
+
 // ---- --list and --explain -------------------------------------------------------
 
 fn cmd_list(targets: &Targets, skipped: &[String], cfg: &Config) -> i32 {
@@ -431,15 +437,17 @@ fn run() -> i32 {
         log.write(&format!("rejected {}", repr(b)));
     }
     if !bad.is_empty() && urls.is_empty() {
-        let list: Vec<&str> = bad.iter().map(|(b, _)| b.as_str()).collect();
+        // An alert doesn't wrap its text.
+        let list: Vec<String> = bad.iter().map(|(b, _)| excerpt(b, 80)).collect();
         picker::gui_error("Not a web link, so not opening it.", &list.join("\n"));
         return 2;
     }
 
     let mut asked = Asked::new(urls, &cfg);
-    asked
-        .errors
-        .extend(bad.iter().map(|(b, _)| format!("ignored (not a web link): {b}")));
+    asked.errors.extend(
+        bad.iter()
+            .map(|(b, _)| format!("ignored (not a web link): {}", excerpt(b, 300))),
+    );
     let clipboard = match a.mode {
         Mode::FromClipboard(s) if asked.urls.is_empty() => Some(s),
         _ => None,

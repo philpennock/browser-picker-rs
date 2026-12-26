@@ -210,6 +210,8 @@ impl Reader {
                     _ if refused => Answer::NotText,
                     // It would come in pieces: only done for what's long.
                     Ok((t, _)) if t == self.incr => Answer::TooLong,
+                    // Properties are read four bytes at a time.
+                    Ok((_, text)) if text.len() > MOST => Answer::TooLong,
                     Ok((_, text)) => Answer::Text(text),
                     Err(a) => a,
                 });
