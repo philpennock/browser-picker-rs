@@ -14,10 +14,16 @@ use toml::{Table, Value};
 use crate::browsers::{BROWSERS, HIDE};
 use crate::colour;
 use crate::discover::Targets;
+use crate::files::{read_any, read_regular, text};
 use crate::keys::Keys;
+use crate::launch::config_path;
 use crate::order::resolve_hidden;
 use crate::quote::{repr, repr_value, str_value};
 use crate::urlpattern::{UrlPattern, parse_host};
+
+/// The most of rules.toml that's read: room for thousands of rules, but not
+/// enough to keep a link waiting long.
+const RULES_MAX: u64 = 1024 * 1024;
 
 #[derive(Debug)]
 pub struct Rule {
@@ -194,11 +200,16 @@ fn bad_regex(e: &regex::Error) -> String {
 
 fn parse_config(cfg: &mut Config, targets: &Targets) {
     let path = cfg.path.clone();
-    if !path.exists() {
-        return; // no config yet: every link goes to the picker
-    }
-    let text = match std::fs::read_to_string(&path) {
+    // `--config` can name a pipe on purpose: `--config <(...)`.
+    let read = if path == config_path() {
+        read_regular
+    } else {
+        read_any
+    };
+    let text = match read(&path, RULES_MAX).and_then(text) {
         Ok(t) => t,
+        // No config yet: every link goes to the picker.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
         Err(e) => {
             cfg.errors.push(format!("{}: {e}", path.display()));
             return;

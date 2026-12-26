@@ -2,7 +2,7 @@
 //! `--install` and `--edit`.
 
 use std::ffi::OsString;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
@@ -13,6 +13,7 @@ use std::time::Instant;
 use crate::browsers::LOG_MAX_BYTES;
 use crate::config::{Config, SCHEMA_JSON};
 use crate::discover::{Target, expand_user, home, self_exe, which};
+use crate::files::{OTHERS_MAX, read_regular, text};
 use crate::quote::{repr, shell_join, shell_quote};
 use crate::schemes;
 
@@ -371,7 +372,8 @@ fn unregister_refused(file: &Path, app: &str) -> std::io::Result<Vec<String>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         r => r?,
     };
-    let (text, removed) = schemes::without_refused(&std::fs::read_to_string(&file)?, app);
+    let old = read_regular(&file, OTHERS_MAX).and_then(text)?;
+    let (text, removed) = schemes::without_refused(&old, app);
     if !removed.is_empty() {
         // Replaced in one step: it holds every other default application too.
         let mut tmp = file.clone().into_os_string();
@@ -403,19 +405,11 @@ fn update_schema(rules: &Path) {
 }
 
 /// Makes an existing file hold `data`. Returns whether it had to change.
-/// The path could lead anywhere, so its type is checked before opening it (a
-/// pipe would block, and a device never end), and no more is read than it
-/// takes to see a difference.
 fn replace_if_different(file: &Path, data: &[u8]) -> std::io::Result<bool> {
-    if !file.metadata()?.is_file() {
-        return Err(std::io::Error::other("not a regular file"));
-    }
-    let mut old = Vec::new();
-    std::fs::File::open(file)?
-        .take(data.len() as u64 + 1)
-        .read_to_end(&mut old)?;
-    if old == data {
-        return Ok(false);
+    match read_regular(file, data.len() as u64) {
+        Ok(old) if old == data => return Ok(false),
+        Err(e) if e.kind() != std::io::ErrorKind::FileTooLarge => return Err(e),
+        _ => {}
     }
     std::fs::write(file, data)?;
     Ok(true)

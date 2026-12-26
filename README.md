@@ -179,7 +179,9 @@ browser-picker --explain 'https://docs.google.com/document/d/x'
 ```
 
 A mistake in the file never sends a link to the wrong place: every link
-then shows the picker, with the error at the top.
+then shows the picker, with the error at the top. That includes
+rules it won't read: over 1 MiB, or not in a regular file. (A symlink to one
+is fine, and `--config` can name a pipe.)
 
 ### Command line
 

@@ -7,8 +7,9 @@
 
 use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_browser-picker");
@@ -87,6 +88,40 @@ impl Fixture {
 
     pub fn run<S: AsRef<OsStr>>(&self, args: &[S]) -> Output {
         self.command(BIN).args(args).output().unwrap()
+    }
+
+    /// As `run`, but killed after `limit`, and with no more than `memory`
+    /// bytes to use.
+    pub fn run_bounded(&self, args: &[&str], limit: Duration, memory: libc::rlim_t) -> Output {
+        let mut c = self.command(BIN);
+        c.args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // SAFETY: setrlimit is async-signal-safe.
+        unsafe {
+            c.pre_exec(move || {
+                let max = libc::rlimit {
+                    rlim_cur: memory,
+                    rlim_max: memory,
+                };
+                match libc::setrlimit(libc::RLIMIT_AS, &max) {
+                    0 => Ok(()),
+                    _ => Err(std::io::Error::last_os_error()),
+                }
+            });
+        }
+        let mut child = c.spawn().unwrap();
+        let deadline = Instant::now() + limit;
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() > deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("still running after {limit:?}: {args:?}");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        child.wait_with_output().unwrap()
     }
 
     pub fn run_env(&self, args: &[&str], env: &[(&str, &str)]) -> Output {

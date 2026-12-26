@@ -36,6 +36,7 @@ mod colour;
 mod config;
 mod dbus;
 mod discover;
+mod files;
 mod fnmatch;
 mod holder;
 mod keys;

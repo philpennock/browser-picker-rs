@@ -5,6 +5,9 @@
 
 mod common;
 
+use std::path::Path;
+use std::time::Duration;
+
 use common::{Fixture, rules_with};
 
 /// What every run that logs says on stderr (src/launch.rs).
@@ -494,6 +497,116 @@ fn config_errors_force_the_picker() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("picker failed"), "{err}");
     assert!(f.log().contains("(picker failed"));
+}
+
+/// Rules that can't be read must not hang the program or fill memory, and the
+/// link must still reach the picker, which says why. The time limit is only so
+/// that a failure ends.
+#[test]
+fn unreadable_rules_force_the_picker_quickly() {
+    let real = |f: &Fixture, size: u64| {
+        let file = f.root().join("real.toml");
+        std::fs::write(&file, common::FIXTURE_RULES).unwrap();
+        // Sparse, and nuls aren't TOML: only a refusal by size mentions it.
+        let file = std::fs::OpenOptions::new().write(true).open(file).unwrap();
+        file.set_len(size).unwrap();
+    };
+    let link = |f: &Fixture, to: &Path| {
+        std::fs::remove_file(f.rules_path()).unwrap();
+        std::os::unix::fs::symlink(to, f.rules_path()).unwrap();
+    };
+    for (case, expected) in [
+        ("fifo", "not a regular file"),
+        ("/dev/zero", "not a regular file"),
+        ("directory", "not a regular file"),
+        ("huge", "too big (over 1 MiB)"),
+        ("just over", "too big (over 1 MiB)"),
+    ] {
+        let f = Fixture::new();
+        match case {
+            "fifo" => {
+                std::fs::remove_file(f.rules_path()).unwrap();
+                let made = std::process::Command::new("mkfifo").arg(f.rules_path()).status();
+                assert!(made.unwrap().success());
+            }
+            "/dev/zero" => link(&f, "/dev/zero".as_ref()),
+            "directory" => link(&f, f.root()),
+            size => {
+                real(&f, if size == "huge" { 8 << 30 } else { (1 << 20) + 1 });
+                link(&f, &f.root().join("real.toml"));
+            }
+        }
+        // Capped memory: reading without a limit fails rather than taking
+        // the machine's.
+        let run = |args: &[&str]| f.run_bounded(args, Duration::from_secs(20), 1 << 30);
+        let out = run(&["--explain", "https://github.com/example-oss/x"]);
+        let text = String::from_utf8_lossy(&out.stdout);
+        let error = format!("config error: {}: {expected}", f.rules_path().display());
+        assert!(text.lines().any(|l| l == error), "{case}: {text}");
+
+        let out = run(&["https://github.com/example-oss/x"]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("picker failed"), "{case}: {err}");
+    }
+}
+
+/// The browsers' own files are read for every link too.
+#[test]
+fn an_unreadable_browser_file_does_not_hang() {
+    let f = Fixture::new();
+    let state = f.home().join(".config/vivaldi/Local State");
+    std::fs::remove_file(&state).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(&state).status();
+    assert!(made.unwrap().success());
+
+    f.add_browser("firefox");
+    let ini = f.home().join(".mozilla/firefox/profiles.ini");
+    std::fs::create_dir_all(ini.parent().unwrap()).unwrap();
+    // A profile, then a comment that never ends: only the limit loses it.
+    std::fs::write(&ini, "[Profile0]\nName=Work\n#").unwrap();
+    assert!(listed(&f).iter().any(|t| t == "firefox/Work"));
+    let file = std::fs::OpenOptions::new().write(true).open(&ini).unwrap();
+    file.set_len((64 << 20) + 1).unwrap();
+
+    let out = f.run_bounded(&["--list"], Duration::from_secs(20), 1 << 30);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(!text.contains("firefox/Work"), "{text}");
+}
+
+/// As a shell's `--config <(...)` gives, and `/dev/zero` still ends.
+#[test]
+fn config_option_can_name_a_pipe() {
+    let f = Fixture::new();
+    let pipe = f.root().join("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let path = pipe.clone();
+    // Opening it waits for the program to; not joined, in case that never does.
+    std::thread::spawn(move || std::fs::write(path, "fallback = \"vivaldi/Banking\"\n"));
+    let explain = |path: &str| {
+        let args = ["--config", path, "--explain", "https://example.org/"];
+        let out = f.run_bounded(&args, Duration::from_secs(20), 1 << 30);
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let out = explain(pipe.to_str().unwrap());
+    assert!(out.contains("open in 'vivaldi/Banking'"), "{out}");
+    let out = explain("/dev/zero");
+    assert!(
+        out.contains("config error: /dev/zero: too big (over 1 MiB)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn rules_can_be_a_symlink() {
+    let f = Fixture::new();
+    let real = f.root().join("real.toml");
+    std::fs::rename(f.rules_path(), &real).unwrap();
+    std::os::unix::fs::symlink(&real, f.rules_path()).unwrap();
+    assert!(errors(&f).is_empty());
+    f.run(&["https://github.com/example-oss/x"]);
+    assert_eq!(f.launched(1).len(), 1);
 }
 
 #[test]

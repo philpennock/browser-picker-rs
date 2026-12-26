@@ -7,6 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use crate::browsers::{BROWSERS, Kind};
+use crate::files::{OTHERS_MAX, read_regular, text};
 
 #[derive(Debug, Clone)]
 pub struct Target {
@@ -120,7 +121,7 @@ pub fn chromium_profiles(state_dirs: &[&str]) -> Vec<(String, String)> {
     }
     let mut found = None;
     for dir in state_dirs {
-        match std::fs::read(expand_user(dir).join("Local State")) {
+        match read_regular(&expand_user(dir).join("Local State"), OTHERS_MAX) {
             Ok(b) => {
                 found = Some(b);
                 break;
@@ -247,7 +248,7 @@ pub fn firefox_profiles(candidates: &[&str]) -> Vec<String> {
         if !p.is_file() {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&p) else {
+        let Ok(text) = read_regular(&p, OTHERS_MAX).and_then(text) else {
             return vec![];
         };
         let Some(sections) = parse_ini(&text) else {

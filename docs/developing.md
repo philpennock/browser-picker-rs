@@ -115,6 +115,7 @@ src/discover.rs    targets from Local State, profiles.ini and $PATH
 src/config.rs      rules.toml loading and checking (collects every error)
 src/rules.schema.json  what --schema-json prints; by hand, tests compare it
                    with config.rs and browsers.rs
+src/files.rs       reading a file without hanging or filling memory
 src/asked.rs       what to do about the links asked for, as a whole
 src/matching.rs    unwrapping, normalising, rule matching
 src/cleanup.rs     what's wrong with a link, and the clean-ups for it
