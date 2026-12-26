@@ -218,6 +218,13 @@ impl Fixture {
     }
 }
 
+/// A link `len` bytes long.
+pub fn link_of(len: usize) -> Vec<u8> {
+    let mut link = b"https://example.org/".to_vec();
+    link.resize(len, b'a');
+    link
+}
+
 /// The fixture rules with top-level `key = ...` lines replaced (each is on
 /// one line in the fixture).
 pub fn rules_with(top: &[(&str, &str)]) -> String {

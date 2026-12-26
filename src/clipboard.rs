@@ -17,8 +17,8 @@ use crate::matching::Received;
 use crate::schemes;
 
 /// The most that's read: what Linux takes for one command-line argument,
-/// which is how the browser gets it.
-pub const MOST: usize = 128 * 1024;
+/// which is how the browser gets it, less the nul at its end.
+pub const MOST: usize = 128 * 1024 - 1;
 
 /// How long the program that owns a clipboard has to hand it over.
 const PATIENCE: Duration = Duration::from_secs(2);

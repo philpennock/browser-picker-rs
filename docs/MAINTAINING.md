@@ -262,7 +262,7 @@ plain X11 the clipboard is then empty.
   argument without a scheme is refused, or is a file.
 - **We read it ourselves**, not through FLTK, which can't read PRIMARY
   under Wayland, sets no limit on size or time, and changes line ends. The
-  limits are 128 KB (Linux's for one argument) and two seconds.
+  limits are 131,071 bytes (Linux's for one argument) and two seconds.
 - **Under Wayland the window must come first.** A client is only told what's
   on offer once it has the focus; GNOME turned down the protocols that
   don't need it. The reader's device has to exist before the window has
