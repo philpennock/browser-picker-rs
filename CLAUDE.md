@@ -40,6 +40,9 @@ found it, and raise needed cleanup unasked.
   whatever is wrong with it, the user must see what became of it: if it
   can't be opened, open a window that says so, even if all it does is
   refuse. An error on stderr doesn't count.
+- **What people see goes in `src/lang/`**, in every language at once, as whole
+  messages. The command line, config mistakes, stderr and the log stay in
+  English. Why: docs/MAINTAINING.md.
 - **Public-release hygiene.** Examples, fixtures, tests and commit messages
   use only the neutral names in [docs/MAINTAINING.md](docs/MAINTAINING.md#hygiene).
   Never add real people, organisations, email addresses, or hints about

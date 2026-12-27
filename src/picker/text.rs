@@ -83,10 +83,21 @@ pub fn shown(link: &[u8]) -> String {
     out
 }
 
+/// Whether a line may break either side of `c`, as in Japanese, which has no
+/// spaces between words.
+fn breaks_anywhere(c: char) -> bool {
+    matches!(c, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ff00}'..='\u{ff60}')
+}
+
+/// Whether `c` mustn't start a line: closing marks, and the small and long
+/// kana that belong to the letter before them.
+fn stays_with_the_last(c: char) -> bool {
+    " 、。，．！？）」』】〕ぁぃぅぇぉっゃゅょァィゥェォッャュョー".contains(c)
+}
+
 /// Wraps like a Tk label with `-wraplength`: at spaces where possible,
-/// otherwise mid-word. The font must already be set.
-pub fn wrap(text: &str, max: i32) -> Vec<String> {
-    let max = f64::from(max);
+/// or beside Japanese letters; otherwise mid-word.
+fn wrap(text: &str, max: f64, width: impl Fn(&str) -> f64) -> Vec<String> {
     let mut lines = Vec::new();
     let mut buf = [0u8; 4];
     for para in text.split('\n') {
@@ -94,17 +105,21 @@ pub fn wrap(text: &str, max: i32) -> Vec<String> {
         let mut w = 0.0;
         let mut after_space: Option<usize> = None;
         for c in para.chars() {
-            let cw = draw::width(c.encode_utf8(&mut buf));
-            if w + cw > max && !line.is_empty() && c != ' ' {
+            let cw = width(c.encode_utf8(&mut buf));
+            let cjk = breaks_anywhere(c);
+            if cjk && !stays_with_the_last(c) && !line.is_empty() {
+                after_space = Some(line.len());
+            }
+            if w + cw > max && !line.is_empty() && !stays_with_the_last(c) {
                 // Break at the last space, unless the word after it is
                 // already long (a URL): then splitting the word wastes less.
-                let word_w = after_space.map(|i| draw::width(&line[i..]));
+                let word_w = after_space.map(|i| width(&line[i..]));
                 match after_space {
-                    Some(i) if i < line.len() && word_w.is_some_and(|ww| ww < max / 2.0) => {
+                    Some(i) if i > 0 && i < line.len() && word_w.is_some_and(|ww| ww < max / 2.0) => {
                         let rest = line.split_off(i);
                         lines.push(line.trim_end().to_string());
                         line = rest;
-                        w = draw::width(&line);
+                        w = width(&line);
                     }
                     _ => {
                         lines.push(std::mem::take(&mut line).trim_end().to_string());
@@ -115,13 +130,49 @@ pub fn wrap(text: &str, max: i32) -> Vec<String> {
             }
             line.push(c);
             w += cw;
-            if c == ' ' {
+            if c == ' ' || cjk {
                 after_space = Some(line.len());
             }
         }
         lines.push(line);
     }
     lines
+}
+
+/// `items` with `between` them, starting another line rather than breaking one
+/// up: "Esc: cancel" reads badly over two.
+pub fn fill(items: &[String], between: &str, max: f64, width: impl Fn(&str) -> f64) -> String {
+    let mut out = String::new();
+    let mut line = 0.0;
+    for i in items {
+        let w = width(i);
+        if out.is_empty() {
+            line = w;
+        } else if line + width(between) + w <= max {
+            out += between;
+            line += width(between) + w;
+        } else {
+            out.push('\n');
+            line = w;
+        }
+        out += i;
+    }
+    out
+}
+
+/// The width of `s` in the current font, as `wrap` counts it: letter by letter.
+pub fn width(s: &str) -> f64 {
+    let mut buf = [0u8; 4];
+    s.chars().map(|c| draw::width(c.encode_utf8(&mut buf))).sum()
+}
+
+/// Has the fonts for these letters loaded now, not when a message first needs
+/// them: Pango opens a font when it looks for a letter in it.
+pub fn load_fonts(letters: &str) {
+    for font in [FONT, BOLD] {
+        draw::set_font(font, FONT_SIZE);
+        width(letters);
+    }
 }
 
 #[derive(Clone)]
@@ -138,7 +189,7 @@ impl TextBlock {
     pub fn new(text: &str, font: Font, size: i32, colour: Rgb, y: i32) -> Self {
         draw::set_font(font, size);
         TextBlock {
-            lines: wrap(text, WRAP),
+            lines: wrap(text, WRAP.into(), draw::width),
             font,
             size,
             colour,
@@ -227,5 +278,35 @@ mod tests {
             shown("a\u{202e}b\u{200b}\u{fffd}".as_bytes()),
             r"a\u202eb\u200b\ufffd"
         );
+    }
+
+    fn letters(s: &str) -> f64 {
+        s.chars().count() as f64
+    }
+
+    #[test]
+    fn text_wraps_at_spaces_or_between_japanese_letters() {
+        for (text, want) in [
+            ("one two three", &["one two", "three"][..]),
+            // A long word is split instead of leaving a line half empty.
+            ("a bbbbbbbbbbbb", &["a bbbbbbb", "bbbbb"]),
+            ("リンクをコピーしてください", &["リンクをコピーして", "ください"]),
+            // Never a full stop or a long mark at the start of a line.
+            ("あいうえおかきくけ。こ", &["あいうえおかきくけ。", "こ"]),
+            ("あいうえおかきくコーヒー", &["あいうえおかきくコー", "ヒー"]),
+            // Nor a word of Latin letters broken, if it needn't be.
+            ("先頭にあるhttps:を", &["先頭にある", "https:を"]),
+            ("a\nb", &["a", "b"]),
+        ] {
+            assert_eq!(wrap(text, 9.0, letters), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn hints_start_a_line_rather_than_being_broken_up() {
+        let items = ["12345", "123", "1234567890", "1"].map(String::from);
+        assert_eq!(fill(&items, " · ", 11.0, letters), "12345 · 123\n1234567890\n1");
+        assert_eq!(fill(&items[..1], " · ", 2.0, letters), "12345");
+        assert_eq!(fill(&[], " · ", 2.0, letters), "");
     }
 }
