@@ -56,15 +56,17 @@ mod x11_colours;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
 
 use crate::asked::{Asked, open_url};
 use crate::clipboard::Selection;
 use crate::config::{Config, load_config};
-use crate::discover::{Targets, discover_targets};
+use crate::discover::{Target, Targets, discover_targets};
+use crate::lang::{EN, Text};
 use crate::launch::{Log, TokenEnv, config_path, launch};
 use crate::matching::{Received, decide, normalise};
 use crate::order::{picker_order, style_for};
-use crate::picker::End;
+use crate::picker::{End, Handover};
 use crate::quote::{printable, repr, repr_list, shell_join, str_value};
 
 // ---- Command line ---------------------------------------------------------------
@@ -476,7 +478,7 @@ fn run() -> i32 {
         };
         format!("{why}{}", excerpt(&b.text, 300))
     }));
-    let clipboard = match a.mode {
+    let mut clipboard = match a.mode {
         Mode::FromClipboard(s) if asked.urls.is_empty() => Some(s),
         _ => None,
     };
@@ -486,88 +488,141 @@ fn run() -> i32 {
     };
     trace::mark("decided");
 
-    let mut token = TokenEnv::Inherit;
-    let mut handover = None;
-    let (chosen, how) = match &asked.dec.target {
-        Some(t) if a.mode == Mode::Normal && asked.errors.is_empty() => {
-            // Everything is open or found by now: from here, only the log
-            // descriptor and exec of the browser (see picker.rs, "ready").
-            trace::mark("ready");
-            (Some(t.clone()), asked.dec.reason.to_string())
-        }
-        _ => {
-            if a.mode == Mode::Normal && has_display() && !env_set("BROWSER_PICKER_FOREGROUND") {
-                launch::detach();
+    let foreground = env_set("BROWSER_PICKER_FOREGROUND");
+    if a.mode == Mode::Normal && has_display() && !foreground {
+        launch::detach();
+    }
+    let mut kept = picker::Kept::default();
+    // A second time round only if the browser didn't start.
+    let mut failed = false;
+    loop {
+        let mut token = TokenEnv::Inherit;
+        let mut handover = None;
+        let mut links = asked.open.clone();
+        let (chosen, how) = match &asked.dec.target {
+            Some(t) if a.mode == Mode::Normal && asked.errors.is_empty() => {
+                // Everything is open or found by now: from here, only the log
+                // descriptor and exec of the browser (see picker.rs, "ready").
+                trace::mark("ready");
+                (Some(t.clone()), asked.dec.reason.to_string())
             }
-            let args = picker::PickerArgs {
-                asked: &asked,
-                clipboard,
-                app_id,
-                targets: &targets,
-                cfg: &cfg,
-                text,
-            };
-            match picker::run_picker(&args) {
-                Ok(End::Picked(p)) => {
-                    token = p.token;
-                    handover = p.handover;
-                    asked.open = p.links;
-                    let how = if p.cleaned {
-                        "picked, link cleaned up"
-                    } else {
-                        "picked"
-                    };
-                    (Some(p.id), how.to_string())
-                }
-                Ok(End::Cancelled) => (None, String::new()),
-                Ok(End::Copied(owner)) => {
-                    log.write(&format!("copied {}", repr_list(&lossy(&asked.open))));
-                    holder::hold(owner, 1, env_set("BROWSER_PICKER_FOREGROUND"));
-                }
-                Err(e) if clipboard.is_some() => {
-                    eprintln!("browser-picker: picker failed ({e}), so there's no reading the clipboard");
-                    return 1;
-                }
-                Err(e) => {
-                    // No display, or the toolkit failed: don't lose the click.
-                    let order = picker_order(&cfg, &targets, asked.dec.choices.as_deref());
-                    let chosen = asked.dec.suggest.clone().or_else(|| order.first().cloned());
-                    let shown = chosen.as_deref().map_or("None".to_string(), repr);
-                    let how = format!("picker failed ({e}); used {shown}");
-                    eprintln!("browser-picker: {how}");
-                    (chosen, how)
+            _ => {
+                let args = picker::PickerArgs {
+                    asked: &asked,
+                    clipboard,
+                    app_id,
+                    targets: &targets,
+                    cfg: &cfg,
+                    text,
+                };
+                match picker::run_picker(&args, &mut kept) {
+                    Ok(End::Picked(p)) => {
+                        token = p.token;
+                        handover = p.handover;
+                        links = p.links;
+                        let how = if p.cleaned {
+                            "picked, link cleaned up"
+                        } else {
+                            "picked"
+                        };
+                        (Some(p.id), how.to_string())
+                    }
+                    Ok(End::Cancelled) => (None, String::new()),
+                    Ok(End::Copied(owner)) => {
+                        log.write(&format!("copied {}", repr_list(&lossy(&links))));
+                        holder::hold(owner, 1, foreground);
+                    }
+                    Err(e) if clipboard.is_some() => {
+                        eprintln!("browser-picker: picker failed ({e}), so there's no reading the clipboard");
+                        return 1;
+                    }
+                    Err(e) if failed => {
+                        eprintln!("browser-picker: picker failed ({e})");
+                        return 1;
+                    }
+                    Err(e) => {
+                        // No display, or the toolkit failed: don't lose the click.
+                        let order = picker_order(&cfg, &targets, asked.dec.choices.as_deref());
+                        let chosen = asked.dec.suggest.clone().or_else(|| order.first().cloned());
+                        let shown = chosen.as_deref().map_or("None".to_string(), repr);
+                        let how = format!("picker failed ({e}); used {shown}");
+                        eprintln!("browser-picker: {how}");
+                        (chosen, how)
+                    }
                 }
             }
-        }
-    };
+        };
 
-    let Some(chosen) = chosen else {
-        log.write(&format!("cancelled {}", repr_list(&lossy(&asked.open))));
-        return 1;
-    };
-    let Some(t) = targets.get(&chosen) else {
-        return 1;
-    };
-    let browser = match launch(t, &asked.open, &token) {
-        Ok(b) => b,
-        Err(e) => {
-            drop(handover);
-            let (command, e) = (shell_join(&t.argv), e.to_string());
-            picker::gui_error(text, |t| (t.could_not_start)(&command, &e), "");
+        let Some(chosen) = chosen else {
+            log.write(&format!("cancelled {}", repr_list(&lossy(&links))));
+            return 1;
+        };
+        let Some(t) = targets.get(&chosen) else {
+            return 1;
+        };
+        let Err(failure) = open(t, &links, &token, handover, &log, &how) else {
+            return 0;
+        };
+        let what = failure.say(&EN);
+        let what = printable(&what);
+        eprintln!("browser-picker: {what}");
+        log.write(&format!("failed {}: {what}", repr(&chosen)));
+        if !has_display() {
             return 1;
         }
-    };
+
+        // Never lose a link: ask what to do with it now.
+        if clipboard.take().is_some() {
+            asked = Asked::new(links.into_iter().map(Received::new).collect(), &cfg);
+        } else if failed {
+            asked.errors.remove(0);
+        }
+        failed = true;
+        asked.errors.insert(0, failure.say(text));
+        asked.dec.target = None;
+        asked.dec.suggest = Some(chosen);
+    }
+}
+
+/// Why a browser may not have opened the links.
+enum Failure<'a> {
+    NotStarted(&'a Target, std::io::Error),
+    Stopped(&'a Target, ExitStatus),
+}
+
+impl Failure<'_> {
+    fn say(&self, text: &Text) -> String {
+        match self {
+            Failure::NotStarted(t, e) => (text.could_not_start)(&shell_join(&t.argv), &e.to_string()),
+            Failure::Stopped(t, status) => (text.stopped)(&t.label, &status.to_string()),
+        }
+    }
+}
+
+/// Opens `links` in `t`, and says what went wrong if the browser didn't
+/// start, or failed soon after.
+fn open<'a>(
+    t: &'a Target,
+    links: &[OsString],
+    token: &TokenEnv,
+    handover: Option<Handover>,
+    log: &Log,
+    how: &str,
+) -> Result<(), Failure<'a>> {
+    let mut browser = launch(t, links, token).map_err(|e| Failure::NotStarted(t, e))?;
     trace::mark("browser started");
-    log.write(&format!(
-        "{} ({how}) {}",
-        repr(&chosen),
-        repr_list(&lossy(&asked.open))
-    ));
+    log.write(&format!("{} ({how}) {}", repr(&t.id), repr_list(&lossy(links))));
     if let Some(h) = handover {
-        h.wait(browser);
+        h.wait(&mut browser);
         trace::mark("handed over");
     }
-    0
+    // Without a display there'd be no window to say it in.
+    if has_display()
+        && let Some(status) = launch::failed_start(&mut browser)
+    {
+        return Err(Failure::Stopped(t, status));
+    }
+    Ok(())
 }
 
 fn env_set(name: &str) -> bool {

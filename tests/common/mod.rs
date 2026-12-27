@@ -161,6 +161,16 @@ impl Fixture {
         }
     }
 
+    /// Makes the fake browser record what it's given, then `end` (in shell)
+    /// the first time, and end well after that.
+    pub fn fail_once(&self, end: &str) {
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TESTDIR/launched\"\n\
+             [ -e \"$TESTDIR/failed\" ] && exit 0\n: > \"$TESTDIR/failed\"\n{end}\n"
+        );
+        std::fs::write(self.bin().join("vivaldi"), script).unwrap();
+    }
+
     /// Makes the fake browser record its last argument exactly, for `arg`.
     pub fn record_arg(&self) {
         // A nul marks the end, so half a write isn't taken for the whole.

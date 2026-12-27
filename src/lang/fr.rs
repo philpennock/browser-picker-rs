@@ -165,6 +165,11 @@ pub static FR: Text = Text {
     ignored: "ignoré (pas un lien web)\u{a0}: ",
     ignored_too_long: "ignoré (trop long)\u{a0}: ",
     could_not_start: |command, error| format!("Impossible de lancer {command}\u{a0}: {error}"),
+    stopped: |browser, status| {
+        format!(
+            "{browser} s'est arrêté juste après son lancement ({status}). Il se peut que rien n'ait été ouvert."
+        )
+    },
     close: "Fermer",
 
     entry: Entry {

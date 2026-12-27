@@ -95,8 +95,8 @@ Links carry sign-in tokens, password-reset codes and the like. So:
   password (`hide_secrets` in `src/picker/text.rs`), so a screen share or
   screenshot doesn't catch a token. Ctrl+L toggles the whole link. Copying and
   launching use the whole link.
-- In normal mode with a display, when the picker is going to ask, it forks
-  just before showing the window and the parent exits at once
+- In normal mode with a display, it forks once it has decided what to do
+  and the parent exits at once
   (`launch::detach`). Whatever started it (`xdg-open`, which in its
   generic mode waits for the handler with the link on its own command
   line) returns straight away. The child moves stdin and stdout to
@@ -115,6 +115,8 @@ Known limits, already documented for users in the README:
 - The scrub happens about 1.65 ms after `execve` (1.85 ms as an
   `.init_array` constructor), nearly all of it the dynamic loader mapping
   libraries; only static linking would shorten that.
+- A process of ours keeps the link in its (unreadable) memory while it
+  watches the browser start, for up to ten seconds.
 - Detaching costs 0.5–1.2 ms of time to window (the fork and its
   copy-on-write faults); the launcher gets control back about 4.5 ms
   after start.
@@ -382,6 +384,32 @@ only check that the window stays.
   also closes half a second after the program we started ends, and after
   two seconds whatever happens.
 - X11 has no such check, so there the window closes at once.
+
+### A browser that doesn't start
+
+A link mustn't vanish here either, so after starting a browser we watch it
+for ten seconds (`launch::failed_start`). If it ends badly by then, or
+couldn't be started at all, the picker opens with a warning and the same
+links, whether a rule or the user chose that browser.
+
+- **Ending quickly isn't failing.** A browser that's already running gets the
+  link from the new process, which then ends with status 0 (checked 2026-12
+  with Chromium and Firefox 162). Any other status, or a signal, is a
+  failure. It may be a false alarm, so the warning says "may not have
+  opened".
+- **A browser that says it's fine but isn't** can't be told apart.
+- **Only its parent can learn how a process ended**, so we have to stay.
+  That's why normal mode detaches for links that rules open too. `--ask` and
+  `--from-clipboard` don't detach, so whatever started those waits as well.
+- **Without a display nothing is watched**: there'd be no window to say it in.
+- **The browser that failed is the one selected**, so that Enter from habit
+  can't open the link in a profile it wasn't meant for.
+- **After a pick, the second window needs nothing new**: `picker::Kept` has
+  what the first one loaded. After a rule there was no first window, so the
+  picker connects to the display then, after `ready`. That is the one
+  exception to the rule at the top. Connecting on every click, in case the
+  browser fails, would cost far more than it's worth. A sandbox would have to
+  allow for it, for instance by starting the picker as a fresh program.
 
 ### Accessibility
 

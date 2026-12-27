@@ -153,6 +153,11 @@ pub static ES: Text = Text {
     ignored: "omitido (no es un enlace web): ",
     ignored_too_long: "omitido (demasiado largo): ",
     could_not_start: |command, error| format!("No se ha podido iniciar {command}: {error}"),
+    stopped: |browser, status| {
+        format!(
+            "{browser} se ha cerrado justo después de iniciarse ({status}). Puede que no se haya abierto nada."
+        )
+    },
     close: "Cerrar",
 
     entry: Entry {

@@ -126,19 +126,34 @@ impl Sway {
 
     /// Waits until a window with this app_id has the focus.
     fn wait_for_focus(&self, app_id: &str) {
-        fn find(n: &serde_json::Value, app_id: &str) -> bool {
-            if n["app_id"] == app_id && n["focused"] == true {
-                return true;
-            }
-            ["nodes", "floating_nodes"].iter().any(|k| {
-                n[*k]
-                    .as_array()
-                    .is_some_and(|a| a.iter().any(|c| find(c, app_id)))
-            })
-        }
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !find(&self.msg(&["-t", "get_tree"]), app_id) {
+        while !self.window(app_id).is_some_and(|w| w["focused"] == true) {
             assert!(Instant::now() < deadline, "{app_id} never got the focus");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// sway's description of the window with this app_id, if there's one.
+    fn window(&self, app_id: &str) -> Option<serde_json::Value> {
+        fn find(n: &serde_json::Value, app_id: &str) -> Option<serde_json::Value> {
+            if n["app_id"] == app_id {
+                return Some(n.clone());
+            }
+            ["nodes", "floating_nodes"]
+                .iter()
+                .filter_map(|k| n[*k].as_array())
+                .flatten()
+                .find_map(|c| find(c, app_id))
+        }
+        find(&self.msg(&["-t", "get_tree"]), app_id)
+    }
+
+    /// Waits until the picker's window has gone. The picker itself may stay
+    /// longer, to see that the browser starts.
+    fn wait_until_closed(&self) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.window("browser-picker").is_some() {
+            assert!(Instant::now() < deadline, "the window stays");
             std::thread::sleep(Duration::from_millis(20));
         }
     }
@@ -377,17 +392,17 @@ fn window_stays_until_the_browser_takes_over() {
     let _probe = sway.probe(&f.root().join("token"));
     sway.msg(&["workspace", "1"]);
 
-    let mut picker = sway.picker(&f, &[]);
+    let _picker = Stopped(sway.picker(&f, &[]));
     let _typist = sway.typist(&["-k", "1"]);
     assert_eq!(f.launched(1), ["started"]);
     let picked = Instant::now();
     std::thread::sleep(Duration::from_millis(300));
     assert!(
-        picker.try_wait().unwrap().is_none(),
-        "the picker left before the browser took over"
+        sway.window("browser-picker").is_some(),
+        "the window went before the browser took over"
     );
     sway.wait_for_focus("browser-picker");
-    assert_eq!(wait_exit(picker), 0);
+    sway.wait_until_closed();
     let took = picked.elapsed();
     assert!(
         took < Duration::from_millis(1700),
@@ -401,11 +416,11 @@ fn window_does_not_wait_for_ever_for_the_browser() {
     let Some(sway) = Sway::start() else { return };
     let f = Fixture::new();
     slow_browser(&f, "8");
-    let picker = sway.picker(&f, &[]);
+    let _picker = Stopped(sway.picker(&f, &[]));
     let _typist = sway.typist(&["-k", "1"]);
     assert_eq!(f.launched(1), ["started"]);
     let picked = Instant::now();
-    assert_eq!(wait_exit(picker), 0);
+    sway.wait_until_closed();
     let took = picked.elapsed();
     assert!(took > Duration::from_millis(1000), "didn't wait: {took:?}");
     assert!(took < Duration::from_millis(3500), "waited too long: {took:?}");
@@ -416,7 +431,7 @@ fn escape_closes_a_window_that_is_waiting_for_the_browser() {
     let Some(sway) = Sway::start() else { return };
     let f = Fixture::new();
     slow_browser(&f, "8");
-    let picker = sway.picker(&f, &[]);
+    let _picker = Stopped(sway.picker(&f, &[]));
     // Other keys do nothing by then. There are ten so that Escape isn't
     // among the key codes FLTK takes for digits (see `keys`).
     let mut args = vec!["-k", "1"];
@@ -426,13 +441,55 @@ fn escape_closes_a_window_that_is_waiting_for_the_browser() {
     let _typist = sway.typist(&args);
     assert_eq!(f.launched(1), ["started"]);
     let picked = Instant::now();
-    assert_eq!(wait_exit(picker), 0);
+    sway.wait_until_closed();
     let took = picked.elapsed();
     assert!(
         took < Duration::from_millis(1500),
         "Escape didn't close it: {took:?}"
     );
     assert_eq!(f.launched(1), ["started"]);
+}
+
+/// As tests/gui.rs has it on X11. Here the window waits for the browser, and
+/// the text scale is ours to apply: only once.
+#[test]
+fn the_picker_comes_back_when_the_picked_browser_fails_on_wayland() {
+    let Some(sway) = Sway::start() else { return };
+    let f = Fixture::new();
+    f.fail_once("exit 1");
+    let log = f.root().join("strace");
+    let Some(strace) = common::strace(&log) else {
+        return;
+    };
+    let mut cmd = sway.command("strace");
+    cmd.args(strace.get_args()).arg(common::BIN);
+    let link = OsStr::new("https://example.org/page");
+    let picker = sway.picker_via(&f, &[("BROWSER_PICKER_TEXT_SCALE", "1.5")], cmd, link);
+    // Its own idea of its size, whatever sway makes of it.
+    let width = |w: &serde_json::Value| w["geometry"]["width"].as_f64().unwrap();
+    let first = sway.window("browser-picker").unwrap();
+    let picked = Instant::now();
+    sway.key("2");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while sway
+        .window("browser-picker")
+        .is_none_or(|w| w["id"] == first["id"])
+    {
+        assert!(Instant::now() < deadline, "the picker didn't come back");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let took = picked.elapsed();
+    assert!(took < Duration::from_millis(2000), "slow to come back: {took:?}");
+    sway.wait_for_focus("browser-picker");
+    // The warning makes it a little wider, but not half as wide again.
+    let (before, after) = (width(&first), width(&sway.window("browser-picker").unwrap()));
+    assert!(after < before * 1.3, "scaled twice: {before} to {after}");
+    sway.key("1");
+    assert_eq!(wait_exit(picker), 0);
+    let open = |profile| format!("--profile-directory=Profile {profile} -- https://example.org/page");
+    assert_eq!(f.launched(2), [open(2), open(1)]);
+    let late = common::acquired_after_ready(&std::fs::read_to_string(&log).unwrap());
+    assert!(late.is_empty(), "acquired after start-up:\n{}", late.join("\n"));
 }
 
 /// As on X11 (`keys_on_other_keyboard_layouts` in tests/gui.rs), but wtype

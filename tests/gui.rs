@@ -37,6 +37,22 @@ fn xdotool(display: &str, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
+/// What xdotool finds the picker by, whatever its language.
+const PICKER: [&str; 2] = ["--class", "^browser-picker"];
+
+/// The window that this search finds, once there's one that isn't `last`.
+fn await_window(display: &str, search: [&str; 2], last: &str) -> Option<String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let w = xdotool(display, &["search", "--onlyvisible", search[0], search[1]]);
+        if let Some(id) = w.lines().last().filter(|l| !l.is_empty() && *l != last) {
+            return Some(id.to_string());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    None
+}
+
 struct Picker {
     child: Child,
     display: String,
@@ -73,7 +89,7 @@ impl Picker {
         cmd: Command,
     ) -> Picker {
         // By its class, as the title depends on the language.
-        Self::open_as(f, display, args, pointer, cmd, ["--class", "^browser-picker"])
+        Self::open_as(f, display, args, pointer, cmd, PICKER)
     }
 
     fn open_as<S: AsRef<OsStr>>(
@@ -107,25 +123,17 @@ impl Picker {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let window = loop {
-            let w = xdotool(display, &["search", "--onlyvisible", search[0], search[1]]);
-            if let Some(id) = w.lines().last().filter(|l| !l.is_empty()) {
-                break id.to_string();
+        let window = await_window(display, search, "").unwrap_or_else(|| {
+            // Stop it, or a window that turns up late sits over the
+            // screen and every later test fails with it.
+            let _ = child.kill();
+            let _ = child.wait();
+            let mut err = String::new();
+            if let Some(mut e) = child.stderr.take() {
+                let _ = std::io::Read::read_to_string(&mut e, &mut err);
             }
-            if Instant::now() >= deadline {
-                // Stop it, or a window that turns up late sits over the
-                // screen and every later test fails with it.
-                let _ = child.kill();
-                let _ = child.wait();
-                let mut err = String::new();
-                if let Some(mut e) = child.stderr.take() {
-                    let _ = std::io::Read::read_to_string(&mut e, &mut err);
-                }
-                panic!("picker window never appeared; its stderr: {err:?}");
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        };
+            panic!("picker window never appeared; its stderr: {err:?}");
+        });
         // Let it take focus (it asks for it 30 ms after mapping).
         std::thread::sleep(Duration::from_millis(150));
         Picker {
@@ -139,10 +147,7 @@ impl Picker {
     /// and then that copying something else ends the picker.
     fn check_copied(self, want: &[u8]) {
         check_clipboard(&self.display, want);
-        let open = xdotool(
-            &self.display,
-            &["search", "--onlyvisible", "--name", "^Open link with"],
-        );
+        let open = xdotool(&self.display, &["search", "--onlyvisible", PICKER[0], PICKER[1]]);
         assert_eq!(open, "", "the window is still there");
         let _other = Owner::new(&self.display, "clipboard", &[], b"something else");
         assert_eq!(self.wait(), 1);
@@ -150,6 +155,13 @@ impl Picker {
 
     fn key(&self, k: &str) {
         xdotool(&self.display, &["key", "--clearmodifiers", k]);
+    }
+
+    /// Waits for the window it opens after the one it had, and for that to
+    /// take the focus.
+    fn comes_back(&mut self) {
+        self.window = await_window(&self.display, PICKER, &self.window).expect("the picker didn't come back");
+        std::thread::sleep(Duration::from_millis(600));
     }
 
     /// Clicks at `x`, `y` in the client area.
@@ -610,6 +622,13 @@ fn a_copy_ends_with_the_time_limit_or_the_display() {
     assert!(ends(holder), "stayed when the display went away");
 }
 
+/// Gives Personal the icon that its style in the fixture rules names.
+fn add_icon(f: &Fixture) {
+    let icons = f.home().join(".local/share/icons");
+    std::fs::create_dir_all(&icons).unwrap();
+    std::fs::copy("docs/picker-light.png", icons.join("no-such-icon.png")).unwrap();
+}
+
 #[test]
 fn nothing_is_acquired_after_start_up() {
     let Some(d) = display() else { return };
@@ -645,9 +664,7 @@ fn nothing_is_acquired_after_start_up() {
             Some((_, lang)) => format!("language = '{lang}'\n{rules}"),
             None => rules.clone(),
         });
-        let icons = f.home().join(".local/share/icons");
-        std::fs::create_dir_all(&icons).unwrap();
-        std::fs::copy("docs/picker-light.png", icons.join("no-such-icon.png")).unwrap();
+        add_icon(&f);
         let log = f.root().join("strace");
         let Some(mut cmd) = common::strace(&log) else {
             return;
@@ -962,16 +979,12 @@ fn a_link_that_a_clean_up_makes_too_long_is_not_opened() {
     f.record_arg();
     let link = &link_of(24_576 + 8)[8..];
     let _c = Owner::new(&d, "clipboard", &[], link);
-    let p = open_clipboard(&f, &d, "--from-clipboard");
+    let mut p = open_clipboard(&f, &d, "--from-clipboard");
     std::thread::sleep(Duration::from_millis(200));
     p.key("Return");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while xdotool(&d, &["search", "--onlyvisible", "--name", "^browser-picker$"]).is_empty() {
-        assert!(Instant::now() < deadline, "nothing said that it wasn't opened");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    std::thread::sleep(Duration::from_millis(150));
-    p.key("Return");
+    p.comes_back(); // to say so, and to offer to copy it
+    assert!(f.log().contains("too much to open"), "{}", f.log());
+    p.key("Escape");
     assert_eq!(p.wait(), 1);
     assert!(!f.root().join("arg").exists(), "opened");
 }
@@ -1083,11 +1096,10 @@ fn the_link_is_off_the_process_list_while_the_picker_waits() {
         f.launched(1),
         [format!("--profile-directory=Profile 2 -- {secret}")]
     );
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while std::path::Path::new(&format!("/proc/{pid}")).exists() {
-        assert!(Instant::now() < deadline, "detached picker didn't exit");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    assert!(
+        gone_within(pid, Duration::from_secs(5)),
+        "detached picker didn't exit"
+    );
     drop(kill);
 }
 
@@ -1185,6 +1197,163 @@ fn browser_gets_no_stray_descriptors() {
         .parse()
         .unwrap();
     assert_ne!(sid, picker_pid, "should be in a session of its own");
+}
+
+// ---- A browser that doesn't start ------------------------------------------------
+
+const RULED_WORK: &str = "https://github.com/example-oss/x?token=s3cret";
+
+/// Whether process `pid` goes within `limit`.
+fn gone_within(pid: u32, limit: Duration) -> bool {
+    let deadline = Instant::now() + limit;
+    while std::path::Path::new(&format!("/proc/{pid}")).exists() {
+        if Instant::now() > deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+/// A rule opens a link without a window. If the browser then fails, there
+/// has to be one, or the link would be lost without a word.
+#[test]
+fn the_picker_shows_when_a_rules_browser_fails() {
+    let Some(d) = display() else { return };
+    // A bad exit, a crash, and one that can't be run at all.
+    for end in ["sleep 0.5; exit 127", "kill -SEGV $$", "unrunnable"] {
+        let f = Fixture::new();
+        let given_up = if end == "unrunnable" {
+            std::fs::write(f.bin().join("vivaldi"), "#!/nonexistent/interpreter\n").unwrap();
+            0
+        } else {
+            f.fail_once(end);
+            1
+        };
+        let mut p = Picker::open_via(&f, &d, &[RULED_WORK], (640, 200), {
+            let mut c = Command::new(common::BIN);
+            c.env("BROWSER_PICKER_FOREGROUND", "");
+            c
+        });
+        let pid: u32 = xdotool(&d, &["getwindowpid", &p.window]).parse().unwrap();
+        let _kill = scopeguard(pid);
+        assert_eq!(p.child.try_wait().unwrap().unwrap().code(), Some(0), "{end}");
+        assert_eq!(cmdline(pid), [common::BIN], "{end}");
+        let mut want = vec![format!("--profile-directory=Profile 1 -- {RULED_WORK}"); given_up];
+        assert_eq!(f.launched(given_up), want, "{end}");
+        assert!(f.log().contains("failed 'vivaldi/Work': "), "{end}: {}", f.log());
+
+        // The same link, byte for byte, in another browser.
+        f.fail_once("exit 0");
+        p.key("2");
+        want.push(format!("--profile-directory=Profile 2 -- {RULED_WORK}"));
+        assert_eq!(f.launched(given_up + 1), want, "{end}");
+        assert!(gone_within(pid, Duration::from_secs(5)), "{end}: still there");
+    }
+}
+
+/// What whoever started us sees when a rule matches: we're done, though
+/// we're watching the browser. A browser that stays up isn't a failure.
+#[test]
+fn watching_a_browser_start_keeps_nobody_waiting() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    // The browser's parent is what watches it.
+    f.fail_once("echo $PPID >$TESTDIR/watcher; exec sleep 14");
+    let started = Instant::now();
+    // Reads stdout and stderr to their ends, as a script might.
+    let out = Command::new(common::BIN)
+        .env_clear()
+        .env("HOME", f.home())
+        .env("PATH", format!("{}:/usr/bin:/bin", f.bin().display()))
+        .env("TESTDIR", f.root())
+        .env("DISPLAY", &d)
+        .arg(RULED_WORK)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(f.launched(1).len(), 1);
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(1), "kept waiting: {took:?}");
+
+    // Its name and state only: without root, little else can be read.
+    let watcher = loop {
+        let pid = std::fs::read_to_string(f.root().join("watcher")).unwrap_or_default();
+        if pid.ends_with('\n') {
+            break pid;
+        }
+        assert!(started.elapsed() < Duration::from_secs(5), "no watcher");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let watching = || {
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", watcher.trim())).unwrap_or_default();
+        stat.contains(" (browser-picker) ") && !stat.contains(") Z ")
+    };
+    assert!(watching(), "not watching");
+    while watching() {
+        assert!(started.elapsed() < Duration::from_secs(12), "still watching");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(started.elapsed() > Duration::from_secs(9), "gave up early");
+    assert_eq!(
+        xdotool(&d, &["search", "--onlyvisible", PICKER[0], PICKER[1]]),
+        ""
+    );
+}
+
+/// The picker comes back too, with the browser that failed selected and
+/// needing nothing it hasn't got; and again if that fails as well.
+#[test]
+fn the_picker_comes_back_when_the_picked_browser_fails() {
+    let Some(d) = display() else { return };
+    let rules = common::rules_with(&[("hide", "[]")]);
+    for lang in ["en", "ja"] {
+        let f = Fixture::with_rules(&format!("language = '{lang}'\n{rules}"));
+        add_icon(&f);
+        f.fail_once("exit 1");
+        let log = f.root().join("strace");
+        let Some(mut cmd) = common::strace(&log) else {
+            return;
+        };
+        // No desktop to ask, but it'd try, each time that it asked.
+        cmd.args(["-E", "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/bus"])
+            .arg(common::BIN);
+        let mut p = Picker::open_via(&f, &d, &["--ask", UNMATCHED], (640, 200), cmd);
+        std::thread::sleep(Duration::from_millis(600));
+        p.key("2");
+        p.comes_back();
+        std::fs::remove_file(f.root().join("failed")).unwrap();
+        p.key("Return");
+        p.comes_back();
+        p.key("1");
+        assert_eq!(p.wait(), 0);
+        let open = |profile| format!("--profile-directory=Profile {profile} -- {UNMATCHED}");
+        assert_eq!(f.launched(3), [open(2), open(2), open(1)]);
+        let late = common::acquired_after_ready(&std::fs::read_to_string(&log).unwrap());
+        assert!(
+            late.is_empty(),
+            "{lang}: acquired after start-up:\n{}",
+            late.join("\n")
+        );
+    }
+}
+
+/// The clipboard isn't read again: something else may be there by now.
+#[test]
+fn a_copied_link_is_kept_when_its_browser_fails() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    f.fail_once("sleep 0.5; exit 1"); // time to copy something else
+    let c = Owner::new(&d, "clipboard", &[], RULED.as_bytes());
+    let mut p = open_clipboard(&f, &d, "--from-clipboard");
+    p.key("Return");
+    drop(c);
+    let _other = Owner::new(&d, "clipboard", &[], b"https://example.org/other");
+    p.comes_back();
+    p.key("Return");
+    assert_eq!(p.wait(), 0);
+    let open = format!("--profile-directory=Profile 1 -- {RULED}");
+    assert_eq!(f.launched(2), [open.clone(), open]);
 }
 
 // ---- Clean-ups ----------------------------------------------------------------
@@ -1588,6 +1757,9 @@ impl Xvfb {
                 "1024x768x24",
                 "-nolisten",
                 "tcp",
+                // Or it restarts itself when its last client leaves, and
+                // may turn the next one away meanwhile.
+                "-noreset",
             ])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

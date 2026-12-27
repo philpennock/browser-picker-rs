@@ -22,7 +22,8 @@ found it, and raise needed cleanup unasked.
 - **Everything is acquired before "ready".** Files, sockets, programs on
   `$PATH`: all found and opened before the `ready` trace mark
   (`trace::mark("ready")` in `src/picker.rs`, and in `src/main.rs` for the
-  no-picker path). After it, the program uses only what it holds. The
+  no-picker path). After it, the program uses only what it holds. (One
+  exception: the picker that opens when a rule's browser fails.) The
   strace tests in `tests/gui.rs` and `tests/wayland.rs` enforce this; keep
   them passing, and don't loosen them.
 - **Small attack surface.** No new shared libraries (check `ldd` before and

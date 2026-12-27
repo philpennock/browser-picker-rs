@@ -162,6 +162,9 @@ pub static NL: Text = Text {
     ignored: "genegeerd (geen weblink): ",
     ignored_too_long: "genegeerd (te lang): ",
     could_not_start: |command, error| format!("{command} kon niet worden gestart: {error}"),
+    stopped: |browser, status| {
+        format!("{browser} stopte vlak na het starten ({status}). Misschien is er niets geopend.")
+    },
     close: "Sluiten",
 
     entry: Entry {

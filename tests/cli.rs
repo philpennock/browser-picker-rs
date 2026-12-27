@@ -889,6 +889,18 @@ fn launch_failure_exits_1() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("Could not start vivaldi"));
 }
 
+/// Without a display there's no window to say it failed in, so there's no
+/// point in watching.
+#[test]
+fn without_a_display_the_browser_is_not_watched() {
+    let f = Fixture::new();
+    f.fail_once("exec /bin/sleep 5");
+    let started = std::time::Instant::now();
+    let out = f.run(&["https://github.com/example-oss/x"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(started.elapsed().as_secs() < 3, "waited for the browser");
+}
+
 #[test]
 fn logging_is_off_by_default_private_and_rotates() {
     use std::os::unix::fs::PermissionsExt;

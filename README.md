@@ -199,11 +199,17 @@ browser-picker --config PATH ...   use another rules file (any mode)
 
 With no link, the chosen browser opens a new tab or window.
 
-When it's going to ask, `browser-picker` returns at once (status 0) and
-the picker carries on by itself, so whatever started it isn't left
-waiting with the link on its command line. `--ask` stays in the
-foreground and exits 1 if you cancel or copy the link instead, as does
-normal use with `BROWSER_PICKER_FOREGROUND=1`.
+On a desktop, `browser-picker` returns at once (status 0) and carries on
+by itself, so whatever started it isn't left waiting with the link on its
+command line. `--ask` stays in the foreground and exits 1 if you cancel or
+copy the link instead, as does normal use with
+`BROWSER_PICKER_FOREGROUND=1`.
+
+If the browser fails within ten seconds of being started, the picker
+opens, even if a rule chose that browser. It says what happened, and you
+can try again, choose another browser or copy the link. To notice that,
+`browser-picker` keeps running for those ten seconds, or until the browser
+has passed the link to its running copy, which usually takes a moment.
 
 After Ctrl+C the window closes, and a small process stays to keep the link
 on the clipboard: on Linux, copied text lives in the program that copied
@@ -487,7 +493,7 @@ For testing, or for a desktop that answers wrongly or slowly:
 | `FLTK_BACKEND=x11`                                  | X11 (XWayland) even in a Wayland session                                      |
 | `FLTK_SCALING_FACTOR=1.25`                          | scales the picker further, on any backend                                     |
 | `BROWSER_PICKER_TRACE=1`                            | prints how long each start-up step took, and what the desktop said            |
-| `BROWSER_PICKER_FOREGROUND=1`                       | stays in the foreground instead of detaching while the picker is open         |
+| `BROWSER_PICKER_FOREGROUND=1`                       | stays in the foreground until the browser has started, instead of detaching   |
 | `BROWSER_PICKER_EDITOR`                             | the editor for `--edit`, before `$VISUAL` and `$EDITOR`                       |
 
 A value it doesn't understand is reported on stderr and ignored.

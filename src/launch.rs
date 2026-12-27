@@ -7,8 +7,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::Instant;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::browsers::LOG_MAX_BYTES;
 use crate::config::{Config, SCHEMA_JSON};
@@ -163,6 +163,40 @@ pub fn launch(t: &Target, urls: &[OsString], token: &TokenEnv) -> std::io::Resul
     }
     no_inherited_fds(&mut cmd);
     cmd.spawn()
+}
+
+/// How long a browser is watched for a failed start.
+const START_LIMIT: Duration = Duration::from_secs(10);
+
+/// Waits to see whether `browser`, just started, fails: how it ended if it
+/// did, or None once it ends well (as one does that hands its links to a
+/// running copy) or is still there after `START_LIMIT`. Sleeps meanwhile.
+pub fn failed_start(browser: &mut Child) -> Option<ExitStatus> {
+    // SAFETY: a plain system call. The browser hasn't been waited for (or
+    // try_wait has its status already), so the pid is still its own.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, browser.id(), 0) } as i32;
+    let mut ended = libc::pollfd {
+        fd, // if it's -1, poll only sleeps, so we'd hear of a failure late
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let deadline = Instant::now() + START_LIMIT;
+    let status = loop {
+        if let Some(status) = browser.try_wait().ok()? {
+            break Some(status);
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break None;
+        }
+        // SAFETY: one pollfd, as said. Rounded up, so as not to spin.
+        unsafe { libc::poll(&mut ended, 1, left.as_millis() as i32 + 1) };
+    };
+    if fd >= 0 {
+        // SAFETY: ours, and used no more.
+        unsafe { libc::close(fd) };
+    }
+    status.filter(|s| !s.success())
 }
 
 /// Descriptors other libraries opened without close-on-exec (the display

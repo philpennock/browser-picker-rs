@@ -33,6 +33,7 @@ use crate::asked::Asked;
 use crate::clipboard::{self, Clipboards, Held, Selection};
 use crate::colour;
 use crate::config::Config;
+use crate::dbus::Looks;
 use crate::discover::Targets;
 use crate::holder::{self, Owner};
 use crate::keys::us_letter;
@@ -106,14 +107,18 @@ const HANDOVER_AFTER_EXIT: Duration = Duration::from_millis(500);
 pub struct Handover(Window);
 
 impl Handover {
-    /// Waits for `browser`, just started, to take over. The window's own
-    /// handler hides it when it loses the focus, or on Escape.
-    pub fn wait(self, mut browser: Child) {
+    /// Waits for `browser`, just started, to take over, or to fail. The
+    /// window's own handler hides it when it loses the focus, or on Escape.
+    pub fn wait(self, browser: &mut Child) {
         let started = Instant::now();
         let mut ended = None;
         while self.0.shown() && started.elapsed() < HANDOVER_LIMIT {
-            if ended.is_none() && !matches!(browser.try_wait(), Ok(None)) {
-                ended = Some(Instant::now());
+            if ended.is_none() {
+                match browser.try_wait() {
+                    Ok(None) => {}
+                    Ok(Some(status)) if !status.success() => break,
+                    _ => ended = Some(Instant::now()),
+                }
             }
             if ended.is_some_and(|t| t.elapsed() >= HANDOVER_AFTER_EXIT) {
                 break;
@@ -132,6 +137,14 @@ impl Drop for Handover {
 
 /// Icons by name, `None` for one that couldn't be loaded.
 type Icons = HashMap<String, Option<SharedImage>>;
+
+/// What the picker finds out and loads before it's `ready`. Keep it for the
+/// next `run_picker`, which then needs nothing new.
+#[derive(Default)]
+pub struct Kept {
+    looks: Option<Looks>,
+    icons: Icons,
+}
 
 /// One row per target, in order, with the styles from the config: those in
 /// `choices`, or all but the hidden ones.
@@ -220,25 +233,29 @@ fn fit(win: &mut Window, (w, h): (i32, i32), bottom: Option<i32>) {
 
 /// Shows the picker and returns what came of it. `Err` if the window
 /// couldn't be shown at all.
-pub fn run_picker(a: &PickerArgs) -> Result<End, String> {
+pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
     let asked = Instant::now();
     let knobs = Knobs::from_env();
-    let desktop = ask_desktop(&knobs);
+    let desktop = kept.looks.is_none().then(|| ask_desktop(&knobs));
     let backend = init_display()?;
-    let looks = knobs.over(desktop_answer(&desktop, asked));
+    if let Some(d) = desktop {
+        let looks = knobs.over(desktop_answer(&d, asked));
+        apply_text_scale(backend, looks); // once: it multiplies
+        kept.looks = Some(looks.unwrap_or_default());
+    }
+    let looks = kept.looks;
     let pal = match knobs.appearance {
         Some(ap) => choose_palette_from(ap, "BROWSER_PICKER_APPEARANCE", looks),
         None => choose_palette(a.cfg.appearance, looks),
     };
-    apply_text_scale(backend, looks);
 
-    let mut icons = Icons::new();
+    let icons = &mut kept.icons;
     if a.clipboard.is_some() {
         // A rule may yet name any target, and it'll be too late to load.
         let all: Vec<String> = a.targets.ids().map(String::from).collect();
-        build_rows(a, &pal, Some(&all), &mut icons);
+        build_rows(a, &pal, Some(&all), icons);
     }
-    let rows = build_rows(a, &pal, a.asked.dec.choices.as_deref(), &mut icons);
+    let rows = build_rows(a, &pal, a.asked.dec.choices.as_deref(), icons);
     trace::mark("rows built (icons loaded)");
 
     // Placement: pointer near the top centre, clamped to its screen's work
@@ -468,7 +485,7 @@ pub fn run_picker(a: &PickerArgs) -> Result<End, String> {
             }
             if links {
                 let asked = Asked::new(state.borrow().source_links(), a.cfg);
-                let rows = build_rows(a, &pal, asked.dec.choices.as_deref(), &mut icons);
+                let rows = build_rows(a, &pal, asked.dec.choices.as_deref(), icons);
                 state.borrow_mut().load(&asked, rows);
             } else if news {
                 state.borrow_mut().compose();

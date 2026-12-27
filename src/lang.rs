@@ -166,6 +166,8 @@ pub struct Text {
     pub ignored_too_long: &'static str,
     /// The command, and what went wrong.
     pub could_not_start: fn(&str, &str) -> String,
+    /// The browser, and how it ended. There may have been no link to open.
+    pub stopped: fn(&str, &str) -> String,
     pub close: &'static str,
 
     pub entry: Entry,
@@ -396,6 +398,7 @@ mod tests {
             all.push(s);
         }
         all.push((t.could_not_start)("CMD", "ERR"));
+        all.push((t.stopped)("BROWSER", "STATUS"));
         all.push((t.more)(3));
         for r in [
             Reason::NoLink,
