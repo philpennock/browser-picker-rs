@@ -12,18 +12,40 @@ mod de;
 mod en;
 mod es;
 mod fr;
+mod id;
 mod ja;
 mod nl;
+mod pt;
+mod ru;
+mod uk;
+mod vi;
+mod zh_cn;
+mod zh_tw;
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use en::EN;
 
 use crate::cleanup::{Fix, Found, Problem};
 use crate::matching::Reason;
 
-/// Every language, English first.
-pub static ALL: [&Text; 6] = [&EN, &de::DE, &es::ES, &fr::FR, &ja::JA, &nl::NL];
+/// Every language. English is the one to fall back on.
+pub static ALL: [&Text; 13] = [
+    &EN,
+    &de::DE,
+    &es::ES,
+    &fr::FR,
+    &id::ID,
+    &ja::JA,
+    &nl::NL,
+    &pt::PT,
+    &ru::RU,
+    &uk::UK,
+    &vi::VI,
+    &zh_cn::ZH_CN,
+    &zh_tw::ZH_TW,
+];
 
 /// Why there's no link from a clipboard to show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,6 +221,18 @@ fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+/// With `n` in front, for languages with three forms: 1, 21, 31…; 2 to 4, 22 to
+/// 24…; and the rest, 11 to 14 among them.
+fn count_in_three(n: usize, one: &str, few: &str, many: &str) -> String {
+    let form = match (n % 10, n % 100) {
+        (_, 11..=14) => many,
+        (1, _) => one,
+        (2..=4, _) => few,
+        _ => many,
+    };
+    format!("{n} {form}")
+}
+
 /// "a, b and c".
 fn list<S: AsRef<str>>(t: &Text, all: &[S]) -> String {
     let all: Vec<&str> = all.iter().map(AsRef::as_ref).collect();
@@ -260,7 +294,15 @@ impl fmt::Display for Reason {
 
 /// The language for a locale such as `de_AT.UTF-8`, if we have it.
 fn find(locale: &str) -> Option<&'static Text> {
-    let lang = locale.split(['_', '-', '.', '@']).next()?;
+    let mut parts = locale.split(['.', '@']).next()?.split(['_', '-']);
+    let mut lang = parts.next()?;
+    if lang.eq_ignore_ascii_case("zh") {
+        // By the script, which goes by the place if it isn't named.
+        lang = match parts.next() {
+            Some("TW" | "HK" | "MO" | "Hant") => "zh_TW",
+            _ => "zh_CN",
+        };
+    }
     ALL.into_iter().find(|t| t.code.eq_ignore_ascii_case(lang))
 }
 
@@ -292,6 +334,33 @@ pub fn choose(set: Option<&'static Text>) -> &'static Text {
     }
 }
 
+/// Where Pango looks for the language of letters that the locale's doesn't have.
+pub const PANGO_VAR: &str = "PANGO_LANGUAGE";
+static PANGO_VAR_IS_OURS: AtomicBool = AtomicBool::new(false);
+
+/// Tells Pango the language. Chinese (of each kind) and Japanese share
+/// characters that each draws its own way, and without this it can take the
+/// wrong one's. Call it before there are any threads.
+pub fn tell_pango(t: &Text) {
+    if cfg!(feature = "x11-only") {
+        return;
+    }
+    // FLTK does this under X11 but not under Wayland.
+    // SAFETY: there are no other threads, and it's given a C string.
+    unsafe { libc::setlocale(libc::LC_CTYPE, c"".as_ptr()) };
+    // For when the config's language isn't the desktop's.
+    if !t.letters.is_empty() && std::env::var_os(PANGO_VAR).is_none() {
+        // SAFETY: there are no other threads.
+        unsafe { std::env::set_var(PANGO_VAR, t.code) };
+        PANGO_VAR_IS_OURS.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Whether `PANGO_VAR` is from here, and so not for the browser.
+pub fn pango_var_is_ours() -> bool {
+    PANGO_VAR_IS_OURS.load(Ordering::Relaxed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,6 +379,15 @@ mod tests {
             (&[("LANG", "tlh_AA.UTF-8")], "en"),
             // The whole name counts, not how it starts.
             (&[("LANG", "nld_NL")], "en"),
+            // The encoding makes no difference: what we draw is UTF-8.
+            (&[("LANG", "zh_CN.GB18030")], "zh_CN"),
+            (&[("LANG", "zh_CN")], "zh_CN"),
+            (&[("LANG", "zh_SG.UTF-8")], "zh_CN"),
+            (&[("LANG", "zh_Hans_HK.UTF-8")], "zh_CN"),
+            (&[("LANG", "zh_TW.Big5")], "zh_TW"),
+            (&[("LANG", "zh_HK.UTF-8")], "zh_TW"),
+            (&[("LANG", "zh_Hant_CN.UTF-8")], "zh_TW"),
+            (&[("LANG", "pt_PT.UTF-8")], "pt"),
             (&[("LANG", "fr_FR"), ("LC_MESSAGES", "es_ES")], "es"),
             (&[("LC_MESSAGES", "es_ES"), ("LC_ALL", "de_DE")], "de"),
             (&[("LC_ALL", ""), ("LANG", "de_DE")], "de"),
@@ -441,6 +519,10 @@ mod tests {
         for f in crate::cleanup::FIXES {
             all.push((t.fix)(f).into());
         }
+        use Place::*;
+        for p in [Start, End, Address, Query, Fragment] {
+            all.push((t.place)(p).into());
+        }
         all
     }
 
@@ -448,7 +530,7 @@ mod tests {
     /// Liberation Sans and Inter, and their mono faces. Arrows (↑↓→) and
     /// ⚠ aren't: the Xft build has no fallback font, so they drew as boxes.
     fn in_common_fonts(c: char) -> bool {
-        (' '..='\u{ff}').contains(&c) || "–—…".contains(c)
+        matches!(c, ' '..='\u{ff}' | 'А'..='я') || "–—…ЁёЄєІіЇїҐґ".contains(c)
     }
 
     #[test]
@@ -523,6 +605,26 @@ mod tests {
             assert!(!all.contains("s3cret"), "{all}");
             assert!(all.contains("E9, FF") && all.contains("utm_id"), "{all}");
         }
+    }
+
+    #[test]
+    fn numbers_take_three_forms() {
+        for (form, all) in [
+            ("one", &[1, 21, 101, 121][..]),
+            ("few", &[2, 4, 22, 104]),
+            ("many", &[0, 5, 11, 12, 14, 20, 111, 112]),
+        ] {
+            for n in all {
+                assert_eq!(count_in_three(*n, "one", "few", "many"), format!("{n} {form}"));
+            }
+        }
+    }
+
+    /// A release has both or neither: docs/MAINTAINING.md.
+    #[test]
+    fn russian_and_ukrainian_go_together() {
+        let has = |code| ALL.iter().any(|t| t.code == code);
+        assert_eq!(has("ru"), has("uk"));
     }
 
     #[test]

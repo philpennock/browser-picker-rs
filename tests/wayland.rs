@@ -555,11 +555,13 @@ fn nothing_is_acquired_after_start_up_on_wayland() {
         ("clean up", OsStr::from_bytes(MALFORMED), &TOUR[..]),
         // Whose letters come from fonts that English never needs.
         ("clean up in ja", OsStr::from_bytes(MALFORMED), &TOUR[..]),
+        ("clean up in vi", OsStr::from_bytes(MALFORMED), &TOUR[..]),
+        ("clean up in zh_CN", OsStr::from_bytes(MALFORMED), &TOUR[..]),
     ] {
         let Some(sway) = Sway::start() else { return };
         let f = Fixture::new();
-        if what.ends_with("ja") {
-            f.set_rules(&format!("language = 'ja'\n{}", common::FIXTURE_RULES));
+        if let Some((_, lang)) = what.split_once(" in ") {
+            f.set_rules(&format!("language = '{lang}'\n{}", common::FIXTURE_RULES));
         }
         let log = f.root().join("strace");
         let Some(mut cmd) = common::strace(&log) else {

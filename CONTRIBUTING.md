@@ -39,6 +39,9 @@ before/after timings from `tools/bench.sh` on release builds.
 - Use invented names in examples and tests (profiles Work, Personal,
   Social, Guest; `example.com` domains). Don't include real people,
   organisations or details of your own setup.
+- A new or corrected translation is one file in `src/lang/`. Right-to-left
+  and complex scripts need more than that: see
+  [which languages we take on](docs/MAINTAINING.md#which-languages-we-take-on).
 - `cargo fmt` (width 110).
 - New shared-library dependencies need a strong case: see
   docs/MAINTAINING.md.

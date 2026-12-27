@@ -38,7 +38,8 @@ log = false
 appearance = "auto"
 
 # The picker's language: "auto" follows the desktop's; or "en", "de", "es",
-# "fr", "ja" or "nl".
+# "fr", "id", "ja", "nl", "pt", "ru", "uk", "vi",
+# "zh_CN" or "zh_TW".
 language = "auto"
 
 # ---- Picker buttons ----------------------------------------------------------

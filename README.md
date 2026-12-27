@@ -284,21 +284,40 @@ whichever reads better, so one `fg` serves light, dark and high contrast.
 
 ### Language
 
-The picker speaks Dutch, English, French, German, Japanese and Spanish. It
-follows your desktop, or `language` in the config: `"nl"`, `"en"`, `"fr"`,
-`"de"`, `"ja"` or `"es"`. To try one without changing anything:
+The picker speaks:
+
+| Language | `language` |
+|---|---|
+| Chinese (simplified) | `"zh_CN"` |
+| Chinese (traditional) | `"zh_TW"` |
+| Dutch | `"nl"` |
+| English | `"en"` |
+| French | `"fr"` |
+| German | `"de"` |
+| Indonesian | `"id"` |
+| Japanese | `"ja"` |
+| Portuguese (Brazilian) | `"pt"` |
+| Russian | `"ru"` |
+| Spanish | `"es"` |
+| Ukrainian | `"uk"` |
+| Vietnamese | `"vi"` |
+
+It follows your desktop, unless you set `language` in the config. To try one
+without changing anything:
 
 ```bash
 LANG=nl_NL.UTF-8 browser-picker --ask https://example.org/
 ```
 
 The command line, mistakes in the config and the log stay in English. So
-does the X11-only build where it would be Japanese, as it draws with one
-font, which may not have the letters.
+does the X11-only build where it would be Chinese, Japanese or Vietnamese, as
+it draws with one font, which may not have the letters.
 
 An AI wrote the translations, and no native speaker has checked them yet.
 Corrections are very welcome, in an issue or a
-pull request: each language is one file in [`src/lang/`](src/lang/).
+pull request: each language is one file in [`src/lang/`](src/lang/). For
+scripts we don't have yet, such as Arabic or Hindi, see
+[which languages we take on](docs/MAINTAINING.md#which-languages-we-take-on).
 
 ### Keys
 

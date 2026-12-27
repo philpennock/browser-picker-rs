@@ -675,7 +675,7 @@ fn nothing_is_acquired_after_start_up() {
     // Pick a row (browser launched, log written), then copy (and hold the
     // clipboard), each under strace. Then everything there is to see about a
     // malformed link: its text mustn't need a font that isn't loaded yet, not
-    // even in Japanese, whose letters come from fonts that English never needs.
+    // even in languages whose letters come from fonts that English never needs.
     let tour = [
         "1", "ctrl+l", "ctrl+i", "1", "2", "Down", "space", "ctrl+i", "ctrl+k", "ctrl+k", "2",
     ];
@@ -699,6 +699,10 @@ fn nothing_is_acquired_after_start_up() {
         ("copy", ask(UNMATCHED.into()), &["ctrl+c"][..]),
         ("clean up", ask(malformed()), &tour[..]),
         ("clean up in ja", ask(malformed()), &tour[..]),
+        ("clean up in ru", ask(malformed()), &tour[..]),
+        ("clean up in vi", ask(malformed()), &tour[..]),
+        ("clean up in zh_CN", ask(malformed()), &tour[..]),
+        ("clean up in zh_TW", ask(malformed()), &tour[..]),
     ] {
         let f = Fixture::with_rules(&match what.split_once(" in ") {
             Some((_, lang)) => format!("language = '{lang}'\n{rules}"),
@@ -943,11 +947,16 @@ fn a_link_given_is_used_instead_of_the_clipboard() {
 #[test]
 fn the_window_speaks_the_language_asked_for() {
     let Some(d) = display() else { return };
-    // One font can't show Japanese, so the X11-only build doesn't try.
-    let ja = if cfg!(feature = "x11-only") {
-        "Open link with…"
+    // One font can't show these, so the X11-only build doesn't try.
+    let [ja, vi, zh, tw] = if cfg!(feature = "x11-only") {
+        ["Open link with…"; 4]
     } else {
-        "リンクを開くブラウザーの選択"
+        [
+            "リンクを開くブラウザーの選択",
+            "Mở liên kết bằng…",
+            "选择用于打开链接的浏览器",
+            "選擇用來開啟連結的瀏覽器",
+        ]
     };
     for (config, env, want) in [
         ("auto", "C.UTF-8", "Open link with…"),
@@ -955,6 +964,11 @@ fn the_window_speaks_the_language_asked_for() {
         ("de", "nl_NL.UTF-8", "Link öffnen mit…"),
         ("en", "nl_NL.UTF-8", "Open link with…"),
         ("auto", "ja_JP.UTF-8", ja),
+        ("auto", "ru_RU.UTF-8", "Открыть ссылку в…"),
+        ("vi", "C.UTF-8", vi),
+        ("auto", "zh_CN.GB18030", zh),
+        ("auto", "zh_HK.UTF-8", tw),
+        ("auto", "uk_UA.UTF-8", "Відкрити посилання у…"),
     ] {
         let f = Fixture::with_rules(&format!("language = '{config}'\n{}", common::FIXTURE_RULES));
         // `open_via` clears the environment.

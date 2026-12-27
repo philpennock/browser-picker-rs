@@ -437,6 +437,7 @@ fn run() -> i32 {
     }
 
     let text = lang::choose(cfg.language);
+    lang::tell_pango(text);
     let log = Log::open(&cfg);
     if cfg.log {
         eprintln!("{}", launch::LOG_WARNING);

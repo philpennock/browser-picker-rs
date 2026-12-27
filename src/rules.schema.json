@@ -43,7 +43,7 @@
     "language": {
       "description": "The language of the picker's text. \"auto\" follows the desktop's.",
       "type": "string",
-      "enum": ["auto", "en", "de", "es", "fr", "ja", "nl"],
+      "enum": ["auto", "en", "de", "es", "fr", "id", "ja", "nl", "pt", "ru", "uk", "vi", "zh_CN", "zh_TW"],
       "default": "auto"
     },
     "style": {

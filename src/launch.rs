@@ -159,6 +159,9 @@ pub fn launch(t: &Target, urls: &[OsString], token: &TokenEnv) -> std::io::Resul
             }
         }
     }
+    if lang::pango_var_is_ours() {
+        cmd.env_remove(lang::PANGO_VAR);
+    }
     // SAFETY: setsid is async-signal-safe.
     unsafe {
         cmd.pre_exec(|| {
@@ -383,11 +386,20 @@ fn desktop_exec_arg(s: &str) -> Option<String> {
 }
 
 /// The lines for `key` in every language, the plain one in English: the
-/// desktop picks.
+/// desktop picks. It would give Singapore and Hong Kong plain `zh`, which
+/// doesn't say in which characters.
 fn localised(key: &str, text: fn(&Entry) -> &'static str) -> String {
     let line = |t: &Text| match t.code {
         "en" => format!("{key}={}\n", text(&t.entry)),
-        code => format!("{key}[{code}]={}\n", text(&t.entry)),
+        code => {
+            let also = match code {
+                "zh_CN" => Some("zh_SG"),
+                "zh_TW" => Some("zh_HK"),
+                _ => None,
+            };
+            let line = |c| format!("{key}[{c}]={}\n", text(&t.entry));
+            [Some(code), also].into_iter().flatten().map(line).collect()
+        }
     };
     lang::ALL.into_iter().map(line).collect()
 }

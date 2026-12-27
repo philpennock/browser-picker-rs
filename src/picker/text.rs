@@ -83,8 +83,8 @@ pub fn shown(link: &[u8]) -> String {
     out
 }
 
-/// Whether a line may break either side of `c`, as in Japanese, which has no
-/// spaces between words.
+/// Whether a line may break either side of `c`, as in Chinese and Japanese, which
+/// have no spaces between words.
 fn breaks_anywhere(c: char) -> bool {
     matches!(c, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ff00}'..='\u{ff60}')
 }
@@ -92,11 +92,11 @@ fn breaks_anywhere(c: char) -> bool {
 /// Whether `c` mustn't start a line: closing marks, and the small and long
 /// kana that belong to the letter before them.
 fn stays_with_the_last(c: char) -> bool {
-    " 、。，．！？）」』】〕ぁぃぅぇぉっゃゅょァィゥェォッャュョー".contains(c)
+    " 、。，．：；！？）」』】〕ぁぃぅぇぉっゃゅょァィゥェォッャュョー".contains(c)
 }
 
 /// Wraps like a Tk label with `-wraplength`: at spaces where possible,
-/// or beside Japanese letters; otherwise mid-word.
+/// or beside Chinese and Japanese letters; otherwise mid-word.
 fn wrap(text: &str, max: f64, width: impl Fn(&str) -> f64) -> Vec<String> {
     let mut lines = Vec::new();
     let mut buf = [0u8; 4];
@@ -285,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn text_wraps_at_spaces_or_between_japanese_letters() {
+    fn text_wraps_at_spaces_or_between_cjk_letters() {
         for (text, want) in [
             ("one two three", &["one two", "three"][..]),
             // A long word is split instead of leaving a line half empty.
@@ -294,6 +294,7 @@ mod tests {
             // Never a full stop or a long mark at the start of a line.
             ("あいうえおかきくけ。こ", &["あいうえおかきくけ。", "こ"]),
             ("あいうえおかきくコーヒー", &["あいうえおかきくコー", "ヒー"]),
+            ("未能打开此链接因为：没有", &["未能打开此链接因为：", "没有"]),
             // Nor a word of Latin letters broken, if it needn't be.
             ("先頭にあるhttps:を", &["先頭にある", "https:を"]),
             ("a\nb", &["a", "b"]),

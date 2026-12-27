@@ -239,20 +239,72 @@ choices behind it (the maintainer agreed them in December 2026):
   also stand alone, so that they needn't be inflected.
 - **The locale comes from the environment** as GNU gettext reads it
   (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`), without `setlocale`.
-- **Japanese is there to test what isn't Latin**: other fonts, no spaces to
-  wrap at. `nothing_is_acquired_after_start_up` runs in it as well. Its level
-  of politeness, and what's in kanji or kana, are described in `ja.rs`.
+  Its encoding is ignored: the window is always drawn in UTF-8, and a link's
+  bytes aren't converted. `LANG=zh_CN.GB18030` was checked on X11 (December
+  2026): Chinese text, and a link with GBK bytes in it was opened and copied
+  unchanged.
+- **Chinese has a file for each way of writing it**: simplified (`zh_CN`, also
+  used for Singapore) and traditional (`zh_TW`, also used for Hong Kong and
+  Macau). Computing words differ as well, so neither is made from the other.
+- **Pango is told the language** (`tell_pango`). Both kinds of Chinese and
+  Japanese share characters that each draws its own way. FLTK calls
+  `setlocale` under X11 but not under Wayland, where all three came out
+  alike. `PANGO_LANGUAGE` is for when the config's language isn't the
+  desktop's; the browser doesn't get it. The shapes can still be wrong when the
+  config and the desktop have different ones of the three, or the locale isn't
+  installed. To check, give a profile the label 直骨角返, with Noto Sans CJK.
+- **Russian and Ukrainian go together**: a release has both or neither. A test
+  says so.
+- **Portuguese is one text for everyone** (`pt`), Brazilian where the two
+  differ. For readers in Portugal that beats English; a `pt_PT` file would
+  be welcome.
+- **Style is described at the top of each file**: how formal it is, and which
+  spelling, letters or punctuation it uses.
+- **Chinese and Japanese have no spaces to wrap at**, so a line may break
+  between any two of their letters, but not before closing punctuation.
 - **The X11-only build has only languages that common fonts can show**
   (those with no `letters`), and is in English instead of the others.
 - **A language lists the letters that need other fonts** (`letters`). Pango
   opens fonts as it looks for a letter, so the picker measures them all
-  after the first frame and before `ready`. It showed only where no font has
-  Japanese, as on CI, where Pango tries every font there is.
-- **Left to right only.** Arabic or Hebrew would need the window mirrored.
+  after the first frame and before `ready`. It shows only where no font has
+  them, as on CI, where Pango tries every font there is. That's why
+  `nothing_is_acquired_after_start_up` runs in several languages.
 
 A new message goes into every language at once. Translations by an agent are
 unchecked until someone who speaks the language has read them; the README
 says so and asks for corrections.
+
+#### Which languages we take on
+
+For now, only those written left to right in a script that needs no complex
+shaping: each letter is drawn by itself, one after another. So no Arabic,
+Hebrew or Urdu (right to left, so the window would have to be mirrored too),
+and no Hindi, Bengali, Marathi or Thai (letters that join, stack or change
+places).
+
+That's about what we can stand behind, not about which languages matter. The
+human maintainer's first language is English. For the scripts we have,
+someone who can't read one can still see that the letters are all there, in
+order and not cut off. With complex shaping or right-to-left text, a window
+can look fine to us and be wrong or unreadable to those it's meant for, and
+we don't want to ship what we can't judge.
+
+We'd gladly change this with someone who reads such a language, uses it on a
+Linux desktop, and will work with us on doing it properly:
+
+- **Drawing**: shaping, wrapping and cutting text short, on X11 and Wayland.
+  The widths in `src/picker/text.rs` are added up letter by letter, which is
+  wrong for letters that join.
+- **Direction**: a mirrored layout, and text that mixes directions, as links
+  are always left to right. A link mustn't look like another one.
+- **Encodings**: whether UTF-8 is enough where the language is used, or
+  whether locales, clipboards and the programs links come from still use
+  others.
+- **Staying right**: tests that fail when it breaks, run by people who can't
+  read it, and someone to ask when the text changes.
+
+Open an issue first, before writing much code. A language that needs none of
+this is just a file in `src/lang/`.
 
 ### Ctrl+C leaves a process behind
 

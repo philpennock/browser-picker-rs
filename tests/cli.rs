@@ -1061,6 +1061,22 @@ fn the_command_line_stays_in_english() {
     }
 }
 
+/// We set a variable for Pango, which isn't for the browser; the user's own is.
+#[test]
+fn the_browser_gets_no_variable_of_ours() {
+    let f = Fixture::with_rules("language = 'ja'");
+    std::fs::write(
+        f.bin().join("vivaldi"),
+        "#!/bin/sh\nprintf '%s||' \"${PANGO_LANGUAGE-none}\" > \"$TESTDIR/token\"\n",
+    )
+    .unwrap();
+    for (env, want) in [(&[][..], "none"), (&[("PANGO_LANGUAGE", "fr")], "fr")] {
+        f.run_env(&["https://example.org/"], env);
+        assert_eq!(f.tokens().expect("opened").0, want);
+        std::fs::remove_file(f.root().join("token")).unwrap();
+    }
+}
+
 /// The desktop picks the line for its own language.
 #[test]
 fn desktop_entries_come_in_every_language() {
@@ -1074,6 +1090,11 @@ fn desktop_entries_come_in_every_language() {
         "Name[ja]=コピーしたリンクを開く",
         "Name[fr]=Modifier les règles",
         "Name[de]=Markierten Text öffnen",
+        "Name[zh_CN]=打开复制的链接",
+        "Name[zh_SG]=打开复制的链接",
+        "Name[zh_TW]=開啟複製的連結",
+        "Name[zh_HK]=開啟複製的連結",
+        "Name[uk]=Відкрити скопійоване посилання",
         "Keywords[es]=navegador;portapapeles;enlace;pegar;url;",
     ] {
         let found = launcher.lines().filter(|l| *l == line).count();
