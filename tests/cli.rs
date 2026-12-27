@@ -755,43 +755,33 @@ fn links_are_opened_exactly_as_received() {
 }
 
 /// The limit is on all the links together, as the browser gets them at once.
+/// Without a display, there's no picker to say so.
 #[test]
-fn links_that_are_too_long_are_rejected() {
+fn links_that_are_too_long_are_not_opened() {
     let link = |len| String::from_utf8(common::link_of(len)).unwrap();
-    let f = Fixture::new();
+    let f = Fixture::with_rules("[[rules]]\nhost = 'example.org'\ntarget = 'vivaldi/Work'\n");
     let longest = link(24_576);
     assert!(
         f.opened(longest.as_ref()) == longest.as_bytes(),
         "not opened whole"
     );
+    let _ = std::fs::remove_file(f.root().join("arg"));
 
-    let f = Fixture::new();
     let over = link(24_577);
-    let out = f.run(&[&over]);
-    assert_eq!(out.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("too long") && !stderr.contains("aaaa"),
-        "{stderr}"
-    );
-    assert!(f.launched(0).is_empty());
-    assert!(f.log().contains(&format!("rejected '{over}'")));
+    for links in [&[over.as_str()][..], &[&longest, "https://example.org/"]] {
+        let out = f.run(links);
+        assert_eq!(out.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("picker failed"), "a rule opened it: {stderr}");
+        assert!(stderr.contains("too much to open"), "{stderr}");
+        assert!(!stderr.contains("aaaa"), "{stderr}");
+        assert!(!f.root().join("arg").exists(), "opened");
+    }
 
-    let short = "https://github.com/example-oss/x";
-    let out = f.run(&[short, &longest]);
-    assert_eq!(out.status.code(), Some(0));
-    assert_eq!(
-        f.launched(1),
-        [format!("--profile-directory=Profile 1 -- {short}")]
-    );
-
-    let out = f.stdout(&["--explain", &over]);
-    let want = format!("rejected:   {over} (too long: the most is 24576 bytes in all)\n");
-    assert!(
-        out.starts_with(&want),
-        "{}",
-        &out[out.len().saturating_sub(200)..]
-    );
+    for (link, noted) in [(&longest, false), (&over, true)] {
+        let out = f.stdout(&["--explain", link]);
+        assert_eq!(out.contains("note:       the link is too long to open"), noted);
+    }
 }
 
 #[test]

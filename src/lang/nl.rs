@@ -84,6 +84,12 @@ pub static NL: Text = Text {
         Some(k) => format!("Niet geopend: er moet https:// voor staan ({k})."),
         None => "Niet geopend: er moet https:// voor staan.".into(),
     },
+    too_long: |size, most| {
+        format!("Let op: dit is te lang om te openen: {size} bytes, en het maximum is {most}.")
+    },
+    can_shorten: "Na het opschonen is de link kort genoeg om te openen.",
+    cannot_shorten: "Ook opgeschoond is de link te lang.",
+    copy_instead: "Kopiëren kan nog wel, om de link op een andere manier te openen.",
     fix: |f| match f {
         Fix::Scheme => "https:// ervoor zetten",
         Fix::EscapeBytes => "Ongeldige bytes als %XX schrijven",
@@ -158,9 +164,7 @@ pub static NL: Text = Text {
     already_copied: "Niets te kopiëren: die link staat al op het klembord.",
 
     not_web_link: "Dit is geen weblink en wordt daarom niet geopend.",
-    link_too_long: "Deze link is te lang en wordt daarom niet geopend.",
     ignored: "genegeerd (geen weblink): ",
-    ignored_too_long: "genegeerd (te lang): ",
     could_not_start: |command, error| format!("{command} kon niet worden gestart: {error}"),
     stopped: |browser, status| {
         format!("{browser} stopte vlak na het starten ({status}). Misschien is er niets geopend.")

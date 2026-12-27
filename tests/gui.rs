@@ -403,19 +403,59 @@ fn config_errors_show_the_picker() {
     );
 }
 
+/// The keys that open a link, or might.
+const OPENERS: [&str; 5] = ["1", "w", "Return", "ctrl+Return", "Down"];
+
 /// A link we won't open must never vanish without a word, whatever the
-/// rules say about it.
+/// rules say about it. There's no way past the limit, but it can be copied.
 #[test]
-fn a_link_over_the_limit_is_refused_in_a_window() {
+fn a_link_over_the_limit_can_only_be_copied() {
     let Some(d) = display() else { return };
     let f = Fixture::new();
     // Matched by a rule that would open it.
     let link = format!("https://github.com/example-oss/{}", "a".repeat(24_576));
-    let p = Picker::open_titled(&f, &d, &[&link], "^browser-picker$");
-    p.key("Return");
-    assert_eq!(p.wait(), 2);
+    // The second time, with nothing to say in its favour but a clean-up that
+    // isn't enough, and more than X11 takes in an ordinary request.
+    let tagged = format!("https://example.org/{}?utm_id=1", "a".repeat(100_000));
+    for links in [&[&link][..], &[&tagged; 3]] {
+        let mut p = Picker::open(&f, &d, links);
+        for k in OPENERS {
+            p.key(k);
+        }
+        assert!(p.waiting(), "opened or closed");
+        p.key("ctrl+c");
+        let want: Vec<&str> = links.iter().map(|l| l.as_str()).collect();
+        p.check_copied(want.join("\n").as_bytes());
+    }
     assert!(f.launched(0).is_empty());
 }
+
+/// The browsers come back once a clean-up makes the link short enough, and
+/// go again with it.
+#[test]
+fn a_link_over_the_limit_can_be_cleaned_up_and_opened() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    f.record_arg();
+    let link = format!("{RULED_OSS}?utm_id={}&b=%41", "x".repeat(30_000));
+    let mut p = Picker::open(&f, &d, &[&link]);
+    let small = p.geometry().3;
+    p.key("ctrl+k");
+    assert!(p.waiting());
+    assert!(p.geometry().3 > small, "no browsers were shown");
+    p.key("ctrl+k");
+    for k in OPENERS {
+        p.key(k);
+    }
+    assert!(p.waiting(), "opened or closed after undoing it");
+    p.key("ctrl+k");
+    p.key("Return"); // the rule's browser is selected
+    assert_eq!(p.wait(), 0);
+    assert_eq!(f.arg().unwrap(), format!("{RULED_OSS}?b=%41").as_bytes());
+    assert!(f.log().contains("'vivaldi/Work' (picked, link cleaned up)"));
+}
+
+const RULED_OSS: &str = "https://github.com/example-oss/x";
 
 /// However long an argument we refuse is, the window that says so fits on
 /// the screen (1280x800).
@@ -980,17 +1020,17 @@ fn the_longest_copied_link_there_can_be_is_opened() {
 fn a_link_that_a_clean_up_makes_too_long_is_not_opened() {
     let Some(d) = display() else { return };
     let f = Fixture::new();
-    f.record_arg();
     let link = &link_of(24_576 + 8)[8..];
     let _c = Owner::new(&d, "clipboard", &[], link);
     let mut p = open_clipboard(&f, &d, "--from-clipboard");
     std::thread::sleep(Duration::from_millis(200));
-    p.key("Return");
-    p.comes_back(); // to say so, and to offer to copy it
-    assert!(f.log().contains("too much to open"), "{}", f.log());
+    for k in OPENERS {
+        p.key(k);
+    }
+    assert!(p.waiting(), "opened or closed");
     p.key("Escape");
     assert_eq!(p.wait(), 1);
-    assert!(!f.root().join("arg").exists(), "opened");
+    assert!(f.launched(0).is_empty());
 }
 
 /// Whatever is in the clipboards, the picker says what kind of thing it is,
@@ -1012,8 +1052,8 @@ fn clipboards_that_hold_no_link() {
             "marked secret, so not read",
         ),
         (&[], &long_link, false, "too long to open"),
-        // One byte more than we take.
-        (&[], &link_of(24_577), false, "too long to open"),
+        // One byte more than we read.
+        (&[], &link_of(131_073), false, "too long to open"),
         (
             &[],
             b"https://example.org/",

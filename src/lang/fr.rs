@@ -87,6 +87,14 @@ pub static FR: Text = Text {
         Some(k) => format!("Pas ouvert\u{a0}: il faut https:// au début ({k})."),
         None => "Pas ouvert\u{a0}: il faut https:// au début.".into(),
     },
+    too_long: |size, most| {
+        format!(
+            "Attention, c'est trop long pour être ouvert\u{a0}: {size} octets, pour un maximum de {most}."
+        )
+    },
+    can_shorten: "Une fois nettoyé, le lien sera assez court pour être ouvert.",
+    cannot_shorten: "Même nettoyé, le lien reste trop long.",
+    copy_instead: "Vous pouvez tout de même le copier, pour l'ouvrir autrement.",
     fix: |f| match f {
         Fix::Scheme => "Mettre https:// au début",
         Fix::EscapeBytes => "Écrire les octets non valides sous la forme %XX",
@@ -161,9 +169,7 @@ pub static FR: Text = Text {
     already_copied: "Rien à copier\u{a0}: ce lien est déjà dans le presse-papiers.",
 
     not_web_link: "Ce n'est pas un lien web, il ne sera donc pas ouvert.",
-    link_too_long: "Ce lien est trop long, il ne sera donc pas ouvert.",
     ignored: "ignoré (pas un lien web)\u{a0}: ",
-    ignored_too_long: "ignoré (trop long)\u{a0}: ",
     could_not_start: |command, error| format!("Impossible de lancer {command}\u{a0}: {error}"),
     stopped: |browser, status| {
         format!(

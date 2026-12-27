@@ -23,6 +23,7 @@ use crate::clipboard::{self, Held, Selection};
 use crate::colour::{self, Rgb};
 use crate::keys::{Command, Keys};
 use crate::lang::{self, Text};
+use crate::launch;
 use crate::matching::Received;
 
 const PAD_X: i32 = 12; // window edge to content
@@ -47,6 +48,7 @@ enum Action {
     OpenAsIs,
     /// To the other of the desktop's two clipboards.
     Switch,
+    Copy,
 }
 
 impl Action {
@@ -58,6 +60,7 @@ impl Action {
             Action::Back => Command::Open,
             Action::OpenAsIs => Command::OpenAsIs,
             Action::Switch => Command::SwitchClipboard,
+            Action::Copy => Command::Copy,
         }
     }
 }
@@ -135,6 +138,10 @@ impl Says<'_> {
         let moves = format!("{}/{}", self.fixed(Command::Up), self.fixed(Command::Down));
         let open = self.fixed(Command::Open);
         let (rows, keys, end) = match view {
+            // There's no list, as there's nothing to open.
+            View::Browsers if cleaner.too_long() => {
+                return copy.into_iter().chain([self.cancel()]).collect();
+            }
             // It can't be opened as it is.
             View::Browsers if !cleaner.openable() => (t.rows_select, Some(moves), self.cancel()),
             View::Browsers if cleaner.needs_confirming() => {
@@ -664,6 +671,10 @@ impl State {
         for e in &self.words.errors {
             c.text(&format!("{}{e}", t.warning), FONT, FONT_SIZE, pal.error);
         }
+        if self.cleaner.too_long() {
+            self.compose_too_long(c);
+            return;
+        }
         if self.cleaner.found().is_empty() {
             return;
         }
@@ -721,15 +732,62 @@ impl State {
         c.y += 6;
     }
 
+    /// In place of the browsers, for links that are too long to open: the
+    /// clean-up that mends that, or else a copy to use elsewhere.
+    fn compose_too_long(&self, c: &mut Column) {
+        let (pal, t, cl) = (&self.pal, self.t, &self.cleaner);
+        c.y += PANEL_Y + 2;
+        let top = c.y;
+        c.text(&self.too_long(), BOLD, FONT_SIZE, pal.error);
+        let copy = lang::capital(if cl.cleaned() {
+            t.to_copy_cleaned
+        } else {
+            t.to_copy
+        });
+        let mut buttons = Vec::new();
+        if cl.can_shorten() {
+            c.text(t.can_shorten, FONT, FONT_SIZE, pal.text);
+            buttons.push((Action::Toggle, t.clean_up));
+        } else {
+            if cl.toggles_off() {
+                buttons.push((Action::Toggle, t.undo));
+            }
+            if !cl.grew_too_long() {
+                c.text(t.cannot_shorten, FONT, FONT_SIZE, pal.text);
+            }
+            if self.copy_is_idle() {
+                c.text(t.already_copied, FONT, FONT_SIZE, pal.text);
+            } else {
+                c.text(t.copy_instead, FONT, FONT_SIZE, pal.text);
+                buttons.push((Action::Copy, &copy));
+            }
+        }
+        if !cl.found().is_empty() {
+            buttons.push((Action::Look, t.look));
+        }
+        c.y += 4;
+        c.row(&self.says(), &buttons);
+        c.panel = Some((top - PANEL_Y, c.y - top + 2 * PANEL_Y));
+        c.y += PANEL_Y + 6;
+    }
+
+    fn too_long(&self) -> String {
+        (self.t.too_long)(launch::size(self.cleaner.links()), launch::LONGEST)
+    }
+
     fn compose_clean_ups(&mut self, c: &mut Column) {
         let (pal, t) = (&self.pal, self.t);
         c.y += 2;
-        let status = if self.cleaner.cleaned() {
-            t.cleaned
+        if self.cleaner.too_long() {
+            c.text(&self.too_long(), BOLD, FONT_SIZE, pal.error);
         } else {
-            t.as_received
-        };
-        c.text(status, FONT, FONT_SIZE, pal.text_grey);
+            let status = if self.cleaner.cleaned() {
+                t.cleaned
+            } else {
+                t.as_received
+            };
+            c.text(status, FONT, FONT_SIZE, pal.text_grey);
+        }
         for f in self.cleaner.found() {
             c.y += 6;
             if self.cleaner.left().iter().all(|l| l.problem != f.problem) {
@@ -830,6 +888,7 @@ impl State {
     /// How many rows the list has in this view.
     fn count(&self) -> usize {
         match self.view {
+            View::Browsers if self.cleaner.too_long() => 0,
             View::Browsers => self.rows.len(),
             View::CleanUps => self.fixes.len(),
         }
@@ -907,7 +966,7 @@ impl State {
     /// Opens row `i`, unless the link is malformed: then that takes
     /// `Command::OpenAsIs` or its button, and this only selects the row and says so.
     fn choose(&mut self, i: usize) -> Outcome {
-        if self.nothing() {
+        if self.nothing() || self.cleaner.too_long() {
             return Outcome::Nothing;
         }
         if !self.cleaner.needs_confirming() {
@@ -933,13 +992,17 @@ impl State {
     fn act(&mut self, action: Action) -> Outcome {
         match action {
             Action::Toggle if self.cleaner.can_toggle() => {
-                self.cleaner.toggle();
+                if self.cleaner.too_long() && self.cleaner.can_shorten() {
+                    self.cleaner.shorten();
+                } else {
+                    self.cleaner.toggle();
+                }
                 self.held_back = false;
                 self.recompose()
             }
             Action::Look if !self.cleaner.found().is_empty() => self.show(View::CleanUps),
             Action::Back => self.show(View::Browsers),
-            Action::OpenAsIs if !self.rows.is_empty() && !self.nothing() && self.cleaner.openable() => {
+            Action::OpenAsIs if self.count() > 0 && !self.nothing() && self.cleaner.openable() => {
                 Outcome::Open(self.sel)
             }
             Action::Switch => match &mut self.sources {
@@ -949,6 +1012,7 @@ impl State {
                 }
                 _ => Outcome::Nothing,
             },
+            Action::Copy => self.run(Command::Copy),
             _ => Outcome::Nothing,
         }
     }

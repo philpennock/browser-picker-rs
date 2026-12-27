@@ -302,7 +302,8 @@ plain X11 the clipboard is then empty.
   argument without a scheme is refused, or is a file.
 - **We read it ourselves**, not through FLTK, which can't read PRIMARY
   under Wayland, sets no limit on size or time, and changes line ends. The
-  limits are `launch::LONGEST` (see below) and two seconds.
+  limits are 128 KiB (more than can be opened, see below, so that a
+  long link can be cleaned up) and two seconds.
 - **Under Wayland the window must come first.** A client is only told what's
   on offer once it has the focus; GNOME turned down the protocols that
   don't need it. The reader's device has to exist before the window has
@@ -340,14 +341,20 @@ leaves 8 KiB for the rest, and is three times the 8,000 bytes that RFC 9110
 (section 4.1) wants supported. Linux's own limit, 131,071 bytes for one
 argument, is far off.
 
-A link that's too long is refused, not cut: the browser gets all of it or
-nothing. The refusal is always a window, whatever the rules say: a link that
-vanishes looks like a bug. `launch` checks again, as putting in `https://` or cleaning up can
-make a link longer.
+Links that are too long always open the picker, whatever the rules say: a link
+that vanishes looks like a bug. It shows no browsers, so there's no way past
+the limit, but it offers a way on:
 
-To do: limits for each browser, as others may take more. And a refusal that
-offers a way on: clean the link up if that brings it under the limit, or else
-copy it, exactly as received.
+- If a clean-up brings the links under the limit, that. `Ctrl+K` then does what
+  it always recommends and, only if that isn't enough, also drops the tracking
+  tags. (Replacing bad bytes would lose something, so it's left to the list of
+  clean-ups.) The browsers appear once the links fit.
+- Otherwise, a copy, exactly as received.
+
+A clean-up can also make a link longer, so what counts is always what would be
+opened. `launch` checks once more, for when the picker couldn't open.
+
+To do: limits for each browser, as others may take more.
 
 ### A link can't borrow another site's rule
 

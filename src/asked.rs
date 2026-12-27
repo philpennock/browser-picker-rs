@@ -4,6 +4,7 @@ use std::ffi::OsString;
 
 use crate::cleanup;
 use crate::config::{Config, Unwrap};
+use crate::launch;
 use crate::matching::{Decision, Reason, Received, decide};
 
 /// Links, and what the rules make of them.
@@ -42,7 +43,7 @@ impl Asked {
                 match_url: dec.match_url.clone(),
             };
         }
-        if dec.target.is_some() && cleanup::malformed(&open) {
+        if dec.target.is_some() && (cleanup::malformed(&open) || launch::size(&open) > launch::LONGEST) {
             // Ask, with the browser it would have opened in selected.
             dec.suggest = dec.target.take();
         }

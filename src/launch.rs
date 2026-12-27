@@ -116,6 +116,11 @@ pub fn detach() {
 /// included, and is killed for more (docs/MAINTAINING.md).
 pub const LONGEST: usize = 24 * 1024;
 
+/// How many bytes of links there are, to hold against `LONGEST`.
+pub fn size(links: &[OsString]) -> usize {
+    links.iter().map(|l| l.len()).sum()
+}
+
 /// Starts the browser detached: its own session, no inherited descriptors,
 /// stdio on /dev/null, never through a shell. Spawn failures (such as a
 /// missing executable) are returned.
@@ -126,8 +131,8 @@ pub fn launch(t: &Target, urls: &[OsString], token: &TokenEnv) -> std::io::Resul
     if urls.iter().any(|u| u.as_bytes().starts_with(b"-")) {
         return Err(std::io::Error::other("not a link: it starts with '-'"));
     }
-    // Refused on arrival, but a clean-up can make a link longer.
-    let size: usize = urls.iter().map(|u| u.len()).sum();
+    // The picker doesn't let these through, but it may have failed to open.
+    let size = size(urls);
     if size > LONGEST {
         let e = format!("too much to open: {size} bytes of links, and the most is {LONGEST}");
         return Err(std::io::Error::other(e));

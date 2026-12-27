@@ -79,6 +79,12 @@ pub static EN: Text = Text {
         Some(k) => format!("Not opened: it needs https:// in front ({k})."),
         None => "Not opened: it needs https:// in front.".into(),
     },
+    too_long: |size, most| {
+        format!("Warning: this is too long to open: {size} bytes, and the most is {most}.")
+    },
+    can_shorten: "Cleaning it up makes it short enough to open.",
+    cannot_shorten: "Cleaning it up doesn't make it short enough.",
+    copy_instead: "You can still copy it, to open it some other way.",
     fix: |f| match f {
         Fix::Scheme => "Put https:// in front",
         Fix::EscapeBytes => "Write bad bytes as %XX",
@@ -149,9 +155,7 @@ pub static EN: Text = Text {
     already_copied: "Nothing to copy: that link is on the clipboard already.",
 
     not_web_link: "Not a web link, so not opening it.",
-    link_too_long: "This link is too long, so not opening it.",
     ignored: "ignored (not a web link): ",
-    ignored_too_long: "ignored (too long): ",
     could_not_start: |command, error| format!("Could not start {command}: {error}"),
     stopped: |browser, status| {
         format!("{browser} stopped just after starting ({status}), so this may not have opened.")

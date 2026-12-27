@@ -13,6 +13,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 use crate::browsers::TRACKING;
 use crate::lang::Place;
+use crate::launch;
 use crate::schemes;
 
 /// What a link copied without its scheme most likely had.
@@ -377,6 +378,8 @@ pub struct Cleaner {
     fixes: Fixes,
     /// What `toggle` turns on: the recommended ones, or the user's last pick.
     ready: Fixes,
+    /// For links that are too long to open: what makes them short enough.
+    shorter: Option<Fixes>,
 }
 
 impl Cleaner {
@@ -389,12 +392,44 @@ impl Cleaner {
             found,
             fixes: Fixes::default(),
             ready: Fixes::default(),
+            shorter: None,
         };
         c.ready = c.offered().into_iter().filter(|f| f.recommended()).collect();
         if c.ready.has(Fix::Scheme) {
             c.set([Fix::Scheme].into_iter().collect());
         }
+        if c.too_long() {
+            // Tracking tags only if the rest isn't enough. Not replacing bad
+            // bytes, which loses what they were.
+            let and_tags = Fixes(c.ready.0 | 1 << Fix::Tracking as u8);
+            let fits = |f: &Fixes| launch::size(&c.with(*f)) <= launch::LONGEST;
+            c.shorter = [c.ready, and_tags].into_iter().find(fits);
+            c.ready = c.shorter.unwrap_or(c.ready);
+        }
         c
+    }
+
+    /// Whether `links` are more than a browser is given.
+    pub fn too_long(&self) -> bool {
+        launch::size(&self.links) > launch::LONGEST
+    }
+
+    /// Whether `shorten` would mend that.
+    pub fn can_shorten(&self) -> bool {
+        self.shorter.is_some()
+    }
+
+    /// Whether they're only too long for being cleaned up.
+    pub fn grew_too_long(&self) -> bool {
+        self.too_long() && launch::size(&self.received) <= launch::LONGEST
+    }
+
+    /// Makes the links short enough to open, if that can be done.
+    pub fn shorten(&mut self) {
+        if let Some(f) = self.shorter {
+            self.ready = f;
+            self.set(f);
+        }
     }
 
     /// The links as they'd be opened now.
@@ -494,9 +529,13 @@ impl Cleaner {
 
     fn set(&mut self, fixes: Fixes) {
         self.fixes = fixes;
-        // Always from the links as received, so that undoing is exact.
-        self.links = self
-            .received
+        self.links = self.with(fixes);
+        self.left = survey(&self.links);
+    }
+
+    /// Always from the links as received, so that undoing is exact.
+    fn with(&self, fixes: Fixes) -> Vec<OsString> {
+        self.received
             .iter()
             .map(|l| {
                 if fixes.is_empty() {
@@ -505,8 +544,7 @@ impl Cleaner {
                     OsString::from_vec(apply(l.as_bytes(), fixes))
                 }
             })
-            .collect();
-        self.left = survey(&self.links);
+            .collect()
     }
 }
 
@@ -530,6 +568,42 @@ mod tests {
         c.toggle();
         assert_eq!(c.links()[0].as_bytes(), link, "undone exactly");
         out
+    }
+
+    /// The one-key clean-up does what it must to make a link short enough,
+    /// and no more.
+    #[test]
+    fn links_that_are_too_long_are_shortened() {
+        let (few, many) = ("a".repeat(20_000), "a".repeat(30_000));
+        let spaces = " ".repeat(9_000);
+        for (link, want) in [
+            (
+                format!("https://example.org/{few}?utm_id=1{spaces}"),
+                Some(format!("https://example.org/{few}?utm_id=1")),
+            ),
+            (
+                format!("https://example.org/{few}?utm_id={few}&b=1 "),
+                Some(format!("https://example.org/{few}?b=1")),
+            ),
+            (format!("https://example.org/{many}?utm_id=1 "), None),
+            (format!("https://example.org/{many}"), None),
+        ] {
+            let mut c = cleaner(&[link.as_bytes()]);
+            assert!(c.too_long() && !c.grew_too_long());
+            assert_eq!(c.can_shorten(), want.is_some());
+            c.shorten();
+            assert_eq!(c.too_long(), want.is_none());
+            assert!(first(&c) == want.unwrap_or(link), "not as wanted");
+        }
+        // Each bad byte becomes three.
+        let mut link = b"https://example.org/".to_vec();
+        link.resize(20_000, 0xff);
+        let mut c = cleaner(&[&link]);
+        assert!(!c.too_long());
+        c.toggle();
+        assert!(c.too_long() && c.grew_too_long() && !c.can_shorten());
+        c.toggle();
+        assert!(!c.too_long());
     }
 
     #[test]

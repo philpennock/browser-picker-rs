@@ -139,6 +139,12 @@ pub struct Text {
     pub malformed: fn(&str) -> String,
     pub not_opened: fn(Option<&str>) -> String,
     pub not_openable: fn(Option<&str>) -> String,
+    /// How many bytes the links have, and how many they may.
+    pub too_long: fn(usize, usize) -> String,
+    /// Whether a clean-up mends that.
+    pub can_shorten: &'static str,
+    pub cannot_shorten: &'static str,
+    pub copy_instead: &'static str,
     pub fix: fn(Fix) -> &'static str,
     /// A problem in a few words, for a list of them, given how often it's
     /// there and where.
@@ -160,10 +166,8 @@ pub struct Text {
 
     // Errors that get a window of their own, and the button to close it.
     pub not_web_link: &'static str,
-    pub link_too_long: &'static str,
     /// Before an argument that isn't a web link.
     pub ignored: &'static str,
-    pub ignored_too_long: &'static str,
     /// The command, and what went wrong.
     pub could_not_start: fn(&str, &str) -> String,
     /// The browser, and how it ended. There may have been no link to open.
@@ -372,9 +376,10 @@ mod tests {
             t.nothing_here,
             t.already_copied,
             t.not_web_link,
-            t.link_too_long,
             t.ignored,
-            t.ignored_too_long,
+            t.can_shorten,
+            t.cannot_shorten,
+            t.copy_instead,
             t.close,
             t.entry.handler_comment,
             t.entry.launcher,
@@ -400,6 +405,7 @@ mod tests {
         all.push((t.could_not_start)("CMD", "ERR"));
         all.push((t.stopped)("BROWSER", "STATUS"));
         all.push((t.more)(3));
+        all.push((t.too_long)(30_000, 24_576));
         for r in [
             Reason::NoLink,
             Reason::Rule {

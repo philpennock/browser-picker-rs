@@ -625,6 +625,26 @@ fn a_copied_link_outlives_the_window_on_wayland() {
     assert_eq!(wait_exit(fourth), 1, "stayed when the compositor went away");
 }
 
+/// A program that asks for the clipboard and then reads nothing.
+#[test]
+fn a_paste_that_never_finishes_does_not_stop_the_others() {
+    let Some(sway) = Sway::start() else { return };
+    let f = Fixture::new();
+    // More than fits in the two pipes on the way to wl-paste's reader.
+    let long = [&b"https://example.org/"[..], &vec![b'a'; 100_000]].concat();
+    let link = OsStr::from_bytes(&long);
+    let args = ["--ask".as_ref(), link, link, link];
+    let picker = sway.picker_with(&f, &[], sway.command(common::BIN), &args);
+    sway.keys(&["ctrl+c"]);
+    common::check_holding(picker.id());
+    let stuck = sway.command("wl-paste").stdout(Stdio::piped()).spawn().unwrap();
+    let _stuck = Stopped(stuck);
+    std::thread::sleep(Duration::from_millis(200));
+    sway.check_clipboard(&[&long[..]; 3].join(&b'\n'));
+    let _other = sway.copy(&[], b"something else");
+    assert_eq!(wait_exit(picker), 1);
+}
+
 const MALFORMED: &[u8] = b"https://example.org/caf\xe9?q=\xff";
 
 /// Tries to open a malformed link, shows it whole, ticks both ways to mend
@@ -714,8 +734,8 @@ fn clipboards_that_hold_no_link_on_wayland() {
             "marked secret, so not read",
         ),
         (&[], &long_link, false, "too long to open"),
-        // One byte more than we take.
-        (&[], &link_of(24_577), false, "too long to open"),
+        // One byte more than we read.
+        (&[], &link_of(131_073), false, "too long to open"),
         (
             &[],
             b"https://example.org/",

@@ -79,6 +79,12 @@ pub static ES: Text = Text {
         Some(k) => format!("No se ha abierto: necesita https:// delante ({k})."),
         None => "No se ha abierto: necesita https:// delante.".into(),
     },
+    too_long: |size, most| {
+        format!("Atención, es demasiado largo para abrirlo: {size} bytes, y el máximo es {most}.")
+    },
+    can_shorten: "Con una limpieza, el enlace será lo bastante corto para abrirlo.",
+    cannot_shorten: "Incluso limpio, el enlace sigue siendo demasiado largo.",
+    copy_instead: "Aun así, puede copiarlo para abrirlo de otra manera.",
     fix: |f| match f {
         Fix::Scheme => "Poner https:// delante",
         Fix::EscapeBytes => "Escribir los bytes no válidos como %XX",
@@ -149,9 +155,7 @@ pub static ES: Text = Text {
     already_copied: "Nada que copiar: ese enlace ya está en el portapapeles.",
 
     not_web_link: "No es un enlace web, así que no se abrirá.",
-    link_too_long: "Este enlace es demasiado largo, así que no se abrirá.",
     ignored: "omitido (no es un enlace web): ",
-    ignored_too_long: "omitido (demasiado largo): ",
     could_not_start: |command, error| format!("No se ha podido iniciar {command}: {error}"),
     stopped: |browser, status| {
         format!(

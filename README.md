@@ -354,7 +354,8 @@ The picker says when there's something to clean up:
   one. Those Ctrl+K would make have a gold rim and say "Recommended".
   Two more are only ever made if you tick them: removing tracking tags
   (`utm_source`, `fbclid` and so on; the list is in
-  [`src/browsers.rs`](src/browsers.rs)), and replacing bad bytes with
+  [`src/browsers.rs`](src/browsers.rs)), which Ctrl+K does too if the link
+  is too long to open otherwise, and replacing bad bytes with
   U+FFFD, the "unknown character" mark, as v0.1.1 did.
 
 A malformed link (one with bytes that aren't UTF-8, control or invisible
@@ -414,9 +415,11 @@ treats them carefully:
 - **Your links aren't edited.** The browser gets each one exactly as it
   arrived, unless you [clean it up](#cleaning-up-a-link) in the picker or
   set `unwrap = "open"` in your rules.
-- **Very long links are refused.** The browser is given at most 24 KiB
+- **Very long links are stopped.** The browser is given at most 24 KiB
   (24,576 bytes) of links at a time. Much beyond that, a Chromium-based
-  browser that's already running can be killed by its own hand-over.
+  browser that's already running can be killed by its own hand-over. The
+  picker says so, and offers to clean the link up if that makes it short
+  enough, or else to copy it.
 - **A link is only ever a link.** Each is parsed the way browsers parse
   them; anything but http, https and file links is refused, and none can
   start with `-`, so a link can't turn into a browser option. The desktop

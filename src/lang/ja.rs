@@ -20,7 +20,7 @@ pub static JA: Text = Text {
     letters: "、。あいうえおかがきぎくけげこさしじすせそただちっつてでとどなにのはびほまみめもよらりるれわをんァア\
               ィイウェキクグコサザスセタチッデトドバパピフブプペボマムメャラリルレロンー一上下不中了付件伝体作使修個\
               元先全内切列別制前加動取受可右合含告問報場多失字定容密対尾左常度式形後御必応性情戻所折択押指換改文方既書\
-              替末正残済無用略異白目直省示秘移空答終編置能致行表要見視覧詳読警貼起跡返追途通違選長閉開除集項頭題",
+              替末正残法済無用略異白目直省示秘移空答終編置能致行表要見視覧詳読警貼起跡返追途通違選長閉開限除集項頭題",
 
     comma: "、",
     and: "、",
@@ -94,6 +94,10 @@ pub static JA: Text = Text {
         Some(k) => format!("開けません。先頭にhttps://が必要です ({k})。"),
         None => "開けません。先頭にhttps://が必要です。".into(),
     },
+    too_long: |size, most| format!("警告: 長すぎるため、開けません: {size}バイト (上限は{most}バイト)。"),
+    can_shorten: "修正すると、開ける長さになります。",
+    cannot_shorten: "修正しても長すぎます。",
+    copy_instead: "リンクをコピーして、別の方法で開くことはできます。",
     fix: |f| match f {
         Fix::Scheme => "先頭にhttps://を付ける",
         Fix::EscapeBytes => "不正なバイトを%XXの形で書く",
@@ -162,9 +166,7 @@ pub static JA: Text = Text {
     already_copied: "このリンクはすでにクリップボードにあります。",
 
     not_web_link: "Webのリンクではないため、開きません。",
-    link_too_long: "リンクが長すぎるため、開きません。",
     ignored: "無視しました (Webのリンクではありません): ",
-    ignored_too_long: "無視しました (長すぎます): ",
     could_not_start: |command, error| format!("{command}を起動できませんでした: {error}"),
     stopped: |browser, status| {
         format!("{browser}が起動直後に終了しました ({status})。開けていない可能性があります。")

@@ -17,6 +17,11 @@ use crate::lang::{EN, Why};
 use crate::matching::Received;
 use crate::schemes;
 
+/// The most that's read. More than can be opened (`launch::LONGEST`), so that
+/// a link that's too long can be cleaned up: as much as a program can be
+/// given as one argument.
+const MOST: usize = 128 * 1024;
+
 /// How long the program that owns a clipboard has to hand it over.
 const PATIENCE: Duration = Duration::from_secs(2);
 
