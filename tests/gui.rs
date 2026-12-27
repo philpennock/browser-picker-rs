@@ -1036,6 +1036,68 @@ fn the_longest_copied_link_there_can_be_is_opened() {
     assert!(f.arg().as_deref() == Some(&link[..]), "not opened whole");
 }
 
+/// Runs `option` with `--explain`, and returns the exit status and stdout.
+fn explain_clipboard(f: &Fixture, d: &str, option: &str) -> (Option<i32>, String) {
+    let mut c = f.command(common::BIN);
+    let out = c.env("DISPLAY", d).args([option, "--explain"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert!(f.launched(0).is_empty(), "opened a browser");
+    (out.status.code(), String::from_utf8(out.stdout).unwrap())
+}
+
+#[test]
+fn a_copied_link_is_explained() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    let _c = Owner::new(&d, "clipboard", &[], format!(" {RULED}\r\n").as_bytes());
+    let _p = Owner::new(&d, "primary", &[], b"example.org/page");
+
+    let (code, said) = explain_clipboard(&f, &d, "--from-clipboard");
+    assert_eq!(code, Some(0), "{said}");
+    let (held, rest) = said.split_at(said.find("\nurl:").expect("no link explained"));
+    assert_eq!(
+        held,
+        "clipboard:  a link\nprimary:    a link, not explained here\n"
+    );
+    // Apart from the note, the output is the same as for a link given as an
+    // argument.
+    let note = "note:       --from-clipboard always asks first, with that browser selected\n";
+    assert_eq!(rest.replace(note, ""), f.stdout(&["--explain", RULED]));
+
+    // This one was copied without a scheme, so https:// is added.
+    let (code, said) = explain_clipboard(&f, &d, "--from-clipboard=primary");
+    assert_eq!(code, Some(0), "{said}");
+    let (held, rest) = said.split_at(said.find("\nurl:").expect("no link explained"));
+    assert_eq!(
+        held,
+        "clipboard:  a link, not explained here\nprimary:    a link\n\
+         note:       https:// put in front, as it was missing\n"
+    );
+    assert_eq!(rest, f.stdout(&["--explain", "https://example.org/page"]));
+}
+
+#[test]
+fn what_is_not_a_link_is_not_printed_by_explain() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    let secret = ["-t", "x-kde-passwordManagerHint"];
+    let _p = Owner::new(&d, "primary", &secret, b"https://example.org/");
+    for (text, want) in [
+        (&b"hunter2"[..], "not a URL"),
+        (b"", "empty"),
+        (&link_of(131_073), "too long to open"),
+    ] {
+        let _c = Owner::new(&d, "clipboard", &[], text);
+        assert_eq!(
+            explain_clipboard(&f, &d, "--from-clipboard"),
+            (
+                Some(1),
+                format!("clipboard:  {want}\nprimary:    marked secret, so not read\n")
+            )
+        );
+    }
+}
+
 /// Putting in `https://` takes this one over the limit.
 #[test]
 fn a_link_that_a_clean_up_makes_too_long_is_not_opened() {

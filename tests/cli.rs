@@ -1071,6 +1071,16 @@ fn modes_are_mutually_exclusive() {
     let out = f.run(&["--list", "--explain"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("not allowed with argument --list"));
+    for args in [
+        &["--from-clipboard", "--ask"][..],
+        &["--from-clipboard", "--explain", "--list"],
+        &["--from-clipboard", "--explain", "--from-clipboard=primary"],
+    ] {
+        let out = f.run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(err.contains("not allowed with argument --"), "{args:?}: {err}");
+    }
 }
 
 #[test]
@@ -1608,6 +1618,19 @@ fn version_carries_the_build_stamp() {
     }
 }
 
+/// The clipboard isn't read when a link is given, so this needs no display.
+#[test]
+fn explain_prefers_a_link_given_to_the_clipboard() {
+    let f = Fixture::new();
+    let link = "https://github.com/ExampleCorp/x";
+    let out = f.run(&["--from-clipboard", "--explain", link]);
+    assert_eq!(out.status.code(), Some(0));
+    let with = String::from_utf8(out.stdout).unwrap();
+    let note = "note:       --from-clipboard always asks first, with that browser selected\n";
+    assert!(with.contains(note), "{with}");
+    assert_eq!(with.replace(note, ""), f.stdout(&["--explain", link]));
+}
+
 #[test]
 fn from_clipboard_takes_the_name_of_one_and_needs_a_display() {
     let f = Fixture::new();
@@ -1616,6 +1639,16 @@ fn from_clipboard_takes_the_name_of_one_and_needs_a_display() {
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
         assert_eq!(out.status.code(), Some(1), "{option}: {err}");
         assert!(err.contains("no reading the clipboard"), "{option}: {err}");
+    }
+    for args in [
+        ["--from-clipboard", "--explain"],
+        ["--explain", "--from-clipboard"],
+    ] {
+        let out = f.run(&args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: explained something");
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(err.contains("can't read the clipboard"), "{args:?}: {err}");
     }
     let out = f.run(&["--from-clipboard=secondary"]);
     assert_eq!(out.status.code(), Some(2));

@@ -394,6 +394,14 @@ plain X11 the clipboard is then empty.
   on offer once it has the focus; GNOME turned down the protocols that
   don't need it. The reader's device has to exist before the window has
   the focus, or Mutter doesn't tell it.
+- **`--explain` needs a window too, under Wayland** (`src/picker/reading.rs`):
+  a small one, gone as soon as both clipboards are read. It waits for the
+  focus for as long as it's open, and asks for a click if that's slow. Run
+  from a terminal in GNOME Shell 46 it got the focus unasked, and was done
+  within 100 ms (checked 2026-12). On X11 there's no window. Through XWayland,
+  sway tells a program without the focus that the clipboards are empty; GNOME
+  doesn't. It prints a link whole, as `--explain` always does: what the rules
+  matched can be in the query.
 - **The launcher is a second desktop entry**, as docks won't pin a hidden
   one. Its window is named after it (`launch::CLIPBOARD_APP_ID`), so a dock
   shows them as one thing, and clicking again brings the window forward.

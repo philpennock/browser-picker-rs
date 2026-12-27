@@ -75,7 +75,7 @@ impl Fixture {
         std::fs::write(self.rules_path(), rules).unwrap();
     }
 
-    fn command(&self, program: &str) -> Command {
+    pub fn command(&self, program: &str) -> Command {
         let mut c = Command::new(program);
         c.env_clear()
             .env("HOME", self.home())

@@ -27,8 +27,8 @@ use crate::lang::{self, Text};
 use crate::launch;
 use crate::matching::Received;
 
-const PAD_X: i32 = 12; // window edge to content
-const PAD_Y: i32 = 10;
+pub const PAD_X: i32 = 12; // window edge to content
+pub const PAD_Y: i32 = 10;
 /// The warning's frame stands this far outside its text.
 const PANEL_X: i32 = 7;
 const PANEL_Y: i32 = 6;

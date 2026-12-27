@@ -824,6 +824,76 @@ fn nothing_is_acquired_after_start_up_to_read_the_clipboard_on_wayland() {
     assert!(late.is_empty(), "acquired after start-up:\n{}", late.join("\n"));
 }
 
+/// Starts `--from-clipboard --explain`, using `c` as the command.
+fn explain_clipboard(f: &Fixture, mut c: Command) -> Child {
+    c.env("HOME", f.home())
+        .env("PATH", format!("{}:/usr/bin:/bin", f.bin().display()))
+        .args(["--from-clipboard", "--explain"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+/// Waits for `child` to exit, and returns its status, stdout and stderr.
+fn printed(mut child: Child) -> (i32, String, String) {
+    let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let code = wait_exit(child);
+    let all = |mut r: Box<dyn std::io::Read>| {
+        let mut s = String::new();
+        r.read_to_string(&mut s).unwrap();
+        s
+    };
+    (code, all(Box::new(out)), all(Box::new(err)))
+}
+
+/// The window that opens to read the clipboard closes without any input.
+#[test]
+fn a_copied_link_is_explained_on_wayland() {
+    let Some(sway) = Sway::start() else { return };
+    let f = Fixture::new();
+    let _c = sway.copy(&[], RULED.as_bytes());
+    let _p = sway.copy(&["--primary"], b"hunter2");
+    let _keyboard = sway.typist(&[]);
+    let (code, out, err) = printed(explain_clipboard(&f, sway.command(common::BIN)));
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    let (held, rest) = out.split_at(out.find("\nurl:").expect("no link explained"));
+    assert_eq!(held, "clipboard:  a link\nprimary:    not a URL\n");
+    assert!(rest.contains("open in 'vivaldi/Work'"), "{rest}");
+    assert!(f.launched(0).is_empty(), "opened a browser");
+
+    let log = f.root().join("strace");
+    let Some(strace) = common::strace(&log) else {
+        return;
+    };
+    let mut c = sway.command("strace");
+    c.args(strace.get_args()).arg(common::BIN);
+    c.env("BROWSER_PICKER_TRACE", "1");
+    let (code, out, _) = printed(explain_clipboard(&f, c));
+    assert_eq!(code, 0, "{out}");
+    let late = common::acquired_after_ready(&std::fs::read_to_string(&log).unwrap());
+    assert!(late.is_empty(), "acquired after start-up:\n{}", late.join("\n"));
+}
+
+/// This sway has no keyboard, so the window never gets the focus and waits
+/// until it's closed.
+#[test]
+fn explaining_the_clipboard_ends_when_its_window_is_closed() {
+    let Some(sway) = Sway::start() else { return };
+    let f = Fixture::new();
+    let _c = sway.copy(&[], RULED.as_bytes());
+    let mut child = explain_clipboard(&f, sway.command(common::BIN));
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(child.try_wait().unwrap().is_none(), "didn't wait for the focus");
+    sway.msg(&["[app_id=browser-picker-clipboard] kill"]);
+    let (code, out, err) = printed(child);
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert_eq!(
+        err,
+        "browser-picker: can't read the clipboard: its window was closed\n"
+    );
+}
+
 const PROBE_VAR: &str = "BROWSER_PICKER_TEST_PROBE";
 
 /// The stand-in browser: shows a window, prints "probe ready", then presents the

@@ -1,15 +1,17 @@
 //! The picker window. The only module that touches FLTK; nothing else loads
-//! the GUI, so rule-matched links, `--list` and `--explain` never open a
-//! display connection.
+//! the GUI, so rule-matched links, `--list` and `--explain URL` never open
+//! a display connection.
 //!
 //! The whole window is one custom-drawn widget: text lines, then one
 //! coloured bar per target, then a hint. `state` holds what it shows and
 //! what each key and click does; this file sets it up and runs it.
+//! `reading` only looks at the clipboards, for `--explain`.
 
 mod display;
 mod icons;
 mod keyboard;
 mod look;
+mod reading;
 mod rows;
 mod state;
 mod text;
@@ -51,6 +53,7 @@ use look::{
     Knobs, Palette, apply_text_scale, ask_desktop, choose_palette, choose_palette_from, col, desktop_answer,
     row_fg,
 };
+pub use reading::read_clipboards;
 use rows::Row;
 use state::{Outcome, Sources, State};
 pub use text::short;
@@ -231,9 +234,9 @@ fn fit(win: &mut Window, (w, h): (i32, i32), bottom: Option<i32>) {
     win.resize(win.x(), y, w, h);
 }
 
-/// Shows the picker and returns what came of it. `Err` if the window
-/// couldn't be shown at all.
-pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
+/// Connects to the display and chooses the colours. The desktop is asked for
+/// its appearance settings at the same time, unless `kept` already has them.
+fn set_up(cfg: &Config, kept: &mut Kept) -> Result<(Backend, Palette), String> {
     let asked = Instant::now();
     let knobs = Knobs::from_env();
     let desktop = kept.looks.is_none().then(|| ask_desktop(&knobs));
@@ -246,8 +249,15 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
     let looks = kept.looks;
     let pal = match knobs.appearance {
         Some(ap) => choose_palette_from(ap, "BROWSER_PICKER_APPEARANCE", looks),
-        None => choose_palette(a.cfg.appearance, looks),
+        None => choose_palette(cfg.appearance, looks),
     };
+    Ok((backend, pal))
+}
+
+/// Shows the picker and returns what came of it. `Err` if the window
+/// couldn't be shown at all.
+pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
+    let (backend, pal) = set_up(a.cfg, kept)?;
 
     let icons = &mut kept.icons;
     if a.clipboard.is_some() {

@@ -9,6 +9,7 @@
 //! browser-picker --ask URL...     always show the picker
 //! browser-picker --from-clipboard ask about the link that was copied
 //! browser-picker --explain URL    show what would happen; open nothing
+//!                                (add --from-clipboard to explain a copied link)
 //! browser-picker --list           list discovered browser/profile targets
 //! browser-picker --install        register as the default web browser
 //! browser-picker --schema-json    print a JSON Schema for the rules file
@@ -60,7 +61,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 
 use crate::asked::{Asked, open_url};
-use crate::clipboard::Selection;
+use crate::clipboard::{Held, Selection};
 use crate::config::{Config, load_config};
 use crate::deception::{Check, Trick};
 use crate::discover::{Target, Targets, discover_targets};
@@ -80,10 +81,27 @@ enum Mode {
     Ask,
     /// As `Ask`, with the link from here if there are none as arguments.
     FromClipboard(Selection),
-    Explain,
+    /// If `--from-clipboard` was given too, which clipboard to take the link
+    /// from when there are none as arguments.
+    Explain(Option<Selection>),
     List,
     Install,
     SchemaJson,
+}
+
+impl Mode {
+    /// The mode for a command line that asks for both `self` and `other`, or
+    /// `None` if they can't be used together.
+    fn with(self, other: Mode) -> Option<Mode> {
+        use Mode::{Explain, FromClipboard};
+        match (self, other) {
+            (Explain(None), FromClipboard(s)) | (FromClipboard(s), Explain(None)) => Some(Explain(Some(s))),
+            // Already combined, and one of the two options is repeated.
+            (Explain(Some(_)), Explain(None)) => Some(self),
+            (Explain(Some(s)), FromClipboard(t)) if s == t => Some(self),
+            _ => (self == other).then_some(self),
+        }
+    }
 }
 
 struct Args {
@@ -93,8 +111,8 @@ struct Args {
 }
 
 fn usage() -> String {
-    "usage: browser-picker [-h] [-V] [-e | --ask | --from-clipboard[=primary] | --explain | --list | --install | --schema-json]
-                      [--config CONFIG] [urls ...]"
+    "usage: browser-picker [-h] [-V] [-e | --ask | [--from-clipboard[=primary]] [--explain] | --list | --install |
+                      --schema-json] [--config CONFIG] [urls ...]"
         .into()
 }
 
@@ -125,7 +143,8 @@ options:
   --from-clipboard[=primary]
                    always show the picker, with the link that was copied
                    (or, with =primary, the one that's highlighted)
-  --explain        show the decision; open nothing
+  --explain        show the decision; open nothing (also with
+                   --from-clipboard, for the link that was copied)
   --list           list browser/profile targets
   --install        register as the default browser
   --schema-json    print a JSON Schema for the config file, for editors
@@ -223,30 +242,28 @@ fn parse_args() -> Result<Args, i32> {
                     }
                 }
             }
-            "explain" => Mode::Explain,
+            "explain" => Mode::Explain(None),
             "list" => Mode::List,
             "schema-json" => Mode::SchemaJson,
             _ => Mode::Install,
         };
-        let shown = if name == "edit" { "-e/--edit" } else { name };
-        match mode {
-            Some((prev, prev_name)) if prev != m => {
-                let prev_shown = if prev_name == "edit" {
-                    "-e/--edit".into()
-                } else {
-                    format!("--{prev_name}")
-                };
-                let this = if name == "edit" {
-                    shown.to_string()
-                } else {
-                    format!("--{name}")
-                };
-                return Err(arg_error(&format!(
-                    "argument {this}: not allowed with argument {prev_shown}"
-                )));
-            }
-            _ => mode = Some((m, name)),
-        }
+        mode = Some(match mode {
+            None => (m, name),
+            Some((prev, prev_name)) => match prev.with(m) {
+                Some(both) => (both, name),
+                None => {
+                    let option = |name| match name {
+                        "edit" => "-e/--edit".to_string(),
+                        _ => format!("--{name}"),
+                    };
+                    return Err(arg_error(&format!(
+                        "argument {}: not allowed with argument {}",
+                        option(name),
+                        option(prev_name)
+                    )));
+                }
+            },
+        });
     }
     Ok(Args {
         mode: mode.map_or(Mode::Normal, |(m, _)| m),
@@ -369,7 +386,54 @@ fn explain_unsafe(d: &Decision, link: &Received, open: &OsStr, so: &str) {
     }
 }
 
-fn cmd_explain(urls: &[Received], bad: &[(String, String)], targets: &Targets, cfg: &Config) -> i32 {
+/// Prints what kind of thing is in each clipboard, then returns the links in
+/// clipboard `s` as the picker would open them. If there are none, returns the
+/// exit status as the error.
+fn copied_links(s: Selection, cfg: &Config, text: &'static Text) -> Result<Vec<Received>, i32> {
+    let held = picker::read_clipboards(cfg, text).map_err(|e| {
+        eprintln!("browser-picker: can't read the clipboard: {e}");
+        1
+    })?;
+    for (which, held) in Selection::BOTH.into_iter().zip(&held) {
+        let name = match which {
+            Selection::Clipboard => "clipboard:",
+            Selection::Primary => "primary:",
+        };
+        let other = if which != s && matches!(held, Held::Links(_)) {
+            ", not explained here"
+        } else {
+            ""
+        };
+        println!("{name:<11} {}{other}", held.kind());
+    }
+    let [clipboard, primary] = held;
+    let used = match s {
+        Selection::Clipboard => clipboard,
+        Selection::Primary => primary,
+    };
+    let Held::Links(mut links) = used else {
+        return Err(1);
+    };
+    for l in &mut links {
+        if cleanup::add_scheme(l) {
+            println!(
+                "note:       {} put in front, as it was missing",
+                cleanup::DEFAULT_SCHEME
+            );
+        }
+    }
+    Ok(links)
+}
+
+/// Prints what would happen to each link. `asks` is true if the picker would
+/// always be shown, even for a link that a rule matches.
+fn cmd_explain(
+    urls: &[Received],
+    bad: &[(String, String)],
+    asks: bool,
+    targets: &Targets,
+    cfg: &Config,
+) -> i32 {
     for e in &cfg.errors {
         println!("config error: {e}");
     }
@@ -412,6 +476,9 @@ fn cmd_explain(urls: &[Received], bad: &[(String, String)], targets: &Targets, c
             println!("action:     open in {}", repr(target));
             if let Some(t) = targets.get(target) {
                 println!("command:    {}", shell_join(&lossy(&t.command(&open))));
+            }
+            if asks {
+                println!("note:       --from-clipboard always asks first, with that browser selected");
             }
             if !cfg.errors.is_empty() {
                 println!("note:       config has errors, so the picker would be shown instead");
@@ -461,7 +528,7 @@ fn run() -> i32 {
     };
     if matches!(
         a.mode,
-        Mode::List | Mode::Explain | Mode::Install | Mode::SchemaJson
+        Mode::List | Mode::Explain(_) | Mode::Install | Mode::SchemaJson
     ) {
         // Text output only: die quietly on a closed pipe (`| head`), as
         // command-line tools do, instead of panicking.
@@ -485,12 +552,19 @@ fn run() -> i32 {
         return cmd_list(&targets, &skipped, &cfg);
     }
     let (urls, bad) = split_urls(&a.urls);
-    if a.mode == Mode::Explain {
-        return cmd_explain(&urls, &bad, &targets, &cfg);
-    }
-
     let text = lang::choose(cfg.language);
     lang::tell_pango(text);
+    if let Mode::Explain(clipboard) = a.mode {
+        let urls = match clipboard {
+            Some(s) if a.urls.is_empty() => match copied_links(s, &cfg, text) {
+                Ok(l) => l,
+                Err(code) => return code,
+            },
+            _ => urls,
+        };
+        return cmd_explain(&urls, &bad, clipboard.is_some(), &targets, &cfg);
+    }
+
     let log = Log::open(&cfg);
     if cfg.log {
         eprintln!("{}", launch::LOG_WARNING);

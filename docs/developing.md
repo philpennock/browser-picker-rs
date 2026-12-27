@@ -96,7 +96,7 @@ BROWSER_PICKER_SWAY_TESTS=1 cargo test --test wayland
 ```
 
 They cover keys, clicks, pointer motion, cleaning up a malformed link,
-the safety cover on a deceptive one, copied links, both palettes, activation tokens across workspaces,
+the safety cover on a deceptive one, copied links and explaining them, both palettes, activation tokens across workspaces,
 descriptors not leaking into the browser, the process that holds the
 clipboard and what ends it, nothing being opened after start-up, and the
 link staying off the process list while the picker waits.
@@ -131,7 +131,8 @@ src/order.rs       picker order, hiding, styles
 src/picker.rs      the window (with src/picker/, the only code that uses FLTK)
 src/picker/        its parts: state (what's shown, keys and clicks), look
                    (palettes, desktop settings), display, icons, text,
-                   rows, wl (activation tokens)
+                   rows, wl (activation tokens), reading (the clipboards,
+                   for --explain)
 src/activation.rs  Wayland activation tokens and input serials, on FLTK's
                    connection
 src/wayland.rs     the libwayland calls that all of these use

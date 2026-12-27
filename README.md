@@ -193,6 +193,8 @@ browser-picker [URL...]            what the desktop runs
 browser-picker --ask URL...        always show the picker
 browser-picker --from-clipboard    show the picker for the link you copied
 browser-picker --explain [URL...]  print the decision; open nothing
+browser-picker --from-clipboard --explain
+                                   the same, for the link you copied
 browser-picker --list              list targets, styles, skipped browsers
 browser-picker --install           register as the default web browser
 browser-picker --schema-json       print a JSON Schema for the rules file
@@ -250,6 +252,19 @@ but what isn't a link is never shown.
 
 Ctrl+C is only of use here once the link is cleaned up, or if it came
 from Primary.
+
+To see what the rules make of a copied link, without opening anything:
+
+```sh
+browser-picker --from-clipboard --explain
+```
+
+It first says what kind of thing is in each clipboard, then prints what
+`--explain` would for the link (`--from-clipboard=primary` explains the one
+in Primary). The link is printed whole, tokens and all, so mind where you
+paste that. Anything that isn't a link is never printed, and the exit status
+is then 1. Under Wayland a small window opens for a moment, as only the
+window with the focus may read the clipboard.
 
 #### A launcher and a hotkey
 

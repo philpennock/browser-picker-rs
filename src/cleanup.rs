@@ -14,6 +14,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use crate::browsers::TRACKING;
 use crate::lang::Place;
 use crate::launch;
+use crate::matching::Received;
 use crate::schemes;
 
 /// What a link copied without its scheme most likely had.
@@ -235,6 +236,18 @@ pub fn malformed(link: &OsStr) -> bool {
 /// As a browser would see it, so despite a line break in its middle, say.
 fn has_scheme(link: &[u8]) -> bool {
     url::Url::parse(&String::from_utf8_lossy(link)).is_ok_and(|u| schemes::accepted(u.scheme()))
+}
+
+/// Adds `https://` to a link that has no scheme. The picker makes the same
+/// change to copied links by default. Returns true if the link was changed.
+pub fn add_scheme(link: &mut Received) -> bool {
+    let missing = !has_scheme(link.given.as_bytes());
+    if missing {
+        let mut given = OsString::from(DEFAULT_SCHEME);
+        given.push(&link.given);
+        *link = Received::new(given);
+    }
+    missing
 }
 
 /// The query's place in the link, without its `?`.
