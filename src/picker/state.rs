@@ -8,6 +8,9 @@
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt;
 
+use accesskit::{
+    Action as Ask, ActionRequest, Live, Node, NodeId, Role, Toggled, TreeId, TreeInfo, TreeUpdate,
+};
 use fltk::draw;
 use fltk::enums::{Font, Key, Shortcut};
 
@@ -15,7 +18,8 @@ use super::keyboard::Press;
 use super::look::{Palette, col};
 use super::rows::{self, FixRow, ROW_GAP, ROW_H, ROW_PITCH, Row};
 use super::text::{
-    self, BOLD, FONT, FONT_SIZE, MONO, MONO_SIZE, TextBlock, WRAP, hide_secrets, short, shown,
+    self, BOLD, FONT, FONT_SIZE, MONO, MONO_SIZE, TextBlock, WRAP, hide_secrets, passes_for_a_host, short,
+    shown, spoken,
 };
 use crate::asked::Asked;
 use crate::cleanup::Cleaner;
@@ -296,6 +300,23 @@ fn tape(x: i32, y: i32, w: i32, h: i32) {
     draw::pop_clip();
 }
 
+/// What each thing in the window is called by, to a screen reader.
+const ROOT_ID: NodeId = NodeId(0);
+const DIALOG_ID: NodeId = NodeId(1);
+const LIST_ID: NodeId = NodeId(2);
+const HINT_ID: NodeId = NodeId(3);
+const BUTTON_ID: u64 = 10;
+const TEXT_ID: u64 = 100;
+const ROW_ID: u64 = 10_000; // for the browsers, and twice that for clean-ups
+const NEWS_ID: u64 = 1_000_000;
+
+/// What a screen reader is told about, besides the list.
+#[derive(Debug, Clone, PartialEq)]
+enum Said {
+    Text(String),
+    Button(Action, String),
+}
+
 /// Text and buttons, placed from the top down.
 #[derive(Default)]
 struct Column {
@@ -306,11 +327,19 @@ struct Column {
     width: i32,
     texts: Vec<(i32, TextBlock)>,
     buttons: Vec<Button>,
+    /// The same in order, for a screen reader.
+    said: Vec<Said>,
     panels: Vec<Panel>,
 }
 
 impl Column {
     fn text(&mut self, text: &str, font: Font, size: i32, colour: Rgb) {
+        self.text_said_as(text, text.trim(), font, size, colour);
+    }
+
+    /// `text`, for which a screen reader gets `said`.
+    fn text_said_as(&mut self, text: &str, said: &str, font: Font, size: i32, colour: Rgb) {
+        self.said.push(Said::Text(said.into()));
         let b = TextBlock::new(text, font, size, colour, self.y);
         let x = PAD_X + self.inset;
         self.y += b.height();
@@ -332,6 +361,7 @@ impl Column {
             x = b.x + b.w + BUTTON_GAP;
             bottom = b.y + b.h;
             self.width = self.width.max(b.x + b.w + left);
+            self.said.push(Said::Button(b.action, b.label.clone()));
             self.buttons.push(b);
         }
         self.y = bottom;
@@ -468,6 +498,8 @@ pub struct State {
     note: Option<Note>,
     /// Something was picked, and its browser is taking over.
     opening: bool,
+    /// How often there's been something for a screen reader to say at once.
+    news: u64,
 
     // From here on, set by `compose` and `layout`.
     above: Column,
@@ -517,6 +549,7 @@ impl State {
             held_back: false,
             note: None,
             opening: false,
+            news: 0,
             above: Column::default(),
             hides: false,
             empty_note: None,
@@ -650,6 +683,7 @@ impl State {
     pub fn set_opening(&mut self, i: usize) {
         self.sel = i;
         self.opening = true;
+        self.news += 1;
         let text = (self.t.opening)(&self.rows[i].label);
         self.hint = TextBlock::new(&text, BOLD, FONT_SIZE, self.pal.text, self.hint.y);
     }
@@ -661,6 +695,7 @@ impl State {
     /// Says that copying didn't work.
     pub fn note_not_copied(&mut self) {
         self.note = Some(Note::NotCopied);
+        self.news += 1;
         self.compose();
     }
 
@@ -716,20 +751,21 @@ impl State {
         let mut line = |before: &str, link: &[u8], after: &str, colour| {
             let hidden = hide_secrets(link);
             self.hides |= hidden.is_some();
+            let said = format!("{before}{}{after}", spoken(link));
             let link = hidden.filter(|_| !self.revealed).unwrap_or_else(|| link.to_vec());
             let text = short(&format!("{before}{}{after}", shown(&link)), 300);
-            c.text(&text, MONO, MONO_SIZE, colour);
+            c.text_said_as(&text, &said, MONO, MONO_SIZE, colour);
         };
         let w = &self.words;
         let mut before = String::new();
         if let Some(src) = &self.sources {
             before = format!("{}{}", named(src.using), t.colon);
             if let Held::Not(why) = src.held(src.using) {
-                line(&before, (t.why)(*why).as_bytes(), "", self.pal.text);
+                line(&format!("{before}{}", (t.why)(*why)), b"", "", self.pal.text);
             }
         }
         match w.given.first() {
-            None if self.sources.is_none() => line("", t.no_link.as_bytes(), "", self.pal.text),
+            None if self.sources.is_none() => line(t.no_link, b"", "", self.pal.text),
             None => {}
             Some(first) => {
                 let cleaned = self.cleaner.links().first().filter(|_| self.cleaner.cleaned());
@@ -749,18 +785,20 @@ impl State {
         }
         if let Some(src) = &self.sources {
             let other = src.using.other();
-            let text = match src.held(other) {
-                Held::Not(why) => (t.why)(*why).to_string(),
+            let (text, said) = match src.held(other) {
+                Held::Not(why) => ((t.why)(*why).to_string(), (t.why)(*why).to_string()),
                 Held::Links(l) => {
                     let link = l[0].given.as_bytes();
                     // One line of it, and never its secrets: it's not what's
                     // being asked about.
                     let link = hide_secrets(link).unwrap_or_else(|| link.to_vec());
-                    short(&shown(&link), 44) + &more(l.len(), t)
+                    let said = spoken(l[0].given.as_bytes()) + &more(l.len(), t);
+                    (short(&shown(&link), 44) + &more(l.len(), t), said)
                 }
             };
-            c.text(
+            c.text_said_as(
                 &format!("{}{}{text}", named(other), t.colon),
+                &format!("{}{}{said}", named(other), t.colon),
                 MONO,
                 MONO_SIZE,
                 self.pal.url_grey,
@@ -805,7 +843,19 @@ impl State {
         }
         c.y += 6;
         for e in &self.words.errors {
-            c.text(&format!("{}{e}", t.warning), FONT, FONT_SIZE, pal.error);
+            // It may quote a link that was refused.
+            let said = if e.starts_with(t.ignored) {
+                t.not_web_link
+            } else {
+                e
+            };
+            c.text_said_as(
+                &format!("{}{e}", t.warning),
+                &format!("{}{said}", t.warning),
+                FONT,
+                FONT_SIZE,
+                pal.error,
+            );
         }
         if self.cleaner.too_long() {
             self.compose_too_long(c);
@@ -931,7 +981,11 @@ impl State {
                 Sign::UserName(Some(n)) => Sign::UserName(Some(short(&shown(n.as_bytes()), 60))),
                 other => other.clone(),
             };
-            c.text(&(t.sign)(&sign), FONT, FONT_SIZE, pal.text);
+            let said = match &trick.sign {
+                Sign::UserName(Some(n)) if !passes_for_a_host(n) => Sign::UserName(Some("…".into())),
+                _ => sign.clone(),
+            };
+            c.text_said_as(&(t.sign)(&sign), &(t.sign)(&said), FONT, FONT_SIZE, pal.text);
         }
         if self.tricks.len() > MOST_TRICKS {
             c.text(
@@ -1174,6 +1228,7 @@ impl State {
         }
         self.sel = i;
         self.held_back = true;
+        self.news += 1;
         self.recompose()
     }
 
@@ -1207,12 +1262,14 @@ impl State {
             Action::OpenAsIs if self.count() > 0 && !self.nothing() && self.cleaner.openable() => {
                 if self.guard() == (Guard::Cover { lifted: false }) {
                     self.held_back = true;
+                    self.news += 1;
                     return self.recompose();
                 }
                 Outcome::Open(self.sel)
             }
             Action::Cover if !self.tricks.is_empty() && self.count() > 0 && !self.nothing() => {
                 self.lifted = !self.lifted;
+                self.news += 1;
                 self.held_back = false;
                 self.recompose()
             }
@@ -1326,6 +1383,7 @@ impl State {
             Command::Copy if self.nothing() => Outcome::Nothing,
             Command::Copy if self.copy_is_idle() => {
                 self.note = Some(Note::Already);
+                self.news += 1;
                 self.compose();
                 Outcome::Resize
             }
@@ -1414,6 +1472,150 @@ impl State {
         }
         self.scroll_to(self.scroll + rows * ROW_PITCH);
         Outcome::Redraw
+    }
+
+    // ---- For a screen reader ----
+
+    /// What there is to say at once, if anything, and not only on asking.
+    fn news(&self) -> Option<String> {
+        let says = self.says();
+        if self.opening {
+            return Some((self.t.opening)(&self.rows[self.sel].label));
+        }
+        if let Some(n) = self.note {
+            return Some(says.note(n));
+        }
+        if self.held_back {
+            return Some(match self.guard() {
+                Guard::Cover { .. } => says.cover_shut(),
+                _ if self.cleaner.openable() => says.not_opened(),
+                _ => says.not_openable(),
+            });
+        }
+        (self.lifted && self.view == View::Browsers).then(|| self.t.cover_lifted.into())
+    }
+
+    /// The window in words, whole each time: AccessKit finds what's new. Goes
+    /// over D-Bus, so has no more of a link in it than its host (`spoken`).
+    pub fn aloud(&self, title: &str) -> TreeUpdate {
+        let mut nodes = Vec::new();
+        let mut root = Node::new(Role::Window);
+        root.set_label(title);
+        let mut dialog = Node::new(Role::AlertDialog);
+        let mut in_dialog = Vec::new();
+        let foot = self.foot.iter().map(|b| Said::Button(b.action, b.label.clone()));
+        let (mut texts, mut about) = (0, Vec::new());
+        for said in self.above.said.iter().cloned().chain(foot) {
+            let (id, node) = match said {
+                Said::Text(t) if t.is_empty() => continue,
+                Said::Text(t) => {
+                    let mut n = Node::new(Role::Label);
+                    n.set_value(t.clone());
+                    about.push(t);
+                    texts += 1;
+                    (TEXT_ID + texts, n)
+                }
+                Said::Button(action, label) => {
+                    let mut n = Node::new(Role::Button);
+                    n.set_label(label);
+                    n.add_action(Ask::Click);
+                    (BUTTON_ID + action as u64, n)
+                }
+            };
+            in_dialog.push(NodeId(id));
+            nodes.push((NodeId(id), node));
+        }
+        dialog.set_label(about.join(" "));
+
+        let mut list = Node::new(Role::ListBox);
+        let n = self.count();
+        for i in 0..n {
+            let id = NodeId(ROW_ID * (1 + self.view as u64) + i as u64);
+            let mut node = match self.view {
+                View::Browsers => {
+                    let mut node = Node::new(Role::ListBoxOption);
+                    node.set_label(self.rows[i].label.clone());
+                    node.set_selected(i == self.sel);
+                    node
+                }
+                View::CleanUps => {
+                    let f = &self.fixes[i];
+                    let mut node = Node::new(Role::CheckBox);
+                    node.set_label((self.t.fix)(f.fix));
+                    if f.fix.recommended() {
+                        node.set_description(self.t.recommended);
+                    }
+                    node.set_toggled(if f.ticked { Toggled::True } else { Toggled::False });
+                    node
+                }
+            };
+            node.set_position_in_set(i);
+            node.set_size_of_set(n);
+            node.add_action(Ask::Click);
+            node.add_action(Ask::Focus);
+            list.push_child(id);
+            nodes.push((id, node));
+        }
+        if n > 0 {
+            in_dialog.push(LIST_ID);
+            nodes.push((LIST_ID, list));
+        }
+        let mut hint = Node::new(Role::Label);
+        hint.set_value(self.hint.lines.join(" "));
+        in_dialog.push(HINT_ID);
+        nodes.push((HINT_ID, hint));
+        if let Some(text) = self.news() {
+            // A new one each time, so that the same thing is said again.
+            let id = NodeId(NEWS_ID + self.news);
+            let mut news = Node::new(Role::Label);
+            news.set_value(text);
+            news.set_live(Live::Assertive);
+            in_dialog.push(id);
+            nodes.push((id, news));
+        }
+        dialog.set_children(in_dialog);
+        nodes.push((DIALOG_ID, dialog));
+        root.set_children([DIALOG_ID]);
+        nodes.push((ROOT_ID, root));
+        let sel = match self.view {
+            View::Browsers => self.sel,
+            View::CleanUps => self.fix_sel,
+        };
+        let focus = if n > 0 {
+            NodeId(ROW_ID * (1 + self.view as u64) + sel as u64)
+        } else {
+            DIALOG_ID
+        };
+        TreeUpdate {
+            nodes,
+            tree: Some(TreeInfo::new(ROOT_ID)),
+            tree_id: TreeId::ROOT,
+            focus,
+        }
+    }
+
+    /// Does what a screen reader asks: what a click would do, or selecting.
+    pub fn asked(&mut self, r: &ActionRequest) -> Outcome {
+        if self.opening {
+            return Outcome::Nothing;
+        }
+        let id = r.target_node.0;
+        if let Some(i) = id
+            .checked_sub(ROW_ID * (1 + self.view as u64))
+            .map(|i| i as usize)
+        {
+            return match r.action {
+                _ if i >= self.count() => Outcome::Nothing,
+                Ask::Click => self.activate(i),
+                Ask::Focus => self.select(i),
+                _ => Outcome::Nothing,
+            };
+        }
+        let mut buttons = self.above.buttons.iter().chain(&self.foot).map(|b| b.action);
+        match buttons.find(|a| BUTTON_ID + *a as u64 == id) {
+            Some(a) if r.action == Ask::Click => self.act(a),
+            _ => Outcome::Nothing,
+        }
     }
 
     // ---- Drawing ----

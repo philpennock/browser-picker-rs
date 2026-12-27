@@ -6,6 +6,7 @@
 //! coloured bar per target, then a hint. `state` holds what it shows and
 //! what each key and click does; this file sets it up and runs it.
 
+mod aloud;
 mod display;
 mod icons;
 mod keyboard;
@@ -143,6 +144,8 @@ type Icons = HashMap<String, Option<SharedImage>>;
 #[derive(Default)]
 pub struct Kept {
     looks: Option<Looks>,
+    /// Whether a screen reader is running.
+    reader: Option<bool>,
     icons: Icons,
 }
 
@@ -237,6 +240,7 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
     let asked = Instant::now();
     let knobs = Knobs::from_env();
     let desktop = kept.looks.is_none().then(|| ask_desktop(&knobs));
+    let reading_aloud = kept.reader.is_none().then(aloud::ask);
     let backend = init_display()?;
     if let Some(d) = desktop {
         let looks = knobs.over(desktop_answer(&d, asked));
@@ -298,6 +302,8 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
     }
 
     let result: Rc<RefCell<Option<End>>> = Rc::default();
+    // What a screen reader wants done.
+    let asked_aloud: Rc<Cell<Option<accesskit::ActionRequest>>> = Rc::default();
     let wl = Rc::new(RefCell::new(Wl::default()));
     // For the loop below to do.
     let read: Rc<Cell<bool>> = Rc::default();
@@ -309,6 +315,7 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
         let wl = wl.clone();
         let (read, switched, has_focus) = (read.clone(), switched.clone(), has_focus.clone());
         let mut held = HeldKeys::default();
+        let asked_aloud = asked_aloud.clone();
         win.handle(move |w, ev| {
             #[cfg(feature = "wayland")]
             if let Some(a) = wl.borrow().activation {
@@ -322,7 +329,10 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
                     has_focus.set(true);
                     Outcome::Nothing
                 }
-                Event::Unfocus => Outcome::Nothing,
+                Event::Unfocus => {
+                    has_focus.set(false);
+                    Outcome::Nothing
+                }
                 Event::KeyDown | Event::Shortcut => {
                     let key = app::event_key();
                     // A key that wasn't for us comes back as a shortcut.
@@ -356,6 +366,7 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
                     st.click(app::event_coords(), app::event_clicks())
                 }
                 Event::Push => Outcome::Nothing,
+                _ if ev == aloud::ASKED => asked_aloud.take().map_or(Outcome::Nothing, |r| st.asked(&r)),
                 _ => Outcome::NotOurs,
             };
             match outcome {
@@ -424,6 +435,11 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
     }
     win.set_callback(|w| w.hide()); // window close button
 
+    let on = *kept
+        .reader
+        .get_or_insert_with(|| reading_aloud.is_some_and(|r| aloud::answer(&r)));
+    let mut aloud = aloud::start(on, &state, a.text.title);
+
     let mut reader = match a.clipboard {
         Some(_) => Some(clipboards(backend)?),
         None => None,
@@ -454,6 +470,10 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
     }
     text::load_fonts(a.text.letters); // after the first frame, so as not to delay it
     trace::mark("fonts loaded");
+    if let Some(a) = &mut aloud {
+        a.wait();
+        trace::mark("screen reader connected");
+    }
     // From here on the picker only uses what it already has: open
     // descriptors (display, D-Bus socket, log file) and fork/exec of paths
     // found at start-up. A sandbox (pledge and unveil, Landlock and seccomp)
@@ -505,12 +525,22 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
             } else {
                 FOCUS_POLL
             };
+            if let Some(a) = &mut aloud {
+                a.keep_up(&state, has_focus.get(), &asked_aloud);
+            }
             if app::wait_for(wait).is_err() {
                 break;
             }
         }
     } else {
-        while win.shown() && result.borrow().is_none() && app::wait() {}
+        while win.shown() && result.borrow().is_none() {
+            if let Some(a) = &mut aloud {
+                a.keep_up(&state, has_focus.get(), &asked_aloud);
+            }
+            if !app::wait() {
+                break;
+            }
+        }
     }
     let mut end = result.borrow_mut().take().unwrap_or(End::Cancelled);
     if let End::Picked(p) = &mut end

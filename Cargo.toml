@@ -23,6 +23,8 @@ include = [
 ]
 
 [dependencies]
+accesskit = "0.25.2"
+accesskit_unix = "0.24.2"
 fltk = { version = "1.5.24", default-features = false }
 lexopt = "0.3.2"
 libc = "0.2.192"

@@ -55,10 +55,18 @@ pub fn connect_session() -> Option<UnixStream> {
 pub fn desktop_looks(bus: UnixStream, timeout: Duration) -> Looks {
     let v = {
         let _dumpable = Dumpable::for_the_portal();
-        read_settings(bus, &SETTINGS, timeout)
+        ask(bus, &PORTAL, &SETTINGS, timeout)
     };
     crate::trace::mark(&format!("portal said {v:?}"));
     looks(&v)
+}
+
+/// Whether something that reads windows to people is running: it says so
+/// through the accessibility bus's launcher, which we don't start if it isn't there.
+pub fn screen_reader_on(bus: UnixStream, timeout: Duration) -> bool {
+    let v = ask(bus, &A11Y, &[("org.a11y.Status", "IsEnabled")], timeout);
+    crate::trace::mark(&format!("accessibility said {v:?}"));
+    v[0] == Some(1.0)
 }
 
 /// Makes the process dumpable while it talks to the portal, and not again
@@ -230,12 +238,37 @@ fn open(stream: UnixStream, timeout: Duration) -> Option<(BufReader<Deadline>, U
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
 
-const PORTAL: &str = "org.freedesktop.portal.Desktop";
+/// Something on the bus with settings to read, by a method that takes two
+/// strings and answers with a variant.
+struct Service {
+    name: &'static str,
+    path: &'static str,
+    interface: &'static str,
+    method: &'static str,
+    /// Whether the bus may start it.
+    start: bool,
+}
+
+const PORTAL: Service = Service {
+    name: "org.freedesktop.portal.Desktop",
+    path: "/org/freedesktop/portal/desktop",
+    interface: "org.freedesktop.portal.Settings",
+    method: "Read",
+    start: true,
+};
+
+const A11Y: Service = Service {
+    name: "org.a11y.Bus",
+    path: "/org/a11y/bus",
+    interface: "org.freedesktop.DBus.Properties",
+    method: "Get",
+    start: false,
+};
 
 /// Reads each `(namespace, key)`, all on one connection; `None` for any
-/// that isn't answered with a number or a boolean, by the portal, within
+/// that isn't answered with a number or a boolean, by the service, within
 /// `timeout` overall.
-fn read_settings(bus: UnixStream, keys: &[(&str, &str)], timeout: Duration) -> Vec<Option<f64>> {
+fn ask(bus: UnixStream, of: &Service, keys: &[(&str, &str)], timeout: Duration) -> Vec<Option<f64>> {
     let mut replies = Replies::new(keys.len());
     let Some((mut r, mut w)) = open(bus, timeout) else {
         return replies.answers;
@@ -244,16 +277,11 @@ fn read_settings(bus: UnixStream, keys: &[(&str, &str)], timeout: Duration) -> V
     // only that connection's replies are believed: any other client can
     // send us a "reply". The reads are 3, 4, ...
     let mut owner = Msg::call(2, BUS, BUS_PATH, BUS, "GetNameOwner");
-    owner.args = vec![Arg::Str(PORTAL.into())];
+    owner.args = vec![Arg::Str(of.name.into())];
     let mut calls = owner.encode();
     for (i, (namespace, key)) in keys.iter().enumerate() {
-        let mut call = Msg::call(
-            FIRST_READ + i as u32,
-            PORTAL,
-            "/org/freedesktop/portal/desktop",
-            "org.freedesktop.portal.Settings",
-            "Read",
-        );
+        let mut call = Msg::call(FIRST_READ + i as u32, of.name, of.path, of.interface, of.method);
+        call.no_start = !of.start;
         call.args = vec![Arg::Str((*namespace).into()), Arg::Str((*key).into())];
         calls.extend(call.encode());
     }
@@ -366,6 +394,8 @@ enum Arg {
 #[derive(Default)]
 struct Msg {
     kind: u8,
+    /// The bus mustn't start the destination for this.
+    no_start: bool,
     serial: u32,
     path: Option<String>,
     interface: Option<String>,
@@ -453,7 +483,8 @@ impl Msg {
         }
         let fields = &f.buf[16..];
         let mut h = Writer::default();
-        h.buf.extend([b'l', self.kind, 0, 1]);
+        h.buf
+            .extend([b'l', self.kind, if self.no_start { 2 } else { 0 }, 1]);
         h.u32(body.buf.len() as u32);
         h.u32(self.serial);
         h.u32(fields.len() as u32);

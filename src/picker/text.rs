@@ -47,6 +47,33 @@ pub fn hide_secrets(link: &[u8]) -> Option<Vec<u8>> {
     (out != link).then_some(out)
 }
 
+/// All that a screen reader is told of a link: where it goes. It hears that over
+/// D-Bus, where other programs can listen, and any other part may be a secret:
+/// a path or a user name can carry a token too.
+pub fn spoken(link: &[u8]) -> String {
+    if link.is_empty() {
+        return String::new();
+    }
+    let url = url::Url::parse(&String::from_utf8_lossy(link)).ok();
+    match url.as_ref().map(|u| (u.scheme(), u.host_str())) {
+        Some(("http" | "https", Some(host))) => host.into(),
+        Some((scheme, _)) if crate::schemes::accepted(scheme) => format!("{scheme}:…"),
+        _ => "…".into(),
+    }
+}
+
+/// Whether a user name looks like a site's, so is there to mislead. Others may
+/// be secrets, as access tokens are often given as one.
+pub fn passes_for_a_host(name: &str) -> bool {
+    let end = name.rsplit_once('.').map_or("", |(_, e)| e);
+    name.len() <= 60
+        && (2..=15).contains(&end.len())
+        && end.bytes().all(|b| b.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+}
+
 /// A link as text to draw, with whatever can't be seen or isn't text
 /// spelled out: `\xe9` for a byte that isn't UTF-8, `\u202e` for an
 /// invisible character.
@@ -252,6 +279,33 @@ mod tests {
             // We see a password exactly where a browser would.
             let password = url::Url::parse(url).unwrap().password().is_some();
             assert_eq!(hidden.is_some_and(|h| h.contains(":…@")), password, "{url}");
+        }
+    }
+
+    /// Nothing but where it goes: it's sent over D-Bus.
+    #[test]
+    fn a_screen_reader_hears_only_the_host() {
+        for (url, said) in [
+            (
+                "https://me:pw@example.org:8443/reset/abc?token=d#e",
+                "example.org",
+            ),
+            ("HTTP://Example.com/a", "example.com"),
+            ("file:///home/me/x.html", "file:…"),
+            ("javascript:alert(1)", "…"),
+            ("no link", "…"),
+            ("", ""),
+        ] {
+            assert_eq!(spoken(url.as_bytes()), said, "{url}");
+        }
+        for (name, host) in [
+            ("example-corp.com", true),
+            ("me", false),
+            ("me%40example.org", false),
+            ("abcDEF123", false),
+            ("eyJhbGciOi.eyJzdWIiOi.SflKxwRJSMeKKF2QT4", false),
+        ] {
+            assert_eq!(passes_for_a_host(name), host, "{name}");
         }
     }
 
