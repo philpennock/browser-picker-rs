@@ -2,22 +2,17 @@
 //! and taking the focus.
 
 use std::cell::RefCell;
-use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use std::ffi::{c_int, c_long, c_uint, c_ulong, c_void};
 
 use fltk::app;
 
+use crate::paths::env_set;
 use crate::trace;
+use crate::x11::*;
 
-#[link(name = "X11")]
 unsafe extern "C" {
-    fn XOpenDisplay(name: *const c_char) -> *mut c_void;
-    fn XDefaultRootWindow(d: *mut c_void) -> c_ulong;
-    fn XInternAtom(d: *mut c_void, name: *const c_char, only_if_exists: c_int) -> c_ulong;
-    fn XSendEvent(d: *mut c_void, w: c_ulong, propagate: c_int, mask: c_long, ev: *mut c_void) -> c_int;
-    fn XRaiseWindow(d: *mut c_void, w: c_ulong) -> c_int;
-    fn XSetInputFocus(d: *mut c_void, w: c_ulong, revert_to: c_int, time: c_ulong) -> c_int;
-    fn XFlush(d: *mut c_void) -> c_int;
-    fn XGetWindowAttributes(d: *mut c_void, w: c_ulong, attrs: *mut XWindowAttributes) -> c_int;
+    // Here for `XWindowAttributes`, which nothing else needs.
+    fn XGetWindowAttributes(d: D, w: Window, attrs: *mut XWindowAttributes) -> c_int;
 }
 
 unsafe extern "C" {
@@ -80,8 +75,10 @@ pub enum Backend {
     Wayland,
 }
 
-pub fn env_set(var: &str) -> bool {
-    std::env::var_os(var).is_some_and(|v| !v.is_empty())
+/// Whether there's a display to try, X or Wayland. Without one, nobody waits
+/// on a window.
+pub fn has_display() -> bool {
+    env_set("DISPLAY") || env_set("WAYLAND_DISPLAY")
 }
 
 /// Which backend to try first. Without the `wayland` feature, X11. With it,
@@ -125,7 +122,7 @@ pub fn init_display() -> Result<Backend, String> {
                     Backend::Wayland => {
                         // FLTK tries Wayland and falls back to X11 by itself
                         // if it can't connect, so only rule out "neither".
-                        if !env_set("WAYLAND_DISPLAY") && !env_set("DISPLAY") {
+                        if !has_display() {
                             return Err("no Wayland or X display".into());
                         }
                     }

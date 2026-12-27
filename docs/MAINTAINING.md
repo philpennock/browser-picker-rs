@@ -89,7 +89,7 @@ Links carry sign-in tokens, password-reset codes and the like. So:
   root. The cost, accepted by the maintainer: during that window a
   same-user process allowed to ptrace could read the picker's memory,
   link included (argv is already blanked). Tests run as root can't see
-  the portal's refusal; check as another user. `main.rs` parses `argv::args()`, not
+  the portal's refusal; check as another user. `cli.rs` parses `argv::args()`, not
   `std::env::args()`.
 - The picker window shows links without their query string, fragment or
   password (`hide_secrets` in `src/picker/text.rs`), so a screen share or

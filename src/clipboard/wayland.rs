@@ -31,18 +31,6 @@ static NONE: Types<2> = Types([null(), null()]);
 static DEVICE_NEW: Types<2> = Types([&raw const DEVICE_INTERFACE, &raw const wl_seat_interface]);
 static OFFER_ARG: Types<1> = Types([&raw const OFFER_INTERFACE]);
 
-const fn message(
-    name: &'static CStr,
-    signature: &'static CStr,
-    types: *const *const WlInterface,
-) -> WlMessage {
-    WlMessage {
-        name: name.as_ptr(),
-        signature: signature.as_ptr(),
-        types,
-    }
-}
-
 static MANAGER_REQUESTS: [WlMessage; 3] = [
     // Never sent, so its argument's type isn't given.
     message(c"create_source", c"n", NONE.0.as_ptr()),
@@ -181,25 +169,12 @@ unsafe extern "C" fn on_selection(data: P, _: P, offer: P) {
     let d = device(data);
     d.told.set(true);
     // The last selection's offer is dead now.
-    d.offers.borrow_mut().retain(|(o, _)| {
-        let keep = *o == offer;
-        if !keep {
-            d.destroy(*o);
-        }
-        keep
-    });
+    d.keep_offers(|o| o == offer);
 }
 
 unsafe extern "C" fn on_enter(data: P, _: P, _: u32, _: P, _: i32, _: i32, offer: P) {
     // Something dragged over the window, which takes no drops.
-    let d = device(data);
-    d.offers.borrow_mut().retain(|(o, _)| {
-        let keep = *o != offer;
-        if !keep {
-            d.destroy(*o);
-        }
-        keep
-    });
+    device(data).keep_offers(|o| o != offer);
 }
 unsafe extern "C" fn on_leave(_: P, _: P) {}
 unsafe extern "C" fn on_motion(_: P, _: P, _: u32, _: i32, _: i32) {}
@@ -250,17 +225,13 @@ impl Device {
         }
     }
 
-    fn destroy(&self, offer: P) {
-        // SAFETY: the offer's destructor, once, as it leaves `offers`.
-        unsafe {
-            wl_proxy_marshal_flags(
-                offer,
-                self.selection.offer_destroy(),
-                null(),
-                1,
-                WL_MARSHAL_FLAG_DESTROY,
-            )
-        };
+    /// Destroys every offer but those to `keep`.
+    fn keep_offers(&self, keep: impl Fn(P) -> bool) {
+        let destroy = self.selection.offer_destroy();
+        for (offer, _) in self.offers.borrow_mut().extract_if(.., |(o, _)| !keep(*o)) {
+            // SAFETY: the offer's destructor, once, as it leaves `offers`.
+            unsafe { wl_proxy_marshal_flags(offer, destroy, null(), 1, WL_MARSHAL_FLAG_DESTROY) };
+        }
     }
 
     /// Asks for the selection's text, if it has any.

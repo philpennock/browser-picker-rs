@@ -5,78 +5,12 @@
 //! through its event loop. Here nothing needs the focus, so reading can
 //! start before there's a window.
 
-use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
+use std::ffi::{CStr, CString, c_long, c_uchar};
 use std::ptr::{null, null_mut};
 use std::time::Instant;
 
 use super::{Answer, Clipboards, MOST, PATIENCE, Plan, Selection, plan};
-
-type D = *mut c_void;
-type Atom = c_ulong;
-type Window = c_ulong;
-
-/// An `XSelectionEvent`, padded to the size of an `XEvent`.
-#[repr(C)]
-pub struct SelectionEvent {
-    pub type_: c_int,
-    pub serial: c_ulong,
-    pub send_event: c_int,
-    pub display: D,
-    pub requestor: Window,
-    pub selection: Atom,
-    pub target: Atom,
-    pub property: Atom,
-    pub time: c_ulong,
-    pub _pad: [c_long; 15],
-}
-
-pub const SELECTION_NOTIFY: c_int = 31;
-
-#[link(name = "X11")]
-unsafe extern "C" {
-    fn XOpenDisplay(name: *const c_char) -> D;
-    fn XDefaultRootWindow(d: D) -> Window;
-    fn XCreateSimpleWindow(
-        d: D,
-        parent: Window,
-        x: c_int,
-        y: c_int,
-        w: c_uint,
-        h: c_uint,
-        border_width: c_uint,
-        border: c_ulong,
-        background: c_ulong,
-    ) -> Window;
-    fn XInternAtom(d: D, name: *const c_char, only_if_exists: c_int) -> Atom;
-    fn XGetAtomName(d: D, atom: Atom) -> *mut c_char;
-    fn XGetSelectionOwner(d: D, selection: Atom) -> Window;
-    fn XConvertSelection(
-        d: D,
-        selection: Atom,
-        target: Atom,
-        property: Atom,
-        w: Window,
-        time: c_ulong,
-    ) -> c_int;
-    fn XPending(d: D) -> c_int;
-    fn XNextEvent(d: D, ev: *mut c_void) -> c_int;
-    fn XGetWindowProperty(
-        d: D,
-        w: Window,
-        property: Atom,
-        offset: c_long,
-        length: c_long,
-        delete: c_int,
-        wanted: Atom,
-        type_: *mut Atom,
-        format: *mut c_int,
-        items: *mut c_ulong,
-        after: *mut c_ulong,
-        data: *mut *mut c_uchar,
-    ) -> c_int;
-    fn XFlush(d: D) -> c_int;
-    fn XFree(p: *mut c_void) -> c_int;
-}
+use crate::x11::*;
 
 /// The most types an owner is heard out on.
 const MOST_TYPES: usize = 256;
@@ -113,18 +47,17 @@ impl Reader {
             if d.is_null() {
                 return None;
             }
-            let atom = |name: &CStr| XInternAtom(d, name.as_ptr(), 0);
             let one = |selection, property| One {
-                selection: atom(selection),
-                property: atom(property),
+                selection: atom(d, selection),
+                property: atom(d, property),
                 target: 0,
                 step: Step::Idle,
             };
             Some(Reader {
                 display: d,
-                window: XCreateSimpleWindow(d, XDefaultRootWindow(d), 0, 0, 1, 1, 0, 0, 0),
-                targets: atom(c"TARGETS"),
-                incr: atom(c"INCR"),
+                window: hidden_window(d),
+                targets: atom(d, c"TARGETS"),
+                incr: atom(d, c"INCR"),
                 both: [
                     one(c"CLIPBOARD", c"BROWSER_PICKER_CLIPBOARD"),
                     one(c"PRIMARY", c"BROWSER_PICKER_PRIMARY"),
@@ -240,7 +173,7 @@ impl Reader {
         };
         let target = CString::new(target?.as_str()).ok()?;
         // SAFETY: a plain Xlib call.
-        let target = unsafe { XInternAtom(self.display, target.as_ptr(), 0) };
+        let target = unsafe { atom(self.display, &target) };
         self.both[i].step = Step::Text(since);
         self.ask(i, target);
         None

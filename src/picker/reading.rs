@@ -9,9 +9,9 @@ use fltk::enums::Event;
 use fltk::prelude::*;
 use fltk::window::Window;
 
+use super::column::{PAD_X, PAD_Y};
 use super::display::Backend;
 use super::look::{Palette, col};
-use super::state::{PAD_X, PAD_Y};
 use super::text::{FONT, FONT_SIZE, TextBlock};
 use super::{CLIPBOARD_POLL, FOCUS_PATIENCE, FOCUS_POLL, Kept, clipboards, set_up};
 use crate::clipboard::Held;

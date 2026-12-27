@@ -2,12 +2,12 @@
 //! `Local State`, Firefox's `profiles.ini` and `$PATH`.
 
 use std::collections::{BTreeMap, HashSet};
-use std::ffi::{CString, OsString};
-use std::os::unix::ffi::OsStrExt;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::browsers::{BROWSERS, Kind};
 use crate::files::{OTHERS_MAX, read_regular, text};
+use crate::paths::{expand_user, self_exe, which};
 
 #[derive(Debug, Clone)]
 pub struct Target {
@@ -63,49 +63,6 @@ impl Targets {
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.0.iter().map(|t| t.id.as_str())
     }
-}
-
-pub fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/"))
-}
-
-/// `Path.expanduser()` for the `~` and `~/...` forms.
-pub fn expand_user(p: &str) -> PathBuf {
-    if p == "~" {
-        home()
-    } else if let Some(rest) = p.strip_prefix("~/") {
-        home().join(rest)
-    } else {
-        PathBuf::from(p)
-    }
-}
-
-fn is_executable(p: &Path) -> bool {
-    if !p.is_file() {
-        return false;
-    }
-    let Ok(c) = CString::new(p.as_os_str().as_bytes()) else {
-        return false;
-    };
-    // SAFETY: c is a valid NUL-terminated path.
-    unsafe { libc::access(c.as_ptr(), libc::X_OK) == 0 }
-}
-
-/// `shutil.which`, without the current-directory lookup for empty `$PATH`
-/// entries.
-pub fn which(cmd: &str) -> Option<PathBuf> {
-    if cmd.contains('/') {
-        let p = PathBuf::from(cmd);
-        return is_executable(&p).then_some(p);
-    }
-    let path = std::env::var_os("PATH").unwrap_or_else(|| "/bin:/usr/bin".into());
-    std::env::split_paths(&path)
-        .filter(|d| !d.as_os_str().is_empty())
-        .map(|d| d.join(cmd))
-        .find(|p| is_executable(p))
 }
 
 /// (display name, profile directory) pairs, from the `Local State` in the
@@ -272,10 +229,6 @@ const LOOPY: &[&str] = &[
     "kde-open",
     "kde-open5",
 ];
-
-pub fn self_exe() -> Option<PathBuf> {
-    std::env::current_exe().ok().and_then(|p| p.canonicalize().ok())
-}
 
 /// Returns (targets in discovery order, notes about browsers that were
 /// skipped).

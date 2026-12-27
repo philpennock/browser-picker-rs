@@ -6,7 +6,7 @@ use fltk::image::SharedImage;
 use fltk::prelude::*;
 
 use crate::browsers::ICON_SIZE;
-use crate::discover::expand_user;
+use crate::paths::expand_user;
 
 pub const ICON_BASES: &[&str] = &[
     "~/.local/share/icons",

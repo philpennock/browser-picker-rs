@@ -3,6 +3,8 @@
 //! booleans as `True`/`False`, commands as a POSIX shell would read them.
 //! `tests/golden/` pins the format.
 
+use std::ffi::OsString;
+
 use toml::Value;
 
 fn is_control(c: char) -> bool {
@@ -103,6 +105,11 @@ pub fn str_value(v: &Value) -> String {
         Value::Datetime(d) => d.to_string(),
         Value::Array(_) | Value::Table(_) => repr_value(v),
     }
+}
+
+/// Arguments as text, for messages and the log.
+pub fn lossy(args: &[OsString]) -> Vec<String> {
+    args.iter().map(|a| a.to_string_lossy().into_owned()).collect()
 }
 
 /// `shlex.quote`.

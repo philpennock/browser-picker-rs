@@ -2,15 +2,11 @@
 //! FLTK's connection. FLTK's own copying takes only valid UTF-8, and would
 //! need its event loop to keep running.
 
-use std::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
+use std::ffi::{CStr, c_int, c_long, c_uchar, c_ulong};
 use std::os::fd::RawFd;
 
 use super::TYPES;
-use crate::clipboard::x11::{SELECTION_NOTIFY, SelectionEvent};
-
-type D = *mut c_void;
-type Atom = c_ulong;
-type Window = c_ulong;
+use crate::x11::*;
 
 /// An `XSelectionRequestEvent`, padded to the size of an `XEvent`.
 #[repr(C)]
@@ -34,39 +30,6 @@ const SELECTION_REQUEST: c_int = 30;
 const XA_ATOM: Atom = 4;
 const XA_INTEGER: Atom = 19;
 
-#[link(name = "X11")]
-unsafe extern "C" {
-    fn XDefaultRootWindow(d: D) -> Window;
-    fn XCreateSimpleWindow(
-        d: D,
-        parent: Window,
-        x: c_int,
-        y: c_int,
-        w: c_uint,
-        h: c_uint,
-        border_width: c_uint,
-        border: c_ulong,
-        background: c_ulong,
-    ) -> Window;
-    fn XDestroyWindow(d: D, w: Window) -> c_int;
-    fn XInternAtom(d: D, name: *const c_char, only_if_exists: c_int) -> Atom;
-    fn XSetSelectionOwner(d: D, selection: Atom, w: Window, time: c_ulong) -> c_int;
-    fn XGetSelectionOwner(d: D, selection: Atom) -> Window;
-    fn XConnectionNumber(d: D) -> c_int;
-    fn XNextEvent(d: D, ev: *mut c_void) -> c_int;
-    fn XSendEvent(d: D, w: Window, propagate: c_int, mask: c_long, ev: *mut c_void) -> c_int;
-    fn XChangeProperty(
-        d: D,
-        w: Window,
-        property: Atom,
-        type_: Atom,
-        format: c_int,
-        mode: c_int,
-        data: *const c_uchar,
-        items: c_int,
-    ) -> c_int;
-}
-
 pub struct Owner {
     display: D,
     window: Window,
@@ -85,9 +48,9 @@ impl Owner {
         // SAFETY: plain Xlib calls on FLTK's live connection. FLTK ignores
         // events for windows it doesn't know.
         unsafe {
-            let atom = |name: &std::ffi::CStr| XInternAtom(display, name.as_ptr(), 0);
+            let atom = |name: &CStr| atom(display, name);
             let selection = atom(c"CLIPBOARD");
-            let window = XCreateSimpleWindow(display, XDefaultRootWindow(display), 0, 0, 1, 1, 0, 0, 0);
+            let window = hidden_window(display);
             XSetSelectionOwner(display, selection, window, time);
             if XGetSelectionOwner(display, selection) != window {
                 XDestroyWindow(display, window);

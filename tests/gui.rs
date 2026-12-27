@@ -587,7 +587,7 @@ fn ends(pid: u32) -> bool {
     while !common::command_line(pid).is_empty() {
         if Instant::now() > deadline {
             // SAFETY: a signal to a process this test started.
-            unsafe { libc_kill(pid as i32, 9) };
+            unsafe { libc::kill(pid as i32, libc::SIGKILL) };
             return false;
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -655,7 +655,7 @@ fn a_copy_ends_with_the_time_limit_or_the_display() {
     let f = Fixture::new();
     let holder = copy_in_background(&f, &x.display, UNMATCHED.as_ref());
     // SAFETY: the kernel's signal when time's up, to a process of this test.
-    unsafe { libc_kill(holder as i32, 14) };
+    unsafe { libc::kill(holder as i32, libc::SIGALRM) };
     assert!(ends(holder), "stayed when its time was up");
     let holder = copy_in_background(&f, &x.display, UNMATCHED.as_ref());
     drop(x);
@@ -824,7 +824,7 @@ impl Owner {
 
     fn signal(&self, sig: i32) {
         // SAFETY: a signal to a process this test started.
-        unsafe { libc_kill(self.0.id() as i32, sig) };
+        unsafe { libc::kill(self.0.id() as i32, sig) };
     }
 }
 
@@ -1216,7 +1216,7 @@ fn the_link_is_off_the_process_list_while_the_picker_waits() {
     assert_ne!(pid, p.child.id(), "the picker should be a detached child");
     let shown = cmdline(pid);
     // Kill the picker if the checks fail, so its window doesn't linger.
-    let kill = scopeguard(pid);
+    let kill = kill_when_dropped(pid);
     assert_eq!(shown, [common::BIN]);
     p.key("2");
     assert_eq!(
@@ -1231,20 +1231,15 @@ fn the_link_is_off_the_process_list_while_the_picker_waits() {
 }
 
 /// Kills `pid` when dropped.
-fn scopeguard(pid: u32) -> impl Drop {
+fn kill_when_dropped(pid: u32) -> impl Drop {
     struct Kill(u32);
     impl Drop for Kill {
         fn drop(&mut self) {
             // SAFETY: a signal to a process this test started.
-            unsafe { libc_kill(self.0 as i32, 9) };
+            unsafe { libc::kill(self.0 as i32, libc::SIGKILL) };
         }
     }
     Kill(pid)
-}
-
-unsafe extern "C" {
-    #[link_name = "kill"]
-    fn libc_kill(pid: i32, sig: i32) -> i32;
 }
 
 /// The colour of one pixel of the picker's client area, as `#rrggbb`.
@@ -1363,7 +1358,7 @@ fn the_picker_shows_when_a_rules_browser_fails() {
             c
         });
         let pid: u32 = xdotool(&d, &["getwindowpid", &p.window]).parse().unwrap();
-        let _kill = scopeguard(pid);
+        let _kill = kill_when_dropped(pid);
         assert_eq!(p.child.try_wait().unwrap().unwrap().code(), Some(0), "{end}");
         assert_eq!(cmdline(pid), [common::BIN], "{end}");
         let mut want = vec![format!("--profile-directory=Profile 1 -- {RULED_WORK}"); given_up];

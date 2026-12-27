@@ -18,8 +18,8 @@ use crate::discover::Targets;
 use crate::files::{read_any, read_regular, text};
 use crate::keys::Keys;
 use crate::lang::{self, Text};
-use crate::launch::config_path;
 use crate::order::resolve_hidden;
+use crate::paths::config_path;
 use crate::quote::{repr, repr_value, str_value};
 use crate::urlpattern::{UrlPattern, parse_host};
 
@@ -207,36 +207,86 @@ fn bad_regex(e: &regex::Error) -> String {
     }
 }
 
-fn parse_config(cfg: &mut Config, targets: &Targets) {
-    let path = cfg.path.clone();
+/// The setting `key`, which has to be one of `choices`. `default` if it's
+/// missing, or (with an error) if it's anything else.
+fn choice<T: Copy>(
+    data: &Table,
+    key: &str,
+    choices: [(&str, T); 3],
+    default: T,
+    errs: &mut Vec<String>,
+) -> T {
+    let Some(v) = data.get(key) else {
+        return default;
+    };
+    if let Some((_, found)) = choices.iter().find(|(name, _)| v.as_str() == Some(name)) {
+        return *found;
+    }
+    let [a, b, c] = choices.map(|(name, _)| name);
+    errs.push(format!(
+        "{key}: must be \"{a}\", \"{b}\" or \"{c}\", not {}",
+        repr_value(v)
+    ));
+    default
+}
+
+/// A string, or `Some(None)` if it's missing. `None` (with an error) for
+/// anything else.
+fn string(v: Option<&Value>, what: &str, errs: &mut Vec<String>) -> Option<Option<String>> {
+    match v {
+        None => Some(None),
+        Some(Value::String(s)) => Some(Some(s.clone())),
+        Some(_) => {
+            errs.push(format!("{what} must be a string"));
+            None
+        }
+    }
+}
+
+/// What `parse` makes of each of `items`. `None` (with an error) if there's
+/// one that it can't take.
+fn parse_all<T>(
+    items: &[String],
+    parse: impl Fn(&str) -> Result<T, String>,
+    what: &str,
+    errs: &mut Vec<String>,
+) -> Option<Vec<T>> {
+    let all: Result<Vec<T>, String> = items.iter().map(|s| parse(s)).collect();
+    all.map_err(|e| errs.push(format!("{what}: {e}"))).ok()
+}
+
+/// The file's contents, empty if there's no file, or what's wrong with it.
+fn read_table(path: &Path) -> Result<Table, String> {
     // `--config` can name a pipe on purpose: `--config <(...)`.
     let read = if path == config_path() {
         read_regular
     } else {
         read_any
     };
-    let text = match read(&path, RULES_MAX).and_then(text) {
+    let text = match read(path, RULES_MAX).and_then(text) {
         Ok(t) => t,
         // No config yet: every link goes to the picker.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
-        Err(e) => {
-            cfg.errors.push(format!("{}: {e}", path.display()));
-            return;
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Table::new()),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
     };
-    let data: Table = match text.parse() {
+    text.parse().map_err(|e: toml::de::Error| {
+        let at = e
+            .span()
+            .map(|s| {
+                let (l, c) = line_col(&text, s.start);
+                format!(" (at line {l}, column {c})")
+            })
+            .unwrap_or_default();
+        let msg = e.message().trim().replace('\n', " ");
+        format!("{}: {msg}{at}", path.display())
+    })
+}
+
+fn parse_config(cfg: &mut Config, targets: &Targets) {
+    let data = match read_table(&cfg.path) {
         Ok(d) => d,
         Err(e) => {
-            let e: toml::de::Error = e;
-            let at = e
-                .span()
-                .map(|s| {
-                    let (l, c) = line_col(&text, s.start);
-                    format!(" (at line {l}, column {c})")
-                })
-                .unwrap_or_default();
-            let msg = e.message().trim().replace('\n', " ");
-            cfg.errors.push(format!("{}: {msg}{at}", path.display()));
+            cfg.errors.push(e);
             return;
         }
     };
@@ -246,45 +296,29 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
         errs.push(format!("unknown top-level key {}", repr(&k)));
     }
 
-    let known = |tid: &str| targets.contains(tid);
-
     cfg.fallback = match data.get("fallback") {
         None => None,
         Some(Value::String(s)) if s == "ask" => None,
-        Some(Value::String(s)) if known(s) => Some(s.clone()),
+        Some(Value::String(s)) if targets.contains(s) => Some(s.clone()),
         Some(v) => {
             errs.push(format!("fallback: unknown target {}", repr_value(v)));
             None
         }
     };
 
-    cfg.unwrap = match data.get("unwrap") {
-        None => Unwrap::Match,
-        Some(Value::String(s)) if s == "off" => Unwrap::Off,
-        Some(Value::String(s)) if s == "match" => Unwrap::Match,
-        Some(Value::String(s)) if s == "open" => Unwrap::Open,
-        Some(v) => {
-            errs.push(format!(
-                "unwrap: must be \"off\", \"match\" or \"open\", not {}",
-                repr_value(v)
-            ));
-            Unwrap::Match
-        }
-    };
+    let choices = [
+        ("off", Unwrap::Off),
+        ("match", Unwrap::Match),
+        ("open", Unwrap::Open),
+    ];
+    cfg.unwrap = choice(&data, "unwrap", choices, Unwrap::Match, errs);
 
-    cfg.appearance = match data.get("appearance") {
-        None => Appearance::Auto,
-        Some(Value::String(s)) if s == "auto" => Appearance::Auto,
-        Some(Value::String(s)) if s == "light" => Appearance::Light,
-        Some(Value::String(s)) if s == "dark" => Appearance::Dark,
-        Some(v) => {
-            errs.push(format!(
-                "appearance: must be \"auto\", \"light\" or \"dark\", not {}",
-                repr_value(v)
-            ));
-            Appearance::Auto
-        }
-    };
+    let choices = [
+        ("auto", Appearance::Auto),
+        ("light", Appearance::Light),
+        ("dark", Appearance::Dark),
+    ];
+    cfg.appearance = choice(&data, "appearance", choices, Appearance::Auto, errs);
 
     cfg.language = match data.get("language") {
         None => None,
@@ -304,68 +338,23 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
 
     cfg.order = strlist(data.get("order"), "order", errs).unwrap_or_default();
     for t in &cfg.order {
-        if !crate::fnmatch::is_glob(t) && !known(t) {
+        if !crate::fnmatch::is_glob(t) && !targets.contains(t) {
             errs.push(format!("order: unknown target {}", repr(t)));
         }
     }
     cfg.hide = strlist(data.get("hide"), "hide", errs).unwrap_or_default();
     cfg.log = boolean(data.get("log"), "log", errs).unwrap_or(false);
 
-    let style = match data.get("style") {
-        None => Table::new(),
-        Some(Value::Table(t)) => t.clone(),
-        Some(_) => {
-            errs.push("style: expected a table".into());
-            Table::new()
-        }
-    };
-    for (sid, st) in style {
-        let Value::Table(st) = st else {
-            errs.push(format!("style.{sid}: expected a table"));
-            continue;
-        };
-        if !BROWSERS.iter().any(|b| b.key == sid) && !known(&sid) {
-            errs.push(format!("style: unknown target {}", repr(&sid)));
-        }
-        let where_ = format!("style.{}", repr(&sid));
-        for k in unknown_keys(&st, STYLE_KEYS) {
-            errs.push(format!("{where_}: unknown key {}", repr(&k)));
-        }
-        // Keep only usable values, in file order; report the rest.
-        let mut kept = Table::new();
-        for (k, v) in st {
-            let ok = match (k.as_str(), &v) {
-                ("key", Value::String(s)) => {
-                    let mut cs = s.chars();
-                    matches!((cs.next(), cs.next()), (Some(c), None) if c.is_alphabetic())
+    match data.get("style") {
+        None => {}
+        Some(Value::Table(styles)) => {
+            for (id, st) in styles {
+                if let Some(st) = parse_style(id, st, targets, errs) {
+                    cfg.style.push((id.clone(), st));
                 }
-                ("key", _) => false,
-                ("bg" | "fg", Value::String(s)) => {
-                    if colour::parse(s).is_none() {
-                        errs.push(format!("{where_}: {k}: unknown colour {}", repr(s)));
-                        continue;
-                    }
-                    true
-                }
-                ("label" | "icon", Value::String(_)) => true,
-                ("browser_icon", Value::Boolean(_)) => true,
-                ("bg" | "fg" | "label" | "icon", _) => {
-                    errs.push(format!("{where_}: {k} must be a string"));
-                    continue;
-                }
-                ("browser_icon", _) => {
-                    errs.push(format!("{where_}: browser_icon must be true or false"));
-                    continue;
-                }
-                _ => true, // unknown key, already reported
-            };
-            if ok {
-                kept.insert(k, v);
-            } else {
-                errs.push(format!("{where_}: key must be a single letter"));
             }
         }
-        cfg.style.push((sid, kept));
+        Some(_) => errs.push("style: expected a table".into()),
     }
 
     if let Some(v) = data.get("keys") {
@@ -378,153 +367,142 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
         cfg.keys = Keys::from_config(v, &letters, errs);
     }
 
-    let rules = match data.get("rules") {
-        None => vec![],
-        Some(Value::Array(a)) => a.clone(),
-        Some(_) => {
-            errs.push("rules: expected [[rules]] tables".into());
-            vec![]
-        }
-    };
-    for (i, r) in rules.iter().enumerate() {
-        let i = i + 1;
-        let Value::Table(r) = r else {
-            errs.push(format!("rule {i}: expected a table"));
-            continue;
-        };
-        let note = r.get("note").map(str_value).unwrap_or_default();
-        let where_ = if note.is_empty() {
-            format!("rule {i}")
-        } else {
-            format!("rule {i} ({note})")
-        };
-        for k in unknown_keys(r, RULE_KEYS) {
-            errs.push(format!("{where_}: unknown key {}", repr(&k)));
-        }
-        let url = strlist(r.get("url"), &format!("{where_} url"), errs);
-        let host = strlist(r.get("host"), &format!("{where_} host"), errs);
-        let rx_src = strlist(r.get("regex"), &format!("{where_} regex"), errs);
-        let (Some(url), Some(host), Some(rx_src)) = (url, host, rx_src) else {
-            continue;
-        };
-        let url = match url
-            .iter()
-            .map(|p| UrlPattern::parse(p))
-            .collect::<Result<Vec<_>, _>>()
-        {
-            Ok(url) => url,
-            Err(e) => {
-                errs.push(format!("{where_}: bad url pattern: {e}"));
-                continue;
+    match data.get("rules") {
+        None => {}
+        Some(Value::Array(rules)) => {
+            for (i, r) in rules.iter().enumerate() {
+                cfg.rules.extend(parse_rule(i + 1, r, targets, errs));
             }
-        };
-        let host = match host.iter().map(|p| parse_host(p)).collect::<Result<Vec<_>, _>>() {
-            Ok(host) => host,
-            Err(e) => {
-                errs.push(format!("{where_}: bad host pattern: {e}"));
-                continue;
-            }
-        };
-        let Some(cs) = boolean(r.get("case_sensitive"), &format!("{where_} case_sensitive"), errs) else {
-            continue;
-        };
-        let rx: Result<Vec<Regex>, _> = rx_src
-            .iter()
-            .map(|s| RegexBuilder::new(s).case_insensitive(!cs).build())
-            .collect();
-        let rx = match rx {
-            Ok(rx) => rx,
-            Err(e) => {
-                errs.push(format!("{where_}: bad regex: {}", bad_regex(&e)));
-                continue;
-            }
-        };
-        if url.is_empty() && host.is_empty() && rx.is_empty() {
-            errs.push(format!("{where_}: needs at least one of url, host, regex"));
-            continue;
         }
+        Some(_) => errs.push("rules: expected [[rules]] tables".into()),
+    }
+}
 
-        let (target, ask, suggest) = (r.get("target"), r.get("ask"), r.get("suggest"));
-        if target.is_none() == ask.is_none() {
-            errs.push(format!("{where_}: needs exactly one of target or ask"));
-            continue;
-        }
-        let target = match target {
-            None => None,
-            Some(Value::String(s)) => Some(s.clone()),
-            Some(_) => {
-                errs.push(format!("{where_}: target must be a string"));
-                continue;
+/// The usable values of the style for `id`, in file order. The rest are
+/// reported.
+fn parse_style(id: &str, v: &Value, targets: &Targets, errs: &mut Vec<String>) -> Option<Table> {
+    let Value::Table(st) = v else {
+        errs.push(format!("style.{id}: expected a table"));
+        return None;
+    };
+    if !BROWSERS.iter().any(|b| b.key == id) && !targets.contains(id) {
+        errs.push(format!("style: unknown target {}", repr(id)));
+    }
+    let where_ = format!("style.{}", repr(id));
+    for k in unknown_keys(st, STYLE_KEYS) {
+        errs.push(format!("{where_}: unknown key {}", repr(&k)));
+    }
+    let mut kept = Table::new();
+    for (k, v) in st {
+        let wrong = match (k.as_str(), v) {
+            ("bg" | "fg", Value::String(s)) => colour::parse(s)
+                .is_none()
+                .then(|| format!("{k}: unknown colour {}", repr(s))),
+            ("bg" | "fg" | "label" | "icon", v) => (!v.is_str()).then(|| format!("{k} must be a string")),
+            ("browser_icon", v) => (!v.is_bool()).then(|| format!("{k} must be true or false")),
+            ("key", v) => {
+                let mut cs = v.as_str().unwrap_or_default().chars();
+                let letter = matches!((cs.next(), cs.next()), (Some(c), None) if c.is_alphabetic());
+                (!letter).then(|| format!("{k} must be a single letter"))
             }
+            _ => None, // unknown key, already reported
         };
-        let ask_list = match ask {
-            None | Some(Value::Boolean(true)) => None, // offer every target
-            Some(Value::Boolean(false)) => {
+        match wrong {
+            Some(e) => errs.push(format!("{where_}: {e}")),
+            None => {
+                kept.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    Some(kept)
+}
+
+/// Rule number `n`. `None` (with an error) if there's a mistake in it.
+fn parse_rule(n: usize, v: &Value, targets: &Targets, errs: &mut Vec<String>) -> Option<Rule> {
+    let Value::Table(r) = v else {
+        errs.push(format!("rule {n}: expected a table"));
+        return None;
+    };
+    let note = r.get("note").map(str_value).unwrap_or_default();
+    let where_ = if note.is_empty() {
+        format!("rule {n}")
+    } else {
+        format!("rule {n} ({note})")
+    };
+    for k in unknown_keys(r, RULE_KEYS) {
+        errs.push(format!("{where_}: unknown key {}", repr(&k)));
+    }
+
+    // All three first, to report every one that isn't a list.
+    let [url, host, regex] =
+        ["url", "host", "regex"].map(|k| strlist(r.get(k), &format!("{where_} {k}"), errs));
+    let (url, host, regex) = (url?, host?, regex?);
+    let what = format!("{where_}: bad url pattern");
+    let url = parse_all(&url, UrlPattern::parse, &what, errs)?;
+    let what = format!("{where_}: bad host pattern");
+    let host = parse_all(&host, parse_host, &what, errs)?;
+    let case_sensitive = boolean(r.get("case_sensitive"), &format!("{where_} case_sensitive"), errs)?;
+    let build = |s: &str| {
+        let rx = RegexBuilder::new(s).case_insensitive(!case_sensitive).build();
+        rx.map_err(|e| bad_regex(&e))
+    };
+    let regex = parse_all(&regex, build, &format!("{where_}: bad regex"), errs)?;
+    if url.is_empty() && host.is_empty() && regex.is_empty() {
+        errs.push(format!("{where_}: needs at least one of url, host, regex"));
+        return None;
+    }
+
+    if r.contains_key("target") == r.contains_key("ask") {
+        errs.push(format!("{where_}: needs exactly one of target or ask"));
+        return None;
+    }
+    let target = string(r.get("target"), &format!("{where_}: target"), errs)?;
+    let ask = match r.get("ask") {
+        None | Some(Value::Boolean(true)) => None, // offer every target
+        v => {
+            let list = match v {
+                Some(Value::Boolean(_)) => vec![],
+                v => strlist(v, &format!("{where_} ask"), errs)?,
+            };
+            if list.is_empty() {
                 errs.push(format!(
                     "{where_}: ask must be true or a non-empty list of targets"
                 ));
-                continue;
+                return None;
             }
-            Some(v) => match strlist(Some(v), &format!("{where_} ask"), errs) {
-                None => continue,
-                Some(l) if l.is_empty() => {
-                    errs.push(format!(
-                        "{where_}: ask must be true or a non-empty list of targets"
-                    ));
-                    continue;
-                }
-                Some(l) => Some(l),
-            },
-        };
-        let suggest = match suggest {
-            None => None,
-            Some(Value::String(s)) => Some(s.clone()),
-            Some(_) => {
-                errs.push(format!("{where_}: suggest must be a string"));
-                continue;
-            }
-        };
-
-        let Some(bypass) = strlist(r.get("safety_bypass"), &format!("{where_} safety_bypass"), errs) else {
-            continue;
-        };
-        let safety_bypass: Result<Vec<Check>, &String> =
-            bypass.iter().map(|s| Check::parse(s).ok_or(s)).collect();
-        let safety_bypass = match safety_bypass {
-            Ok(kinds) => kinds,
-            Err(s) => {
-                let all = CHECKS.map(|(_, n)| n).join(", ");
-                errs.push(format!(
-                    "{where_}: safety_bypass: must be from {all}, not {}",
-                    repr(s)
-                ));
-                continue;
-            }
-        };
-
-        // An empty string is an unknown target, not "ask everything".
-        let names = target
-            .iter()
-            .chain(ask_list.iter().flatten())
-            .chain(suggest.iter());
-        let bad: Vec<String> = names.filter(|n| !known(n)).map(|n| repr(n)).collect();
-        if !bad.is_empty() {
-            errs.push(format!("{where_}: unknown target(s) {}", bad.join(", ")));
-            continue;
+            Some(list)
         }
-        cfg.rules.push(Rule {
-            n: i,
-            note,
-            url,
-            host,
-            regex: rx,
-            case_sensitive: cs,
-            target,
-            ask: ask_list,
-            suggest,
-            safety_bypass,
-        });
+    };
+    let suggest = string(r.get("suggest"), &format!("{where_}: suggest"), errs)?;
+
+    let bypass = strlist(r.get("safety_bypass"), &format!("{where_} safety_bypass"), errs)?;
+    let check = |s: &str| {
+        Check::parse(s).ok_or_else(|| {
+            let all = CHECKS.map(|(_, name)| name).join(", ");
+            format!("must be from {all}, not {}", repr(s))
+        })
+    };
+    let safety_bypass = parse_all(&bypass, check, &format!("{where_}: safety_bypass"), errs)?;
+
+    // An empty string is an unknown target, not "ask everything".
+    let names = target.iter().chain(ask.iter().flatten()).chain(&suggest);
+    let bad: Vec<String> = names.filter(|t| !targets.contains(t)).map(|t| repr(t)).collect();
+    if !bad.is_empty() {
+        errs.push(format!("{where_}: unknown target(s) {}", bad.join(", ")));
+        return None;
     }
+    Some(Rule {
+        n,
+        note,
+        url,
+        host,
+        regex,
+        case_sensitive,
+        target,
+        ask,
+        suggest,
+        safety_bypass,
+    })
 }
 
 #[cfg(test)]

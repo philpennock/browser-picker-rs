@@ -73,11 +73,17 @@ impl Asked {
     /// Why the links aren't to be opened until the user has seen what's wrong,
     /// if that's so. In English, for stderr and `--explain`.
     pub fn unsafe_unasked(&self) -> Option<&'static str> {
-        if !self.tricks.is_empty() {
-            Some("may be deceptive")
-        } else {
-            self.malformed.then_some("is malformed")
-        }
+        why_unsafe(!self.tricks.is_empty(), self.malformed)
+    }
+}
+
+/// What's wrong with a link that is deceptive or malformed, to go after "the
+/// link". `None` if it's neither.
+pub fn why_unsafe(deceptive: bool, malformed: bool) -> Option<&'static str> {
+    if deceptive {
+        Some("may be deceptive")
+    } else {
+        malformed.then_some("is malformed")
     }
 }
 

@@ -7,12 +7,14 @@
 //! what each key and click does; this file sets it up and runs it.
 //! `reading` only looks at the clipboards, for `--explain`.
 
+mod column;
 mod display;
 mod icons;
 mod keyboard;
 mod look;
 mod reading;
 mod rows;
+mod says;
 mod state;
 mod text;
 mod wl;
@@ -43,6 +45,7 @@ use crate::lang::{EN, Text};
 use crate::launch::TokenEnv;
 use crate::order::{picker_order, style_for};
 use crate::trace;
+pub use display::has_display;
 use display::{
     Backend, FOCUS_TRIES, init_display, x_display, x_event_time, x_key_code, x11_raise_and_focus,
     x11_set_on_top,
@@ -225,13 +228,15 @@ fn claim(backend: Backend, wl: &Wl, text: Vec<u8>) -> Option<Box<dyn Owner>> {
     )?))
 }
 
-/// Gives the window the size the state asks for, which can draw it at once:
-/// don't hold the state borrowed. On X11 it also moves up if it
-/// would now reach below the work area (`bottom`); under Wayland that's the
-/// compositor's business.
-fn fit(win: &mut Window, (w, h): (i32, i32), bottom: Option<i32>) {
+/// Gives the window the size the state asks for, and has it redrawn. On X11 it
+/// also moves up if it would now reach below the work area (`bottom`); under
+/// Wayland that's the compositor's business.
+fn refit(win: &mut Window, state: &RefCell<State>, bottom: Option<i32>) {
+    // Resizing can draw at once, which borrows the state too.
+    let (w, h) = state.borrow().size();
     let y = bottom.map_or(win.y(), |b| win.y().min((b - h).max(0)));
     win.resize(win.x(), y, w, h);
+    win.redraw();
 }
 
 /// Connects to the display and chooses the colours. The desktop is asked for
@@ -378,10 +383,8 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
                     w.redraw();
                 }
                 Outcome::Resize => {
-                    let size = st.size();
                     drop(st);
-                    fit(w, size, bottom);
-                    w.redraw();
+                    refit(w, &state, bottom);
                 }
                 Outcome::Cancel => {
                     drop(st);
@@ -422,10 +425,8 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
                         w.hide();
                     } else {
                         st.note_not_copied();
-                        let size = st.size();
                         drop(st);
-                        fit(w, size, bottom);
-                        w.redraw();
+                        refit(w, &state, bottom);
                     }
                 }
             }
@@ -504,9 +505,7 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
                 state.borrow_mut().compose();
             }
             if links || news {
-                let size = state.borrow().size();
-                fit(&mut win, size, bottom);
-                win.redraw();
+                refit(&mut win, &state, bottom);
             }
             let wait = if reader.busy() {
                 CLIPBOARD_POLL

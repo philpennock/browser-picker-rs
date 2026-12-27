@@ -37,21 +37,9 @@ static SERIAL_ARGS: Types<2> = Types([null(), &raw const wl_seat_interface]);
 static SURFACE_ARGS: Types<1> = Types([&raw const wl_surface_interface]);
 
 static ACTIVATION_REQUESTS: [WlMessage; 3] = [
-    WlMessage {
-        name: c"destroy".as_ptr(),
-        signature: c"".as_ptr(),
-        types: NONE.0.as_ptr(),
-    },
-    WlMessage {
-        name: c"get_activation_token".as_ptr(),
-        signature: c"n".as_ptr(),
-        types: TOKEN_NEW.0.as_ptr(),
-    },
-    WlMessage {
-        name: c"activate".as_ptr(),
-        signature: c"so".as_ptr(),
-        types: ACTIVATE_ARGS.0.as_ptr(),
-    },
+    message(c"destroy", c"", NONE.0.as_ptr()),
+    message(c"get_activation_token", c"n", TOKEN_NEW.0.as_ptr()),
+    message(c"activate", c"so", ACTIVATE_ARGS.0.as_ptr()),
 ];
 
 static ACTIVATION_INTERFACE: WlInterface = WlInterface {
@@ -64,38 +52,14 @@ static ACTIVATION_INTERFACE: WlInterface = WlInterface {
 };
 
 static TOKEN_REQUESTS: [WlMessage; 5] = [
-    WlMessage {
-        name: c"set_serial".as_ptr(),
-        signature: c"uo".as_ptr(),
-        types: SERIAL_ARGS.0.as_ptr(),
-    },
-    WlMessage {
-        name: c"set_app_id".as_ptr(),
-        signature: c"s".as_ptr(),
-        types: NONE.0.as_ptr(),
-    },
-    WlMessage {
-        name: c"set_surface".as_ptr(),
-        signature: c"o".as_ptr(),
-        types: SURFACE_ARGS.0.as_ptr(),
-    },
-    WlMessage {
-        name: c"commit".as_ptr(),
-        signature: c"".as_ptr(),
-        types: NONE.0.as_ptr(),
-    },
-    WlMessage {
-        name: c"destroy".as_ptr(),
-        signature: c"".as_ptr(),
-        types: NONE.0.as_ptr(),
-    },
+    message(c"set_serial", c"uo", SERIAL_ARGS.0.as_ptr()),
+    message(c"set_app_id", c"s", NONE.0.as_ptr()),
+    message(c"set_surface", c"o", SURFACE_ARGS.0.as_ptr()),
+    message(c"commit", c"", NONE.0.as_ptr()),
+    message(c"destroy", c"", NONE.0.as_ptr()),
 ];
 
-static TOKEN_EVENTS: [WlMessage; 1] = [WlMessage {
-    name: c"done".as_ptr(),
-    signature: c"s".as_ptr(),
-    types: NONE.0.as_ptr(),
-}];
+static TOKEN_EVENTS: [WlMessage; 1] = [message(c"done", c"s", NONE.0.as_ptr())];
 
 static TOKEN_INTERFACE: WlInterface = WlInterface {
     name: c"xdg_activation_token_v1".as_ptr(),

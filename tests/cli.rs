@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use common::{Fixture, rules_with};
 
-/// What every run that logs says on stderr (src/launch.rs).
+/// What every run that logs says on stderr (src/log.rs).
 const LOG_WARNING: &str = "browser-picker: warning: the decision log is on (log = true in rules.toml). \
 It records every link in full, with any tokens in them: turn it off once you're done debugging.\n";
 
@@ -86,8 +86,8 @@ fn hide_pattern_spares_mentioned_targets() {
             "vivaldi/Old Test [hidden]"
         ]
     );
-    // Banking is a rule's target in the fixture, so it stays; Social
-    // Social has a style and a rule; Old Test is mentioned nowhere.
+    // Banking is a rule's target in the fixture, so it stays; Social has
+    // a style and a rule; Old Test is mentioned nowhere.
 }
 
 #[test]

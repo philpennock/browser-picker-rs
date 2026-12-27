@@ -109,7 +109,15 @@ closes the picker as soon as it has drawn, for timing.
 ## Source layout
 
 ```
-src/main.rs        command line, --list, --explain, the main flow
+src/main.rs        the main flow, from a link to a browser
+src/cli.rs         the command line and --help
+src/explain.rs     --list and --explain
+src/install.rs     --install: the desktop entries, the default browser
+src/edit.rs        --edit
+src/launch.rs      starting the browser, and detaching from our caller
+src/argv.rs        hiding our command line, which has links in it
+src/log.rs         the decision log
+src/paths.rs       home and XDG directories, programs on $PATH
 src/browsers.rs    the browsers, link wrappers and other built-in tables
 src/discover.rs    targets from Local State, profiles.ini and $PATH
 src/config.rs      rules.toml loading and checking (collects every error)
@@ -129,15 +137,16 @@ src/lang.rs        which language to use, and what each has to say;
                    src/lang/ has one file for each
 src/order.rs       picker order, hiding, styles
 src/picker.rs      the window (with src/picker/, the only code that uses FLTK)
-src/picker/        its parts: state (what's shown, keys and clicks), look
-                   (palettes, desktop settings), display, icons, text,
-                   rows, wl (activation tokens), reading (the clipboards,
-                   for --explain)
+src/picker/        its parts: state (what's shown, keys and clicks), says
+                   (words about the keys), column (what's above the list)
+                   and rows (the list), look (palettes, desktop settings),
+                   keyboard, display, icons, text, wl (activation tokens),
+                   reading (the clipboards, for --explain)
 src/activation.rs  Wayland activation tokens and input serials, on FLTK's
                    connection
 src/wayland.rs     the libwayland calls that all of these use
+src/x11.rs         the Xlib calls, likewise
 src/dbus.rs        just enough D-Bus to read the desktop's appearance
-src/launch.rs      starting the browser, the log, --install, --edit
 src/schemes.rs     the link schemes: which are accepted, which registered
 src/urlpattern.rs  url patterns, split into scheme, host, port and path
 src/fnmatch.rs     shell-style globs, for each of those parts and more

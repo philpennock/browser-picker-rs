@@ -1,7 +1,7 @@
 //! What we use of libwayland-client, declared by hand, for `activation`,
 //! `clipboard` and `holder`. FLTK links the library already.
 
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{CStr, c_char, c_int, c_void};
 
 /// Any libwayland object, or the data a listener is given.
 pub type P = *mut c_void;
@@ -21,6 +21,19 @@ pub struct WlMessage {
     pub name: *const c_char,
     pub signature: *const c_char,
     pub types: *const *const WlInterface,
+}
+
+/// A request or event, for the tables of a protocol described by hand.
+pub const fn message(
+    name: &'static CStr,
+    signature: &'static CStr,
+    types: *const *const WlInterface,
+) -> WlMessage {
+    WlMessage {
+        name: name.as_ptr(),
+        signature: signature.as_ptr(),
+        types,
+    }
 }
 
 // SAFETY: immutable tables of pointers to other statics, as libwayland
