@@ -1,13 +1,12 @@
 //! Text in the picker: fonts, wrapping, and links without their secrets.
 
-use std::ops::Range;
-
 use fltk::draw;
 use fltk::enums::Font;
 
 use super::look::col;
 use crate::cleanup::invisible;
 use crate::colour::Rgb;
+use crate::deception::user_info;
 use crate::quote::printable;
 
 pub const FONT: Font = Font::Helvetica;
@@ -33,31 +32,17 @@ pub fn short(s: &str, n: usize) -> String {
 /// screen or in a screenshot. `None` if there's nothing to hide.
 ///
 /// Works on the link as written, not a parsed copy, so that what's odd about
-/// it still shows. It reads it as a browser would, though: `\` is a slash,
-/// and slashes after the scheme are optional (`https:\\me:pw@host/`).
+/// it still shows.
 pub fn hide_secrets(link: &[u8]) -> Option<Vec<u8>> {
     let mut out = link.to_vec();
     if let Some(cut) = link.iter().position(|b| b"?#".contains(b)) {
         out.truncate(cut + 1);
         out.extend("…".as_bytes());
     }
-    let find = |r: Range<usize>, set: &[u8]| link[r].iter().position(|b| set.contains(b));
-    if let Some(colon) = find(0..link.len(), b":") {
-        let scheme = &link[link.iter().take_while(|&&b| b <= b' ').count()..colon];
-        let slashes = link[colon + 1..]
-            .iter()
-            .take_while(|b| b"/\\\t\r\n".contains(b))
-            .count();
-        let start = colon + 1 + slashes;
-        let end = find(start..link.len(), b"/\\?#").map_or(link.len(), |i| start + i);
-        // Only http(s) links have user information: a file's path may well
-        // hold a colon and an `@`.
-        if (scheme.eq_ignore_ascii_case(b"http") || scheme.eq_ignore_ascii_case(b"https"))
-            && let Some(at) = link[start..end].iter().rposition(|&b| b == b'@')
-            && let Some(pw) = find(start..start + at, b":")
-        {
-            out.splice(start + pw + 1..start + at, "…".bytes());
-        }
+    if let Some(info) = user_info(link)
+        && let Some(colon) = link[info.clone()].iter().position(|&b| b == b':')
+    {
+        out.splice(info.start + colon + 1..info.end, "…".bytes());
     }
     (out != link).then_some(out)
 }

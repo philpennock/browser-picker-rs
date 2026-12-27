@@ -18,6 +18,7 @@ pub enum Command {
     CleanUp,
     LookCloser,
     OpenAsIs,
+    LiftCover,
     ReadClipboard,
     SwitchClipboard,
     Open,
@@ -29,12 +30,13 @@ pub enum Command {
 /// Each command, in the order declared: its name in the config, its default
 /// key, and the name of the key that always does it, whatever the config
 /// says. (The picker handles that kind itself.)
-const COMMANDS: [(Command, &str, Option<&str>, Option<KeyName>); 11] = [
+const COMMANDS: [(Command, &str, Option<&str>, Option<KeyName>); 12] = [
     (Command::Copy, "copy", Some("ctrl+c"), None),
     (Command::ShowLink, "show_link", Some("ctrl+l"), None),
     (Command::CleanUp, "clean_up", Some("ctrl+k"), None),
     (Command::LookCloser, "look_closer", Some("ctrl+i"), None),
     (Command::OpenAsIs, "open_as_is", Some("ctrl+enter"), None),
+    (Command::LiftCover, "lift_cover", Some("f8"), None),
     (Command::ReadClipboard, "read_clipboard", Some("ctrl+v"), None),
     (Command::SwitchClipboard, "switch_clipboard", Some("ctrl+p"), None),
     (Command::Open, "open", None, Some(KeyName::Enter)),
@@ -252,9 +254,9 @@ fn check(
     set: &[(Command, Vec<Chord>)],
 ) -> Result<(), String> {
     let modified = c.ctrl || c.alt;
-    if cmd == Command::OpenAsIs && !modified {
-        // Habit mustn't open a malformed link.
-        return Err("this one needs ctrl+ or alt+".into());
+    if matches!(cmd, Command::OpenAsIs | Command::LiftCover) && !modified && !matches!(c.base, Base::F(_)) {
+        // Habit mustn't open a malformed or deceptive link.
+        return Err("this one needs ctrl+ or alt+, or a function key".into());
     }
     if let (Base::Letter(l), false) = (c.base, modified)
         && letters.contains(&l.to_string())
@@ -387,8 +389,16 @@ mod tests {
                 "keys.copy: 'shift+w': a profile has that letter as its key, under style",
             ),
             (
-                "open_as_is = 'shift+f5'",
-                "keys.open_as_is: 'shift+f5': this one needs ctrl+ or alt+",
+                "open_as_is = 'shift+left'",
+                "keys.open_as_is: 'shift+left': this one needs ctrl+ or alt+, or a function key",
+            ),
+            (
+                "lift_cover = 'u'",
+                "keys.lift_cover: 'u': this one needs ctrl+ or alt+, or a function key",
+            ),
+            (
+                "lift_cover = 'f9'\nopen_as_is = 'f9'",
+                "keys.open_as_is: 'f9': keys.lift_cover has that key too",
             ),
             (
                 "show_link = 'f2'\ncopy = 'f2'",
@@ -401,6 +411,8 @@ mod tests {
             assert_eq!(does(&k, "ctrl+c"), Some(Command::Copy), "{toml}");
             assert_eq!(does(&k, "ctrl+enter"), Some(Command::OpenAsIs), "{toml}");
         }
+        // One key is enough for these, for those who can't press two.
+        assert!(keys("open_as_is = 'f9'\nlift_cover = 'f7'").1.is_empty());
         // With Ctrl it's not the profile's.
         assert!(keys("copy = 'ctrl+w'").1.is_empty());
     }

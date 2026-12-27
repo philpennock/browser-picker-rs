@@ -2,13 +2,14 @@
 //! same after a number. Each letter is one character with its marks in it
 //! (NFC), which fonts draw better than separate marks.
 
-use super::{Entry, KeyName, Place, Text, Why};
+use super::{Entry, KeyName, Place, Text, Why, code};
 use crate::cleanup::{Fix, Problem};
+use crate::deception::{Alphabet, Sign};
 use crate::matching::Reason;
 
 pub static VI: Text = Text {
     code: "vi",
-    letters: "ăĐđơưạảấầẩẫậắằặẻẽếềểệỉịọỏốồổỗộớờỞởợụủừửữự",
+    letters: "ăĐđơưạảấầẩẫậắằặẻẽếềểệỉịọỏốồổỗộớờỞởợụủứừửữự",
 
     comma: ", ",
     and: " và ",
@@ -126,6 +127,44 @@ pub static VI: Text = Text {
         Place::Query => "trong phần truy vấn",
         Place::Fragment => "trong phần phân đoạn",
     },
+
+    goes_to: |host| format!("Cảnh báo: liên kết này dẫn đến {host}."),
+    sign: |s| match s {
+        Sign::UserName(Some(name)) => format!("“{name}” chỉ là tên người dùng, không phải trang web."),
+        Sign::UserName(None) => "Phần đứng trước @ là mật khẩu, không phải trang web.".into(),
+        Sign::Mixed(c, Some(Alphabet::Cyrillic)) => format!(
+            "“{c}” ({u}) là chữ cái Kirin nằm giữa các chữ cái khác.",
+            u = code(*c)
+        ),
+        Sign::Mixed(c, Some(Alphabet::Greek)) => format!(
+            "“{c}” ({u}) là chữ cái Hy Lạp nằm giữa các chữ cái khác.",
+            u = code(*c)
+        ),
+        Sign::Mixed(c, None) => format!(
+            "“{c}” ({u}) thuộc bảng chữ cái khác với các chữ cái xung quanh.",
+            u = code(*c)
+        ),
+        Sign::AllAlike(part, Alphabet::Cyrillic) => {
+            format!("“{part}” chỉ gồm các chữ cái Kirin trông giống chữ Latinh.")
+        }
+        Sign::AllAlike(part, Alphabet::Greek) => {
+            format!("“{part}” chỉ gồm các chữ cái Hy Lạp trông giống chữ Latinh.")
+        }
+        Sign::Mark(c) => format!(
+            "“{c}” ({u}) không phải là dấu câu mà nó trông giống.",
+            u = code(*c)
+        ),
+    },
+    lift_cover: "Mở nắp an toàn",
+    shut_cover: "Đóng nắp an toàn",
+    open_in: |browser| format!("Mở bằng {browser}"),
+    cover_shut: |key| match key {
+        Some(k) => format!("Chưa mở: trước hết hãy mở nắp an toàn ({k})."),
+        None => "Chưa mở: trước hết hãy dùng nút để mở nắp an toàn.".into(),
+    },
+    cover_lifted: "Nắp an toàn đang mở. Liên kết vẫn chưa được mở.",
+    to_lift: "mở nắp an toàn",
+    to_shut: "đóng nắp an toàn",
 
     clipboard: "Bộ nhớ tạm",
     primary: "Vùng chọn chính",

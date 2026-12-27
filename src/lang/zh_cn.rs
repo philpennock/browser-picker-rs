@@ -7,18 +7,19 @@
 //!   note and the `/` between keys. A space goes between Chinese and Latin
 //!   letters or digits, as GNOME and KDE have it.
 
-use super::{Entry, KeyName, Place, Text, Why};
+use super::{Entry, KeyName, Place, Text, Why, code};
 use crate::cleanup::{Fix, Problem};
+use crate::deception::{Alphabet, Sign};
 use crate::matching::Reason;
 
 pub static ZH_CN: Text = Text {
     code: "zh_CN",
-    letters: "、。一上下不与丢个中为主了于些仅仍他以们件任会似但位何使供保借共关其内再写况出击列则删到\
-              制剪加动勾包匹区即原去参取变口另可右同后含启告和响哪器回因在地址处复多失头始字存它完容密\
-              将尚就尾左已带常并序应度开式得忽情成或打找折拒择持按换接控推提撤支收改效数整文新方无时是\
-              显替有未末本机来板查标样格桌次正此段母求没法浏消添清源滚点然片现理用留略的省看知确示种程\
-              空窗立站符类粘绝编缩网置能节荐藏行表被要见规览警认记许识询该详请读贴跟踪辑过返还这进退选\
-              通配里重钮链销长闭问限除隐需面页项题首默，：",
+    letters: "、。一丁上下不与丢个中为主了于些仅仍他以们件任会似但位何使供保借先全共关其内再写况出击列则删到制\
+              前剪加动勾包匹区即原去参取变口另只可右号合同名后向含启告和响哪器回因在地址处复多失头始字存它安完\
+              实容密将尔尚就尾属左已希带常并序应度开式形得忽情成或户打找折拉拒择持指按换接控推提撤支收改效数整\
+              文新方无时是显替有未末本机来板查标样格桌次正此段母求没法浏消混添清源滚点然片现理用由留略的盖省看\
+              知码确示种程空窗立站符类粘组绝编缩网置能腊节荐藏行表被西要见规览警认记许识询该详请读贴跟踪辑过返\
+              还这进退选通那部配里重钮链销长闭问际限除隐需面页项题首默，：",
 
     comma: "、",
     and: "、",
@@ -134,6 +135,32 @@ pub static ZH_CN: Text = Text {
         Place::Query => "查询参数",
         Place::Fragment => "片段标识",
     },
+
+    goes_to: |host| format!("警告：此链接实际指向 {host}。"),
+    sign: |s| match s {
+        Sign::UserName(Some(name)) => format!("“{name}”只是用户名，不是网站。"),
+        Sign::UserName(None) => "@ 前面的是密码，不是网站。".into(),
+        Sign::Mixed(c, Some(Alphabet::Cyrillic)) => {
+            format!("“{c}”({u}) 是混在其他字母中的西里尔字母。", u = code(*c))
+        }
+        Sign::Mixed(c, Some(Alphabet::Greek)) => {
+            format!("“{c}”({u}) 是混在其他字母中的希腊字母。", u = code(*c))
+        }
+        Sign::Mixed(c, None) => format!("“{c}”({u}) 与前后的字母不属于同一种字母表。", u = code(*c)),
+        Sign::AllAlike(part, Alphabet::Cyrillic) => format!("“{part}”全部由形似拉丁字母的西里尔字母组成。"),
+        Sign::AllAlike(part, Alphabet::Greek) => format!("“{part}”全部由形似拉丁字母的希腊字母组成。"),
+        Sign::Mark(c) => format!("“{c}”({u}) 并不是它看上去的那个标点符号。", u = code(*c)),
+    },
+    lift_cover: "打开安全盖",
+    shut_cover: "合上安全盖",
+    open_in: |browser| format!("用 {browser} 打开"),
+    cover_shut: |key| match key {
+        Some(k) => format!("尚未打开：请先打开安全盖 ({k})。"),
+        None => "尚未打开：请先用按钮打开安全盖。".into(),
+    },
+    cover_lifted: "安全盖已打开。链接尚未打开。",
+    to_lift: "打开安全盖",
+    to_shut: "合上安全盖",
 
     clipboard: "剪贴板",
     primary: "主选区",

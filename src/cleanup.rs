@@ -7,7 +7,7 @@
 //! instance of one problem. A clean-up drops or rewrites the tokens of its
 //! problem and copies the rest, so clean-ups can't disturb each other.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::ops::Range;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
@@ -225,11 +225,11 @@ fn scan(link: &[u8]) -> Vec<(Option<Problem>, Range<usize>)> {
     out
 }
 
-/// Whether any of `links` is malformed, as `Cleaner::needs_confirming` has
-/// it: then even a rule doesn't open them without asking.
-pub fn malformed(links: &[OsString]) -> bool {
+/// Whether `link` is malformed, as `Cleaner::needs_confirming` has it: then
+/// even a rule doesn't open it without asking, unless it bypasses that.
+pub fn malformed(link: &OsStr) -> bool {
     let bad = |(kind, _): &(Option<Problem>, _)| kind.is_some_and(Problem::serious);
-    links.iter().any(|l| scan(l.as_bytes()).iter().any(bad))
+    scan(link.as_bytes()).iter().any(bad)
 }
 
 /// As a browser would see it, so despite a line break in its middle, say.
@@ -672,7 +672,7 @@ mod tests {
     fn only_malformed_links_need_confirming() {
         let needs = |l: &[u8]| {
             let c = cleaner(&[l]);
-            assert_eq!(malformed(c.links()), c.needs_confirming());
+            assert_eq!(c.links().iter().any(|l| malformed(l)), c.needs_confirming());
             c.needs_confirming()
         };
         assert!(needs(b"https://example.org/\xe9"));

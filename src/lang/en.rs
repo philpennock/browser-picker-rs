@@ -1,7 +1,8 @@
 //! English: what the others are translated from.
 
-use super::{Entry, KeyName, Place, Text, Why, count};
+use super::{Entry, KeyName, Place, Text, Why, code, count};
 use crate::cleanup::{Fix, Problem};
+use crate::deception::{Alphabet, Sign};
 use crate::matching::Reason;
 
 pub static EN: Text = Text {
@@ -129,6 +130,42 @@ pub static EN: Text = Text {
         Place::Query => "the query",
         Place::Fragment => "the fragment",
     },
+
+    goes_to: |host| format!("Warning: this link goes to {host}."),
+    sign: |s| match s {
+        Sign::UserName(Some(name)) => format!("“{name}” is only a user name, not the site."),
+        Sign::UserName(None) => "What's in front of the @ is a password, not the site.".into(),
+        Sign::Mixed(c, Some(Alphabet::Cyrillic)) => {
+            format!("“{c}” ({u}) is a Cyrillic letter among others.", u = code(*c))
+        }
+        Sign::Mixed(c, Some(Alphabet::Greek)) => {
+            format!("“{c}” ({u}) is a Greek letter among others.", u = code(*c))
+        }
+        Sign::Mixed(c, None) => format!(
+            "“{c}” ({u}) is from another alphabet than the letters around it.",
+            u = code(*c)
+        ),
+        Sign::AllAlike(part, Alphabet::Cyrillic) => {
+            format!("“{part}” is all Cyrillic letters that look like Latin ones.")
+        }
+        Sign::AllAlike(part, Alphabet::Greek) => {
+            format!("“{part}” is all Greek letters that look like Latin ones.")
+        }
+        Sign::Mark(c) => format!(
+            "“{c}” ({u}) isn't the punctuation mark it looks like.",
+            u = code(*c)
+        ),
+    },
+    lift_cover: "Lift the safety cover",
+    shut_cover: "Shut the safety cover",
+    open_in: |browser| format!("Open in {browser}"),
+    cover_shut: |key| match key {
+        Some(k) => format!("Not opened: first lift the safety cover ({k})."),
+        None => "Not opened: first lift the safety cover, with the button.".into(),
+    },
+    cover_lifted: "The safety cover is lifted. Nothing has been opened yet.",
+    to_lift: "lift the safety cover",
+    to_shut: "shut the safety cover",
 
     clipboard: "Clipboard",
     primary: "Primary",

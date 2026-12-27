@@ -333,7 +333,21 @@ down = "W"
 show_link = "f2"
 look_closer = ["f3", "f2"]
 open_as_is = "o"
+lift_cover = "shift+l"
 clean_up = "ctrl+c"
+"#
+        .into(),
+        // Only the last is right.
+        r#"
+safety_bypass = "user-name"
+[[rules]]
+host = "j.example"
+target = "vivaldi/Work"
+safety_bypass = "typos"
+[[rules]]
+host = "k.example"
+target = "vivaldi/Personal"
+safety_bypass = ["user-name", "lookalikes", "malformed"]
 "#
         .into(),
     ];

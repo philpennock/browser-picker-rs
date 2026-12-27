@@ -642,7 +642,8 @@ config: $ROOT/home/.config/browser-picker/rules.toml
   config error: keys.copy: 'ctrl+space': that key's use is fixed
   config error: keys.down: 'W': a profile has that letter as its key, under style
   config error: keys.look_closer: 'f2': keys.show_link has that key too
-  config error: keys.open_as_is: 'o': this one needs ctrl+ or alt+
+  config error: keys.open_as_is: 'o': this one needs ctrl+ or alt+, or a function key
+  config error: keys.lift_cover: 'shift+l': this one needs ctrl+ or alt+, or a function key
 targets:
   'vivaldi/Personal'               vivaldi --profile-directory=Default
   'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
@@ -662,7 +663,8 @@ config error: keys: unknown action 'cpoy'
 config error: keys.copy: 'ctrl+space': that key's use is fixed
 config error: keys.down: 'W': a profile has that letter as its key, under style
 config error: keys.look_closer: 'f2': keys.show_link has that key too
-config error: keys.open_as_is: 'o': this one needs ctrl+ or alt+
+config error: keys.open_as_is: 'o': this one needs ctrl+ or alt+, or a function key
+config error: keys.lift_cover: 'shift+l': this one needs ctrl+ or alt+, or a function key
 
 url:        https://example.org/
 normalised: https://example.org/
@@ -678,4 +680,44 @@ url:        https://k.example/
 normalised: https://k.example/
 decision:   no rule matched
 action:     ask
+
+### bad config 16
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: unknown top-level key 'safety_bypass'
+  config error: rule 1: safety_bypass: must be from user-name, lookalikes, malformed, not 'typos'
+targets:
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+  skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: unknown top-level key 'safety_bypass'
+config error: rule 1: safety_bypass: must be from user-name, lookalikes, malformed, not 'typos'
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   rule 2
+bypassed:   user-name, lookalikes, malformed (safety_bypass, on that rule)
+action:     open in 'vivaldi/Personal'
+command:    vivaldi --profile-directory=Default -- https://k.example/
+note:       config has errors, so the picker would be shown instead
 

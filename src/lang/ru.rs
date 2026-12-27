@@ -1,8 +1,9 @@
 //! Russian. Buttons and keys are infinitives; sentences use the polite
 //! imperative without "вы" ("скопируйте", "нажмите").
 
-use super::{Entry, KeyName, Place, Text, Why, count_in_three as count};
+use super::{Entry, KeyName, Place, Text, Why, code, count_in_three as count};
 use crate::cleanup::{Fix, Problem};
+use crate::deception::{Alphabet, Sign};
 use crate::matching::Reason;
 
 pub static RU: Text = Text {
@@ -147,6 +148,42 @@ pub static RU: Text = Text {
         Place::Query => "в запросе",
         Place::Fragment => "во фрагменте",
     },
+
+    goes_to: |host| format!("Внимание: эта ссылка ведёт на {host}."),
+    sign: |s| match s {
+        Sign::UserName(Some(name)) => format!("«{name}» — это только имя пользователя, а не сайт."),
+        Sign::UserName(None) => "Перед @ стоит пароль, а не сайт.".into(),
+        Sign::Mixed(c, Some(Alphabet::Cyrillic)) => {
+            format!("«{c}» ({u}) — буква кириллицы среди других букв.", u = code(*c))
+        }
+        Sign::Mixed(c, Some(Alphabet::Greek)) => {
+            format!("«{c}» ({u}) — греческая буква среди других букв.", u = code(*c))
+        }
+        Sign::Mixed(c, None) => format!(
+            "«{c}» ({u}) — буква не из того алфавита, что соседние.",
+            u = code(*c)
+        ),
+        Sign::AllAlike(part, Alphabet::Cyrillic) => {
+            format!("«{part}» состоит только из букв кириллицы, похожих на латинские.")
+        }
+        Sign::AllAlike(part, Alphabet::Greek) => {
+            format!("«{part}» состоит только из греческих букв, похожих на латинские.")
+        }
+        Sign::Mark(c) => format!(
+            "«{c}» ({u}) — не тот знак препинания, на который похож.",
+            u = code(*c)
+        ),
+    },
+    lift_cover: "Поднять защитную крышку",
+    shut_cover: "Закрыть защитную крышку",
+    open_in: |browser| format!("Открыть в {browser}"),
+    cover_shut: |key| match key {
+        Some(k) => format!("Не открыто: сначала поднимите защитную крышку ({k})."),
+        None => "Не открыто: сначала поднимите защитную крышку с помощью кнопки.".into(),
+    },
+    cover_lifted: "Защитная крышка поднята. Ссылка ещё не открыта.",
+    to_lift: "поднять защитную крышку",
+    to_shut: "закрыть защитную крышку",
 
     clipboard: "Буфер обмена",
     primary: "Выделенный текст",

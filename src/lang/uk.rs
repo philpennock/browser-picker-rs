@@ -1,8 +1,9 @@
 //! Ukrainian. Buttons and keys are infinitives; sentences use the polite
 //! imperative without "ви" ("скопіюйте", "натисніть").
 
-use super::{Entry, KeyName, Place, Text, Why, count_in_three as count};
+use super::{Entry, KeyName, Place, Text, Why, code, count_in_three as count};
 use crate::cleanup::{Fix, Problem};
+use crate::deception::{Alphabet, Sign};
 use crate::matching::Reason;
 
 pub static UK: Text = Text {
@@ -137,6 +138,39 @@ pub static UK: Text = Text {
         Place::Query => "у запиті",
         Place::Fragment => "у фрагменті",
     },
+
+    goes_to: |host| format!("Увага: це посилання веде на {host}."),
+    sign: |s| match s {
+        Sign::UserName(Some(name)) => format!("«{name}» — це лише ім'я користувача, а не сайт."),
+        Sign::UserName(None) => "Перед @ стоїть пароль, а не сайт.".into(),
+        Sign::Mixed(c, Some(Alphabet::Cyrillic)) => {
+            format!("«{c}» ({u}) — літера кирилиці серед інших літер.", u = code(*c))
+        }
+        Sign::Mixed(c, Some(Alphabet::Greek)) => {
+            format!("«{c}» ({u}) — грецька літера серед інших літер.", u = code(*c))
+        }
+        Sign::Mixed(c, None) => format!("«{c}» ({u}) — літера не з тієї абетки, що сусідні.", u = code(*c)),
+        Sign::AllAlike(part, Alphabet::Cyrillic) => {
+            format!("«{part}» складається лише з літер кирилиці, схожих на латинські.")
+        }
+        Sign::AllAlike(part, Alphabet::Greek) => {
+            format!("«{part}» складається лише з грецьких літер, схожих на латинські.")
+        }
+        Sign::Mark(c) => format!(
+            "«{c}» ({u}) — не той розділовий знак, на який схожий.",
+            u = code(*c)
+        ),
+    },
+    lift_cover: "Підняти захисну кришку",
+    shut_cover: "Закрити захисну кришку",
+    open_in: |browser| format!("Відкрити у {browser}"),
+    cover_shut: |key| match key {
+        Some(k) => format!("Не відкрито: спочатку підніміть захисну кришку ({k})."),
+        None => "Не відкрито: спочатку підніміть захисну кришку за допомогою кнопки.".into(),
+    },
+    cover_lifted: "Захисну кришку піднято. Посилання ще не відкрито.",
+    to_lift: "підняти захисну кришку",
+    to_shut: "закрити захисну кришку",
 
     clipboard: "Буфер обміну",
     primary: "Виділений текст",

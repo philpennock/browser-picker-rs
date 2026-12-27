@@ -2,8 +2,9 @@
 //! differ, as most speakers are there, but the word both use where there is
 //! one. Imperatives without "você" ("copie", "pressione").
 
-use super::{Entry, KeyName, Place, Text, Why, count};
+use super::{Entry, KeyName, Place, Text, Why, code, count};
 use crate::cleanup::{Fix, Problem};
+use crate::deception::{Alphabet, Sign};
 use crate::matching::Reason;
 
 pub static PT: Text = Text {
@@ -134,6 +135,44 @@ pub static PT: Text = Text {
         Place::Query => "na consulta",
         Place::Fragment => "no fragmento",
     },
+
+    goes_to: |host| format!("Atenção: este link leva a {host}."),
+    sign: |s| match s {
+        Sign::UserName(Some(name)) => format!("“{name}” é só um nome de usuário, não o site."),
+        Sign::UserName(None) => "O que vem antes do @ é uma senha, não o site.".into(),
+        Sign::Mixed(c, Some(Alphabet::Cyrillic)) => format!(
+            "“{c}” ({u}) é uma letra cirílica entre outras que não são.",
+            u = code(*c)
+        ),
+        Sign::Mixed(c, Some(Alphabet::Greek)) => format!(
+            "“{c}” ({u}) é uma letra grega entre outras que não são.",
+            u = code(*c)
+        ),
+        Sign::Mixed(c, None) => format!(
+            "“{c}” ({u}) é de um alfabeto diferente do das letras ao redor.",
+            u = code(*c)
+        ),
+        Sign::AllAlike(part, Alphabet::Cyrillic) => {
+            format!("“{part}” só tem letras cirílicas que parecem latinas.")
+        }
+        Sign::AllAlike(part, Alphabet::Greek) => {
+            format!("“{part}” só tem letras gregas que parecem latinas.")
+        }
+        Sign::Mark(c) => format!(
+            "“{c}” ({u}) não é o sinal de pontuação que parece ser.",
+            u = code(*c)
+        ),
+    },
+    lift_cover: "Levantar a tampa de segurança",
+    shut_cover: "Fechar a tampa de segurança",
+    open_in: |browser| format!("Abrir em {browser}"),
+    cover_shut: |key| match key {
+        Some(k) => format!("Não aberto: levante antes a tampa de segurança ({k})."),
+        None => "Não aberto: levante antes a tampa de segurança com o botão.".into(),
+    },
+    cover_lifted: "A tampa de segurança está levantada. Nada foi aberto ainda.",
+    to_lift: "levantar a tampa de segurança",
+    to_shut: "fechar a tampa de segurança",
 
     clipboard: "Área de transferência",
     primary: "Seleção primária",

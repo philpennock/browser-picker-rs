@@ -1,7 +1,8 @@
 //! Dutch. Without "je" or "u": instructions are plain imperatives.
 
-use super::{Entry, KeyName, Place, Text, Why, count};
+use super::{Entry, KeyName, Place, Text, Why, code, count};
 use crate::cleanup::{Fix, Problem};
+use crate::deception::{Alphabet, Sign};
 use crate::matching::Reason;
 
 pub static NL: Text = Text {
@@ -138,6 +139,43 @@ pub static NL: Text = Text {
         Place::Query => "de query",
         Place::Fragment => "het fragment",
     },
+
+    goes_to: |host| format!("Let op: deze link gaat naar {host}."),
+    sign: |s| match s {
+        Sign::UserName(Some(name)) => format!("“{name}” is maar een gebruikersnaam, niet de site."),
+        Sign::UserName(None) => "Wat voor de @ staat is een wachtwoord, niet de site.".into(),
+        Sign::Mixed(c, Some(Alphabet::Cyrillic)) => format!(
+            "“{c}” ({u}) is een cyrillische letter tussen andere.",
+            u = code(*c)
+        ),
+        Sign::Mixed(c, Some(Alphabet::Greek)) => {
+            format!("“{c}” ({u}) is een Griekse letter tussen andere.", u = code(*c))
+        }
+        Sign::Mixed(c, None) => format!(
+            "“{c}” ({u}) komt uit een ander alfabet dan de letters eromheen.",
+            u = code(*c)
+        ),
+        Sign::AllAlike(part, Alphabet::Cyrillic) => {
+            format!("“{part}” bestaat uit cyrillische letters die op Latijnse lijken.")
+        }
+        Sign::AllAlike(part, Alphabet::Greek) => {
+            format!("“{part}” bestaat uit Griekse letters die op Latijnse lijken.")
+        }
+        Sign::Mark(c) => format!(
+            "“{c}” ({u}) is niet het leesteken waar het op lijkt.",
+            u = code(*c)
+        ),
+    },
+    lift_cover: "Veiligheidsklep openen",
+    shut_cover: "Veiligheidsklep sluiten",
+    open_in: |browser| format!("Openen in {browser}"),
+    cover_shut: |key| match key {
+        Some(k) => format!("Niet geopend: open eerst de veiligheidsklep ({k})."),
+        None => "Niet geopend: open eerst de veiligheidsklep met de knop.".into(),
+    },
+    cover_lifted: "De veiligheidsklep is open. De link is nog niet geopend.",
+    to_lift: "veiligheidsklep openen",
+    to_shut: "veiligheidsklep sluiten",
 
     clipboard: "Klembord",
     primary: "Primair",

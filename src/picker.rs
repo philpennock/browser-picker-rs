@@ -353,7 +353,7 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
                 }
                 Event::MouseWheel => st.wheel(app::event_dy_value()),
                 Event::Push if app::event_mouse_button() == app::MouseButton::Left => {
-                    st.click(app::event_coords())
+                    st.click(app::event_coords(), app::event_clicks())
                 }
                 Event::Push => Outcome::Nothing,
                 _ => Outcome::NotOurs,

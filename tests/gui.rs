@@ -687,6 +687,8 @@ fn nothing_is_acquired_after_start_up() {
         "ctrl+c", "ctrl+v", "ctrl+k", "1", "ctrl+k", "ctrl+i", "Escape", "ctrl+p", "ctrl+l", "Return",
     ];
     let ask = |link: OsString| vec!["--ask".into(), link];
+    // Its own letters are shown too, and few fonts have the second.
+    let lookalike = "https://example-corp.com@ex\u{430}mple\u{29f8}x.example/";
     for (what, args, keys) in [
         ("clipboard", vec!["--from-clipboard".into()], &clipboard[1..]),
         (
@@ -703,6 +705,11 @@ fn nothing_is_acquired_after_start_up() {
         ("clean up in vi", ask(malformed()), &tour[..]),
         ("clean up in zh_CN", ask(malformed()), &tour[..]),
         ("clean up in zh_TW", ask(malformed()), &tour[..]),
+        ("cover", ask(lookalike.into()), &COVER_TOUR[..]),
+        ("cover in ja", ask(lookalike.into()), &COVER_TOUR[..]),
+        ("cover in ru", ask(lookalike.into()), &COVER_TOUR[..]),
+        ("cover in vi", ask(lookalike.into()), &COVER_TOUR[..]),
+        ("cover in zh_CN", ask(lookalike.into()), &COVER_TOUR[..]),
     ] {
         let f = Fixture::with_rules(&match what.split_once(" in ") {
             Some((_, lang)) => format!("language = '{lang}'\n{rules}"),
@@ -1674,6 +1681,183 @@ fn the_window_stays_on_the_screen_as_it_grows() {
     p.key("Escape");
     p.key("Escape");
     assert_eq!(p.wait(), 1);
+}
+
+// ---- The safety cover ---------------------------------------------------------
+
+/// Reddit's, so its rule would open it in Social (Profile 10), if it weren't
+/// for the name.
+const DECEPTIVE: &str = "https://example.org@www.reddit.com/%41?x";
+
+/// Shows each state of the cover, and opens the link in Work.
+const COVER_TOUR: [&str; 9] = [
+    "Return",
+    "ctrl+l",
+    "F8",
+    "F8",
+    "ctrl+Return",
+    "F8",
+    "Return",
+    "w",
+    "ctrl+Return",
+];
+
+#[test]
+fn a_deceptive_link_opens_only_from_under_the_cover() {
+    let Some(d) = display() else { return };
+    let both: Vec<u8> = [DECEPTIVE.as_bytes(), b"\xe9"].concat();
+    let sound = DECEPTIVE.as_bytes();
+    let cleaned: Vec<u8> = [sound, b"%E9"].concat();
+    // A link, keys that must open nothing, those that then open it, what the
+    // browser gets, and which profile.
+    type Keys = &'static [&'static str];
+    type Case<'a> = (&'a [u8], Keys, Keys, &'a [u8], u32);
+    let cases: [Case; 9] = [
+        (sound, &["Return", "KP_Enter"], &["F8", "ctrl+Return"], sound, 10),
+        // However often.
+        (
+            sound,
+            &["ctrl+Return", "ctrl+Return"],
+            &["F8", "ctrl+Return"],
+            sound,
+            10,
+        ),
+        // The usual keys still select, with the cover shut or lifted.
+        (sound, &["2", "w", "2"], &["F8", "ctrl+Return"], sound, 2),
+        (sound, &["F8", "Return", "2", "w"], &["ctrl+Return"], sound, 1),
+        (sound, &["F8", "Home", "Down"], &["ctrl+Return"], sound, 2),
+        // The key that lifts it shuts it, and so does Escape.
+        (
+            sound,
+            &["F8", "F8", "ctrl+Return"],
+            &["F8", "ctrl+Return"],
+            sound,
+            10,
+        ),
+        (
+            sound,
+            &["F8", "Escape", "ctrl+Return"],
+            &["F8", "ctrl+Return"],
+            sound,
+            10,
+        ),
+        // The one cover does for a malformed link too.
+        (
+            &both,
+            &["ctrl+Return", "F8", "Return"],
+            &["ctrl+Return"],
+            &both,
+            10,
+        ),
+        // It was lifted for the link as it was.
+        (
+            &both,
+            &["F8", "ctrl+k", "ctrl+Return", "Return"],
+            &["F8", "ctrl+Return"],
+            &cleaned,
+            10,
+        ),
+    ];
+    for (link, shut, open, want, profile) in cases {
+        let f = Fixture::new();
+        f.record_arg();
+        let link = OsString::from_vec(link.to_vec());
+        let mut p = Picker::open(&f, &d, &[&link]);
+        for k in shut {
+            p.key(k);
+            assert!(p.waiting(), "{k} in {shut:?} opened it, or closed the window");
+        }
+        for k in open {
+            p.key(k);
+        }
+        assert_eq!(p.wait(), 0, "{shut:?} {open:?}");
+        assert_eq!(f.arg().unwrap(), want, "{shut:?} {open:?}");
+        let log = f.log();
+        let name = match profile {
+            1 => "vivaldi/Work",
+            2 => "vivaldi/Consulting",
+            _ => "vivaldi/Social",
+        };
+        assert!(log.contains(&format!("'{name}' (picked")), "{shut:?}: {log}");
+    }
+
+    // Escape cancels once the cover's shut.
+    for keys in [&["Escape"][..], &["F8", "Escape", "Escape"]] {
+        let f = Fixture::new();
+        let p = Picker::open(&f, &d, &[DECEPTIVE]);
+        for k in keys {
+            p.key(k);
+        }
+        assert_eq!(p.wait(), 1);
+        assert!(f.launched(0).is_empty());
+    }
+}
+
+#[test]
+fn the_cover_works_with_the_mouse() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    f.record_arg();
+    let mut p = Picker::open(&f, &d, &[DECEPTIVE]);
+    let double = |p: &Picker, at: (i32, i32)| {
+        p.click(at.0, at.1);
+        xdotool(&d, &["click", "1"]);
+    };
+    let row = Shot::take(&p).selected_row();
+    double(&p, row);
+    assert!(p.waiting(), "a double click on its row opened it");
+    let shot = Shot::take(&p);
+    assert!(shot.selected_row().1 > row.1, "it didn't say why");
+    let [lift] = shot.buttons()[..] else {
+        panic!("only the cover's button: {:?}", shot.buttons());
+    };
+    // The second click mustn't open it, or shut the cover again.
+    double(&p, lift);
+    assert!(p.waiting(), "a double click on the cover opened it");
+    let [shut, open] = Shot::take(&p).buttons()[..] else {
+        panic!("shut and open: {:?}", Shot::take(&p).buttons());
+    };
+    std::thread::sleep(Duration::from_millis(600)); // not a double click
+    p.click(shut.0, shut.1);
+    let [lift] = Shot::take(&p).buttons()[..] else {
+        panic!("it didn't shut");
+    };
+    std::thread::sleep(Duration::from_millis(600));
+    p.click(lift.0, lift.1);
+    // Crossing the rows on the way to the button leaves the browser alone.
+    let g = p.geometry();
+    for up in [30, 90, 150] {
+        let (x, y) = ((g.0 + open.0).to_string(), (g.1 + g.3 - up).to_string());
+        xdotool(&d, &["mousemove", &x, &y]);
+    }
+    assert!(p.waiting());
+    p.click(open.0, open.1);
+    assert_eq!(p.wait(), 0);
+    assert_eq!(f.arg().unwrap(), DECEPTIVE.as_bytes());
+    assert!(f.log().contains("'vivaldi/Social' (picked"), "{}", f.log());
+}
+
+#[test]
+fn a_rule_can_bypass_the_cover_and_a_key_can_be_chosen_for_it() {
+    let Some(d) = display() else { return };
+    let rules = "log = true\n[keys]\nlift_cover = 'ctrl+o'\n\
+                 [[rules]]\nhost = 'www.reddit.com'\ntarget = 'vivaldi/Work'\n";
+    let f = Fixture::with_rules(rules);
+    let mut p = Picker::open(&f, &d, &[DECEPTIVE]);
+    p.key("F8");
+    p.key("ctrl+Return");
+    assert!(p.waiting(), "F8 still lifts it");
+    p.key("ctrl+o");
+    p.key("ctrl+Return");
+    assert_eq!(p.wait(), 0);
+    assert_eq!(f.launched(1).len(), 1);
+
+    let f = Fixture::with_rules(&format!("{rules}safety_bypass = 'user-name'\n"));
+    assert!(f.run_env(&[DECEPTIVE], &[("DISPLAY", &d)]).status.success());
+    assert_eq!(
+        f.launched(1),
+        [format!("--profile-directory=Profile 1 -- {DECEPTIVE}")]
+    );
 }
 
 // ---- A window manager that's slow to map windows ------------------------------

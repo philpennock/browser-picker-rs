@@ -21,6 +21,7 @@ use crate::asked::Asked;
 use crate::cleanup::Cleaner;
 use crate::clipboard::{self, Held, Selection};
 use crate::colour::{self, Rgb};
+use crate::deception::{Sign, Trick};
 use crate::keys::{Command, Keys};
 use crate::lang::{self, Text};
 use crate::launch;
@@ -31,6 +32,13 @@ const PAD_Y: i32 = 10;
 /// The warning's frame stands this far outside its text.
 const PANEL_X: i32 = 7;
 const PANEL_Y: i32 = 6;
+/// How wide the tape round the safety cover is, and each of its stripes.
+const TAPE: i32 = 10;
+const STRIPE: i32 = 12;
+const TAPE_YELLOW: Rgb = (0xff, 0xc4, 0x00);
+const TAPE_BLACK: Rgb = (0, 0, 0);
+/// The most tricks to spell out: with several links there could be many.
+const MOST_TRICKS: usize = 4;
 
 /// Between two keys in the hint.
 const DOT: &str = "  ·  ";
@@ -44,8 +52,10 @@ enum Action {
     Look,
     /// Back to the browsers.
     Back,
-    /// Open a malformed link in the selected browser regardless.
+    /// Open a malformed or deceptive link in the selected browser regardless.
     OpenAsIs,
+    /// Lift the safety cover over a deceptive link, or shut it.
+    Cover,
     /// To the other of the desktop's two clipboards.
     Switch,
     Copy,
@@ -59,6 +69,7 @@ impl Action {
             Action::Look => Command::LookCloser,
             Action::Back => Command::Open,
             Action::OpenAsIs => Command::OpenAsIs,
+            Action::Cover => Command::LiftCover,
             Action::Switch => Command::SwitchClipboard,
             Action::Copy => Command::Copy,
         }
@@ -119,6 +130,10 @@ impl Says<'_> {
         (self.t.not_openable)(self.key(Command::CleanUp).as_deref())
     }
 
+    fn cover_shut(&self) -> String {
+        (self.t.cover_shut)(self.key(Command::LiftCover).as_deref())
+    }
+
     fn nothing(&self) -> String {
         (self.t.nothing_to_open)(self.key(Command::ReadClipboard).as_deref())
     }
@@ -133,7 +148,7 @@ impl Says<'_> {
     }
 
     /// What the keys do now, with `copy` for the key that copies.
-    fn hint(&self, view: View, cleaner: &Cleaner, copy: Option<String>) -> Vec<String> {
+    fn hint(&self, view: View, cleaner: &Cleaner, guard: Guard, copy: Option<String>) -> Vec<String> {
         let t = self.t;
         let moves = format!("{}/{}", self.fixed(Command::Up), self.fixed(Command::Down));
         let open = self.fixed(Command::Open);
@@ -144,10 +159,21 @@ impl Says<'_> {
             }
             // It can't be opened as it is.
             View::Browsers if !cleaner.openable() => (t.rows_select, Some(moves), self.cancel()),
-            View::Browsers if cleaner.needs_confirming() => {
-                // Malformed: the usual keys only select.
+            View::Browsers if guard == Guard::Cover { lifted: false } => {
+                let lift = self.does(Command::LiftCover, t.to_lift);
+                let keys = [Some(moves), lift].into_iter().flatten().collect::<Vec<_>>();
+                (t.rows_select, Some(keys.join(DOT)), self.cancel())
+            }
+            View::Browsers if guard != Guard::Open => {
+                // The usual keys only select.
                 let as_is = self.does(Command::OpenAsIs, t.to_open);
-                (t.rows_select, as_is, self.cancel())
+                let end = match guard {
+                    Guard::Cover { .. } => {
+                        format!("{}{}{}", self.fixed(Command::Cancel), t.colon, t.to_shut)
+                    }
+                    _ => self.cancel(),
+                };
+                (t.rows_select, as_is, end)
             }
             View::Browsers => (t.rows_open, Some(format!("{moves}, {open}")), self.cancel()),
             View::CleanUps => {
@@ -203,38 +229,125 @@ impl Button {
     }
 }
 
+/// What keeps the usual keys and clicks from opening the links.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Guard {
+    Open,
+    /// They're malformed: it takes `Command::OpenAsIs`.
+    Confirm,
+    /// They're deceptive. The same, once the safety cover is lifted.
+    Cover {
+        lifted: bool,
+    },
+}
+
+/// A frame round a warning.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Frame {
+    Plain,
+    /// Black and yellow tape all round.
+    CoverShut,
+    /// The tape is along the top only: a cover on its hinge.
+    CoverLifted,
+}
+
+struct Panel {
+    frame: Frame,
+    y: i32,
+    h: i32,
+}
+
+impl Panel {
+    fn draw(&self, window: i32, pal: &Palette) {
+        let (x, y, h) = (PAD_X - PANEL_X, self.y, self.h);
+        let w = window - 2 * x;
+        if self.frame == Frame::CoverShut {
+            tape(x, y, w, h);
+            draw::draw_rect_fill(x + TAPE, y + TAPE, w - 2 * TAPE, h - 2 * TAPE, col(pal.window));
+            return;
+        }
+        draw::set_draw_color(col(pal.error));
+        for i in 0..2 {
+            draw::draw_rect(x + i, y + i, w - 2 * i, h - 2 * i);
+        }
+        if self.frame == Frame::CoverLifted {
+            tape(x, y, w, TAPE);
+        }
+    }
+}
+
+/// Fills a box with slanting stripes. They keep still, and no text goes on them.
+fn tape(x: i32, y: i32, w: i32, h: i32) {
+    draw::push_clip(x, y, w, h);
+    draw::draw_rect_fill(x, y, w, h, col(TAPE_BLACK));
+    draw::set_draw_color(col(TAPE_YELLOW));
+    for from in (x - h..x + w).step_by(2 * STRIPE as usize) {
+        draw::begin_polygon();
+        for (px, py) in [
+            (from, y + h),
+            (from + STRIPE, y + h),
+            (from + STRIPE + h, y),
+            (from + h, y),
+        ] {
+            draw::vertex(px.into(), py.into());
+        }
+        draw::end_polygon();
+    }
+    draw::pop_clip();
+}
+
 /// Text and buttons, placed from the top down.
 #[derive(Default)]
 struct Column {
+    /// How far in from `PAD_X`, on both sides.
+    inset: i32,
     y: i32,
-    texts: Vec<TextBlock>,
+    /// How wide the window has to be for what's here.
+    width: i32,
+    texts: Vec<(i32, TextBlock)>,
     buttons: Vec<Button>,
-    /// The warning's frame: its top and height.
-    panel: Option<(i32, i32)>,
+    panels: Vec<Panel>,
 }
 
 impl Column {
     fn text(&mut self, text: &str, font: Font, size: i32, colour: Rgb) {
         let b = TextBlock::new(text, font, size, colour, self.y);
+        let x = PAD_X + self.inset;
         self.y += b.height();
-        self.texts.push(b);
+        self.width = self.width.max(x + b.width() + x);
+        self.texts.push((x, b));
     }
 
     /// Buttons in a line, going on to another past the text's width.
     fn row(&mut self, says: &Says, buttons: &[(Action, &str)]) {
-        let mut x = PAD_X;
+        let left = PAD_X + self.inset;
+        let mut x = left;
         let mut bottom = self.y;
         for &(action, label) in buttons {
             let mut b = Button::new(action, says.label(label, action.command()), x, self.y);
-            if x > PAD_X && b.x + b.w > PAD_X + WRAP {
+            if x > left && b.x + b.w > left + WRAP {
                 self.y = bottom + BUTTON_GAP;
-                (b.x, b.y) = (PAD_X, self.y);
+                (b.x, b.y) = (left, self.y);
             }
             x = b.x + b.w + BUTTON_GAP;
             bottom = b.y + b.h;
+            self.width = self.width.max(b.x + b.w + left);
             self.buttons.push(b);
         }
         self.y = bottom;
+    }
+
+    /// Puts a frame round what has come since `top`.
+    fn end_panel(&mut self, frame: Frame, top: i32) {
+        let out = match frame {
+            Frame::Plain => PANEL_Y,
+            _ => PANEL_Y + TAPE,
+        };
+        self.panels.push(Panel {
+            frame,
+            y: top - out,
+            h: self.y - top + 2 * out,
+        });
     }
 }
 
@@ -342,8 +455,15 @@ pub struct State {
     fix_sel: usize,
     /// Whether links are shown whole.
     revealed: bool,
-    /// Whether an ordinary key or click just now tried to open a malformed
-    /// link.
+    /// What's deceptive about the links.
+    tricks: Vec<Trick>,
+    /// Whether the safety cover over a deceptive link is lifted. It's shut
+    /// again when the links change.
+    lifted: bool,
+    /// A malformed link is fine: its rule bypasses that check.
+    malformed_is_fine: bool,
+    /// Whether an ordinary key or click just now tried to open a malformed or
+    /// deceptive link.
     held_back: bool,
     note: Option<Note>,
     /// Something was picked, and its browser is taking over.
@@ -391,6 +511,9 @@ impl State {
             sel: 0,
             fix_sel: 0,
             revealed: false,
+            tricks: Vec::new(),
+            lifted: false,
+            malformed_is_fine: false,
             held_back: false,
             note: None,
             opening: false,
@@ -415,6 +538,9 @@ impl State {
     pub fn load(&mut self, asked: &Asked, rows: Vec<Row>) {
         self.words = Words::new(asked, self.t);
         self.cleaner = Cleaner::new(asked.open.clone());
+        self.tricks = asked.tricks.clone();
+        self.lifted = false;
+        self.malformed_is_fine = !asked.malformed;
         self.sel = asked
             .dec
             .suggest
@@ -497,6 +623,22 @@ impl State {
         self.sources.is_some() && self.words.given.is_empty()
     }
 
+    fn guard(&self) -> Guard {
+        if !self.tricks.is_empty() {
+            Guard::Cover { lifted: self.lifted }
+        } else if self.malformed() {
+            Guard::Confirm
+        } else {
+            Guard::Open
+        }
+    }
+
+    /// Whether to warn that the links are malformed. Without a scheme they
+    /// can't be opened, whatever a rule says.
+    fn malformed(&self) -> bool {
+        self.cleaner.needs_confirming() && !(self.malformed_is_fine && self.cleaner.openable())
+    }
+
     /// Whether a copy would only put back what's on the clipboard.
     fn copy_is_idle(&self) -> bool {
         let clipboard = |s: &Sources| s.using == Selection::Clipboard;
@@ -550,20 +692,14 @@ impl State {
             self.height = self.layout();
         }
 
-        let widest_text = self
-            .above
-            .texts
-            .iter()
-            .chain(&self.empty_note)
-            .chain([&self.hint])
-            .map(TextBlock::width)
-            .max();
+        let below = self.empty_note.iter().chain([&self.hint]);
+        let widest_text = below.map(TextBlock::width).max();
         let widest_row = match self.view {
             View::Browsers => self.rows.iter().map(Row::natural_width).max(),
             View::CleanUps => self.fixes.iter().map(|f| f.natural_width(self.t)).max(),
         };
-        let buttons = self.above.buttons.iter().map(|b| b.x + b.w - PAD_X).max();
-        let need = widest_text.max(widest_row).max(buttons).unwrap_or(WRAP) + 2 * PAD_X;
+        let need = widest_text.max(widest_row).unwrap_or(WRAP) + 2 * PAD_X;
+        let need = need.max(self.above.width);
         // Never narrower than it was, so that it doesn't jump about.
         self.width = self.width.max(need);
     }
@@ -675,6 +811,9 @@ impl State {
             self.compose_too_long(c);
             return;
         }
+        if !self.tricks.is_empty() {
+            self.compose_cover(c);
+        }
         if self.cleaner.found().is_empty() {
             return;
         }
@@ -683,7 +822,7 @@ impl State {
         } else {
             self.cleaner.can_toggle().then_some((Action::Toggle, t.clean_up))
         };
-        let bad = self.cleaner.needs_confirming();
+        let bad = self.malformed();
         if bad {
             // Bold, framed and named a warning, so not by colour alone.
             c.y += PANEL_Y + 2;
@@ -694,7 +833,9 @@ impl State {
                 FONT_SIZE,
                 pal.error,
             );
-            if self.held_back {
+            // A safety cover says so itself, and has the button.
+            let covered = !self.tricks.is_empty();
+            if self.held_back && !covered {
                 let why = if self.cleaner.openable() {
                     says.not_opened()
                 } else {
@@ -706,10 +847,11 @@ impl State {
             let as_is = self
                 .cleaner
                 .openable()
-                .then_some((Action::OpenAsIs, t.open_as_is));
+                .then_some((Action::OpenAsIs, t.open_as_is))
+                .filter(|_| !covered);
             let all = [toggle, Some((Action::Look, t.look)), as_is];
             c.row(&says, &all.into_iter().flatten().collect::<Vec<_>>());
-            c.panel = Some((top - PANEL_Y, c.y - top + 2 * PANEL_Y));
+            c.end_panel(Frame::Plain, top);
             c.y += PANEL_Y;
         } else if let Some(toggle) = toggle {
             if self.cleaner.cleaned() {
@@ -720,7 +862,8 @@ impl State {
                 };
                 c.text(what, FONT, FONT_SIZE, pal.text);
             } else {
-                let what = t.summaries(self.cleaner.untidy());
+                // Malformed ones only if that's fine by the rule.
+                let what = t.summaries(self.cleaner.alarming().chain(self.cleaner.untidy()));
                 c.text(&(t.has)(&what), FONT, FONT_SIZE, pal.text);
             }
             c.y += 4;
@@ -767,8 +910,61 @@ impl State {
         }
         c.y += 4;
         c.row(&self.says(), &buttons);
-        c.panel = Some((top - PANEL_Y, c.y - top + 2 * PANEL_Y));
+        c.end_panel(Frame::Plain, top);
         c.y += PANEL_Y + 6;
+    }
+
+    /// Where a deceptive link really goes, under tape that has to be lifted
+    /// before there's a way to open it. Said in words, and shown by the
+    /// tape's shape, so not by colour alone.
+    fn compose_cover(&self, c: &mut Column) {
+        let (pal, t, says) = (&self.pal, self.t, self.says());
+        c.y += 2 + TAPE + PANEL_Y;
+        c.inset = TAPE;
+        let top = c.y;
+        let mut host = None;
+        for trick in self.tricks.iter().take(MOST_TRICKS) {
+            if host.replace(&trick.host) != Some(&trick.host) {
+                c.text(&(t.goes_to)(&trick.host), BOLD, FONT_SIZE, pal.error);
+            }
+            let sign = match &trick.sign {
+                Sign::UserName(Some(n)) => Sign::UserName(Some(short(&shown(n.as_bytes()), 60))),
+                other => other.clone(),
+            };
+            c.text(&(t.sign)(&sign), FONT, FONT_SIZE, pal.text);
+        }
+        if self.tricks.len() > MOST_TRICKS {
+            c.text(
+                (t.more)(self.tricks.len() - MOST_TRICKS).trim(),
+                FONT,
+                FONT_SIZE,
+                pal.text,
+            );
+        }
+        let lift = if self.lifted {
+            c.text(t.cover_lifted, BOLD, FONT_SIZE, pal.text);
+            t.shut_cover
+        } else {
+            if self.held_back {
+                c.text(&says.cover_shut(), BOLD, FONT_SIZE, pal.text);
+            }
+            t.lift_cover
+        };
+        c.y += 4;
+        c.row(&says, &[(Action::Cover, lift)]);
+        let frame = if self.lifted {
+            // On a line of its own, so not where the cover's button was.
+            if let Some(row) = self.rows.get(self.sel).filter(|_| self.cleaner.openable()) {
+                c.y += 2 * BUTTON_GAP;
+                c.row(&says, &[(Action::OpenAsIs, &(t.open_in)(&short(&row.label, 40)))]);
+            }
+            Frame::CoverLifted
+        } else {
+            Frame::CoverShut
+        };
+        c.end_panel(frame, top);
+        c.inset = 0;
+        c.y += TAPE + PANEL_Y + 6;
     }
 
     fn too_long(&self) -> String {
@@ -839,7 +1035,7 @@ impl State {
         let mut text = match self.note {
             Some(note) => says.note(note),
             None if self.nothing() => says.cancel(),
-            None => fill(&says.hint(self.view, &self.cleaner, copy)),
+            None => fill(&says.hint(self.view, &self.cleaner, self.guard(), copy)),
         };
         let more: Vec<String> = more.into_iter().flatten().flatten().collect();
         if !more.is_empty() {
@@ -904,6 +1100,10 @@ impl State {
     fn select(&mut self, i: usize) -> Outcome {
         *self.selected() = i;
         self.keep_selection_visible();
+        if self.lifted && self.view == View::Browsers {
+            // Its button names the browser.
+            return self.recompose();
+        }
         Outcome::Redraw
     }
 
@@ -963,13 +1163,13 @@ impl State {
         self.recompose()
     }
 
-    /// Opens row `i`, unless the link is malformed: then that takes
+    /// Opens row `i`, unless there's a guard on that: then it takes
     /// `Command::OpenAsIs` or its button, and this only selects the row and says so.
     fn choose(&mut self, i: usize) -> Outcome {
         if self.nothing() || self.cleaner.too_long() {
             return Outcome::Nothing;
         }
-        if !self.cleaner.needs_confirming() {
+        if self.guard() == Guard::Open {
             return Outcome::Open(i);
         }
         self.sel = i;
@@ -983,6 +1183,7 @@ impl State {
             View::Browsers => self.choose(i),
             View::CleanUps => {
                 self.fix_sel = i;
+                self.lifted = false;
                 self.cleaner.flip(self.fixes[i].fix);
                 self.recompose()
             }
@@ -997,13 +1198,23 @@ impl State {
                 } else {
                     self.cleaner.toggle();
                 }
+                self.lifted = false;
                 self.held_back = false;
                 self.recompose()
             }
             Action::Look if !self.cleaner.found().is_empty() => self.show(View::CleanUps),
             Action::Back => self.show(View::Browsers),
             Action::OpenAsIs if self.count() > 0 && !self.nothing() && self.cleaner.openable() => {
+                if self.guard() == (Guard::Cover { lifted: false }) {
+                    self.held_back = true;
+                    return self.recompose();
+                }
                 Outcome::Open(self.sel)
+            }
+            Action::Cover if !self.tricks.is_empty() && self.count() > 0 && !self.nothing() => {
+                self.lifted = !self.lifted;
+                self.held_back = false;
+                self.recompose()
             }
             Action::Switch => match &mut self.sources {
                 Some(s) if s.other_has_links() => {
@@ -1127,6 +1338,8 @@ impl State {
             }
             Command::CleanUp => self.act(Action::Toggle),
             Command::LookCloser if browsers => self.act(Action::Look),
+            Command::LiftCover if browsers => self.act(Action::Cover),
+            Command::Cancel if browsers && self.lifted => self.act(Action::Cover),
             Command::Cancel if browsers => Outcome::Cancel,
             Command::LookCloser | Command::Cancel => self.act(Action::Back),
             Command::Open | Command::OpenAsIs if !browsers => self.act(Action::Back),
@@ -1144,17 +1357,32 @@ impl State {
         }
     }
 
-    pub fn click(&mut self, at: (i32, i32)) -> Outcome {
+    /// `again` if it's the second of a double click, or a later one: those are
+    /// for whatever was there before, not for a button that has just come up.
+    pub fn click(&mut self, at: (i32, i32), again: bool) -> Outcome {
         if self.opening {
             return Outcome::Nothing;
         }
         let button = self.above.buttons.iter().chain(&self.foot).find(|b| b.hit(at));
         if let Some(action) = button.map(|b| b.action) {
+            // A double click must do no more to the cover than a single one.
+            if again && !self.tricks.is_empty() && matches!(action, Action::Cover | Action::OpenAsIs) {
+                return Outcome::Nothing;
+            }
             return self.act(action);
         }
         // The warning itself leads to what it's about.
-        if self.above.panel.is_some_and(|(y, h)| (y..y + h).contains(&at.1)) {
-            return self.act(Action::Look);
+        if let Some(p) = self
+            .above
+            .panels
+            .iter()
+            .find(|p| (p.y..p.y + p.h).contains(&at.1))
+        {
+            return match p.frame {
+                Frame::Plain => self.act(Action::Look),
+                // Only its buttons do anything.
+                _ => Outcome::Nothing,
+            };
         }
         self.row_at(at).map_or(Outcome::Nothing, |i| self.activate(i))
     }
@@ -1163,13 +1391,15 @@ impl State {
     ///
     /// Selects on pointer *motion* only: the first position seen is where
     /// the pointer already was when the window opened, and must not replace
-    /// the suggested target.
+    /// the suggested target. Nor does it select while there's a safety cover:
+    /// that would change the browser on the way to the button.
     pub fn pointer(&mut self, at: (i32, i32), root: (i32, i32)) -> Outcome {
         if self.opening {
             return Outcome::Nothing;
         }
         let last = self.last_pointer.replace(root);
         if last.is_some_and(|l| l != root)
+            && (self.tricks.is_empty() || self.view == View::CleanUps)
             && let Some(i) = self.row_at(at)
             && i != *self.selected()
         {
@@ -1191,15 +1421,11 @@ impl State {
     pub fn draw(&self, w: i32, h: i32) {
         let pal = &self.pal;
         draw::draw_rect_fill(0, 0, w, h, col(pal.window));
-        if let Some((y, h)) = self.above.panel {
-            draw::set_draw_color(col(pal.error));
-            for i in 0..2 {
-                let x = PAD_X - PANEL_X + i;
-                draw::draw_rect(x, y + i, self.width - 2 * x, h - 2 * i);
-            }
+        for p in &self.above.panels {
+            p.draw(self.width, pal);
         }
-        for b in &self.above.texts {
-            b.draw(PAD_X);
+        for (x, b) in &self.above.texts {
+            b.draw(*x);
         }
         for b in self.above.buttons.iter().chain(&self.foot) {
             b.draw(pal);
@@ -1244,12 +1470,36 @@ mod tests {
         let cleaner = |l: &str| Cleaner::new(vec![l.into()]);
         let keys = Keys::default();
         let says = Says { keys: &keys, t: &EN };
-        let hint = |view, cleaner: &Cleaner| says.hint(view, cleaner, None).join(DOT);
+        let hint = |view, cleaner: &Cleaner| {
+            let guard = if cleaner.needs_confirming() {
+                Guard::Confirm
+            } else {
+                Guard::Open
+            };
+            says.hint(view, cleaner, guard, None).join(DOT)
+        };
         let sound = cleaner("https://example.org/");
         assert_eq!(
-            says.hint(View::Browsers, &sound, says.does(Command::Copy, EN.to_copy))
-                .join(DOT),
+            says.hint(
+                View::Browsers,
+                &sound,
+                Guard::Open,
+                says.does(Command::Copy, EN.to_copy)
+            )
+            .join(DOT),
             "1–9 / letter: open  ·  Up/Down, Enter  ·  Ctrl+C: copy link  ·  Esc: cancel"
+        );
+        let covered = |lifted| {
+            says.hint(View::Browsers, &sound, Guard::Cover { lifted }, None)
+                .join(DOT)
+        };
+        assert_eq!(
+            covered(false),
+            "1–9 / letter: select  ·  Up/Down  ·  F8: lift the safety cover  ·  Esc: cancel"
+        );
+        assert_eq!(
+            covered(true),
+            "1–9 / letter: select  ·  Ctrl+Enter: open  ·  Esc: shut the safety cover"
         );
         let bad = cleaner("https://example.org/\u{1}a");
         let confirm = hint(View::Browsers, &bad);
@@ -1277,8 +1527,14 @@ mod tests {
             let says = Says { keys: k, t: &EN };
             let bad = Cleaner::new(vec!["https://example.org/\u{1}a".into()]);
             [
-                says.hint(View::Browsers, &bad, says.does(Command::Copy, EN.to_copy))
-                    .join(DOT),
+                says.hint(
+                    View::Browsers,
+                    &bad,
+                    Guard::Confirm,
+                    says.does(Command::Copy, EN.to_copy),
+                )
+                .join(DOT),
+                says.cover_shut(),
                 says.label(EN.clean_up, Command::CleanUp),
                 says.note(Note::NotCopied),
                 says.not_opened(),
@@ -1286,11 +1542,12 @@ mod tests {
                 says.nothing(),
             ]
         };
-        let none = keys("copy = []\nclean_up = []\nopen_as_is = []\nread_clipboard = []");
+        let none = keys("copy = []\nclean_up = []\nopen_as_is = []\nlift_cover = []\nread_clipboard = []");
         assert_eq!(
             all(&none),
             [
                 "1–9 / letter: select  ·  Esc: cancel",
+                "Not opened: first lift the safety cover, with the button.",
                 "Clean up",
                 "Not copied: the desktop refused.",
                 "Not opened yet: clean it up, or use the button to open it as it is.",
@@ -1299,12 +1556,13 @@ mod tests {
             ]
         );
         let other = keys(
-            "copy = 'ctrl+y'\nclean_up = 'f2'\nopen_as_is = 'alt+o'\nread_clipboard = 'f5'\ncancel = 'q'",
+            "copy = 'ctrl+y'\nclean_up = 'f2'\nopen_as_is = 'alt+o'\nlift_cover = 'f7'\nread_clipboard = 'f5'\ncancel = 'q'",
         );
         assert_eq!(
             all(&other),
             [
                 "1–9 / letter: select  ·  Alt+O: open  ·  Ctrl+Y: copy link  ·  Q: cancel",
+                "Not opened: first lift the safety cover (F7).",
                 "Clean up (F2)",
                 "Not copied: the desktop refused. Try Ctrl+Y again.",
                 "Not opened yet: clean it up, or press Alt+O to open it as it is.",
@@ -1327,7 +1585,8 @@ mod tests {
         let fr = ALL.into_iter().find(|t| t.code == "fr").unwrap();
         let says = Says { keys: &keys, t: fr };
         assert_eq!(
-            says.hint(View::CleanUps, &Cleaner::new(vec![]), None).join(DOT),
+            says.hint(View::CleanUps, &Cleaner::new(vec![]), Guard::Open, None)
+                .join(DOT),
             "1–9 ou Espace\u{a0}: cocher  ·  Haut/Bas  ·  Entrée ou Échap\u{a0}: retour"
         );
     }

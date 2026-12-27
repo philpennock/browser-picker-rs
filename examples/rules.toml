@@ -74,7 +74,8 @@ key = "s"
 # show_link = "ctrl+l"         # show the whole link
 # clean_up = "ctrl+k"
 # look_closer = "ctrl+i"       # list the clean-ups
-# open_as_is = "ctrl+enter"    # open a malformed link untouched
+# open_as_is = "ctrl+enter"    # open a malformed or deceptive link
+# lift_cover = "f8"            # the safety cover on a deceptive link
 # read_clipboard = "ctrl+v"
 # switch_clipboard = "ctrl+p"
 #
@@ -110,6 +111,14 @@ key = "s"
 #   target = "id"          open there
 #   ask = ["id", "id"]     ask, offering only these (ask = true: everything)
 # With ask, suggest = "id" preselects one, so Enter opens it.
+#
+# Links that look deceptive or damaged stop at the picker, whatever the rule
+# says. For a site that really does use such links, a rule can switch those
+# safety checks off, one by one:
+#   safety_bypass = "user-name"    a name before an @: "https://name@host/"
+#   safety_bypass = "lookalikes"   letters or marks that look like others
+#   safety_bypass = "malformed"    bad bytes, invisible characters
+# or a list of them. Keep such a rule's host or url as narrow as you can.
 
 [[rules]]
 note = "Work code"

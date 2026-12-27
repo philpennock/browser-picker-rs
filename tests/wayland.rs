@@ -557,6 +557,9 @@ fn nothing_is_acquired_after_start_up_on_wayland() {
         ("clean up in ja", OsStr::from_bytes(MALFORMED), &TOUR[..]),
         ("clean up in vi", OsStr::from_bytes(MALFORMED), &TOUR[..]),
         ("clean up in zh_CN", OsStr::from_bytes(MALFORMED), &TOUR[..]),
+        ("cover", OsStr::new(DECEPTIVE), &COVER_TOUR[..]),
+        ("cover in ja", OsStr::new(DECEPTIVE), &COVER_TOUR[..]),
+        ("cover in zh_CN", OsStr::new(DECEPTIVE), &COVER_TOUR[..]),
     ] {
         let Some(sway) = Sway::start() else { return };
         let f = Fixture::new();
@@ -670,6 +673,36 @@ fn malformed_link_is_confirmed_or_cleaned_up_on_wayland() {
         assert_eq!(wait_exit(picker), 0, "{keys:?}");
         assert_eq!(f.arg().as_deref(), Some(want), "{keys:?}");
     }
+}
+
+/// Two sorts of deceptive, with a mark that few fonts have.
+const DECEPTIVE: &str = "https://example-corp.com@ex\u{430}mple\u{29f8}x.example/";
+
+/// Shows each state of the safety cover, and opens the link in the second row.
+const COVER_TOUR: [&str; 8] = [
+    "Return",
+    "F8",
+    "Escape",
+    "ctrl+Return",
+    "F8",
+    "Return",
+    "2",
+    "ctrl+Return",
+];
+
+#[test]
+fn deceptive_link_opens_only_from_under_the_cover_on_wayland() {
+    let Some(sway) = Sway::start() else { return };
+    let f = Fixture::new();
+    f.record_arg();
+    let mut picker = sway.picker_via(&f, &[], sway.command(common::BIN), OsStr::new(DECEPTIVE));
+    let (shut, open) = COVER_TOUR.split_at(COVER_TOUR.len() - 1);
+    sway.keys(shut);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(picker.try_wait().unwrap().is_none(), "opened too soon");
+    sway.keys(open);
+    assert_eq!(wait_exit(picker), 0);
+    assert_eq!(f.arg().as_deref(), Some(DECEPTIVE.as_bytes()));
 }
 
 /// Matched by a rule that opens it in Work.

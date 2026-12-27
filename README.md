@@ -342,7 +342,8 @@ up = "k"
 | `show_link`        | shows the whole link, or hides part of it again | Ctrl+L          |
 | `clean_up`         | cleans up the link, or undoes that              | Ctrl+K          |
 | `look_closer`      | lists the clean-ups                             | Ctrl+I          |
-| `open_as_is`       | opens a malformed link untouched                | Ctrl+Enter      |
+| `lift_cover`       | lifts or shuts the [safety cover](#deceptive-links) | F8          |
+| `open_as_is`       | opens a malformed link untouched, or a deceptive one once the cover is lifted | Ctrl+Enter |
 | `read_clipboard`   | reads the clipboard again                       | Ctrl+V          |
 | `switch_clipboard` | goes to the other clipboard                     | Ctrl+P          |
 | `open`, `cancel`   | as Enter and Escape do                          | extra keys only |
@@ -356,8 +357,8 @@ to anything else.
 
 A key you set is taken from whatever has it by default. Setting one key for
 two actions, or a letter that a profile has as its `key`, is a mistake, and
-so is `open_as_is` without `ctrl+` or `alt+`: habit shouldn't open a
-malformed link.
+so is `open_as_is` or `lift_cover` on a key that's neither with `ctrl+` or
+`alt+` nor a function key: habit shouldn't open a link that needs a second look.
 
 If your keyboard types another alphabet, keys go by their place on a US
 keyboard: on a Russian one, Ctrl and the C key copy. Number keys that need
@@ -381,11 +382,12 @@ The picker says when there's something to clean up:
   U+FFFD, the "unknown character" mark, as v0.1.1 did.
 
 A malformed link (one with bytes that aren't UTF-8, control or invisible
-characters, or a line break with spaces beside it) gets a red warning, and the usual keys and clicks don't open
-it: clean it up, or press **Ctrl+Enter** to open it as it is in the selected
-browser. Every key here has a button too. This goes for links that match a
+characters, or a line break with spaces beside it) gets a red warning, and
+the usual keys and clicks don't open it: clean it up, or press
+**Ctrl+Enter** to open it as it is in the selected browser. Every key here has a button too. This goes for links that match a
 rule as well: instead of opening one, `browser-picker` asks, with the
-rule's browser selected.
+rule's browser selected, unless the rule has
+[`safety_bypass = "malformed"`](#when-a-rule-should-open-one-anyway).
 
 Other spaces, tabs and line breaks never cause a warning or stop a rule:
 browsers trim them at the ends, and skip tabs and line breaks inside a link.
@@ -393,6 +395,54 @@ But they keep the spaces beside a line break (as `%20`), so a link that was
 wrapped and indented would open the wrong address.
 
 Nothing is remembered for the next link.
+
+### Deceptive links
+
+Some links are written to look as if they go somewhere else. The picker
+stops for two sorts, even when a rule matches, and says where the link
+really goes:
+
+- **A name before an `@`.** `https://example-corp.com@evil.example/` goes to
+  `evil.example`; the part before the `@` is only a user name. Any user name
+  or password in a web link counts.
+- **Lookalikes in the host.** A Cyrillic "а" among Latin letters, a whole
+  name in Cyrillic or Greek letters that look Latin, or a mark that only
+  looks like a slash, dot or other punctuation. Names in one
+  alphabet that don't look like Latin ones, and accented letters, are fine.
+
+Such a link is under a safety cover, framed in black and yellow stripes.
+While it's shut, no key or click opens the link: they only select a browser.
+**F8** lifts the cover and opens nothing; then **Ctrl+Enter** opens the link
+in the selected browser. Both have a button. F8 again, or Escape, shuts the
+cover.
+
+It can't spot every trick. `examp1e.com`, or a familiar name at the front of
+somebody else's (`example-corp.com.evil.example`), gets no warning: read the
+host before you sign in anywhere.
+
+#### When a rule should open one anyway
+
+If a site you use needs links like that, say so on its rule:
+
+```toml
+[[rules]]
+host = "files.example-corp.com"
+target = "vivaldi/Work"
+safety_bypass = "user-name"
+```
+
+| Value          | What the rule then opens without asking   |
+| -------------- | ----------------------------------------- |
+| `"user-name"`  | links with a user name or password        |
+| `"lookalikes"` | links with lookalikes in the host         |
+| `"malformed"`  | [malformed links](#cleaning-up-a-link)    |
+
+Give a list for more than one. It covers the address that the rule matched:
+if that was inside a redirect link, the redirect's own address is still
+checked. `--explain` says when a link would stop, and what would allow it.
+
+With no display to ask on, a deceptive or malformed link that no rule allows
+is refused, with an error on stderr.
 
 ### Wayland focus and workspaces
 

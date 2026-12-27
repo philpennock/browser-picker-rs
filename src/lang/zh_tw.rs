@@ -5,18 +5,19 @@
 //! keys, full-width punctuation except for brackets and the `/` between keys,
 //! and a space between Chinese and Latin letters or digits.
 
-use super::{Entry, KeyName, Place, Text, Why};
+use super::{Entry, KeyName, Place, Text, Why, code};
 use crate::cleanup::{Fix, Problem};
+use crate::deception::{Alphabet, Sign};
 use crate::matching::Reason;
 
 pub static ZH_TW: Text = Text {
     code: "zh_TW",
-    letters: "、。一上下不並中主了些仍他代以任似但位何使來供依保個們僅元內共其再別到制則剪加動勾區即原\
-              參取另可右合同含告和哪問啟單器回因在址境多失始字它完定容密寫將尚就尾左已帶常度建式後得復\
-              必忽情應成或找折拒按捲排控提換援擇支收改效整數文新方於是時會有未本束查格桌標樣機檔檢次正\
-              此段母求沒況法消清源瀏為無然片理環生用留略發白的省看知確碼示移程種空窗站符簿細組結絕網編\
-              縮能與藉藏處行被裡製複要見規視覽訊設許詢該詳請識警議讀變貼資起蹤輯返追這通連過選遺還重鈕\
-              鍵長閉開關限除隨隱需面頁項須預頭題類顯點，：",
+    letters: "、。「」一丁上下不並中主了些仍他代以任似但位何使來供依保個們僅元先內全共其再別到制則前剪加動勾區\
+              即原參取另只可右合同名向含告和哪問啟單器回因在址境多失始字它安完定容密實寫將尚就尾屬左已希帶常度\
+              建式形後得復必忽情應成或打找折拉拒指按捲排控提換援擇支收改效整數文新方於是時會有未本束查格桌標樣\
+              機檔檢次正此段母求沒況法消混清源瀏為無然爾片理環生用由留略發白的省看知確碼示移程種稱空窗站符簿細\
+              組結絕網編縮者能臘與蓋藉藏處號行表被裡製複西要見規視覽訊設許詢該詳請識警議讀變貼資起蹤輯返追這通\
+              連過選遺還那部里重鈕鍵長閉開闔關限除際隨隱需面頁項須預頭題類顯點，：",
 
     comma: "、",
     and: "、",
@@ -132,6 +133,32 @@ pub static ZH_TW: Text = Text {
         Place::Query => "查詢參數",
         Place::Fragment => "片段識別碼",
     },
+
+    goes_to: |host| format!("警告：此連結實際指向 {host}。"),
+    sign: |s| match s {
+        Sign::UserName(Some(name)) => format!("「{name}」只是使用者名稱，不是網站。"),
+        Sign::UserName(None) => "@ 前面的是密碼，不是網站。".into(),
+        Sign::Mixed(c, Some(Alphabet::Cyrillic)) => {
+            format!("「{c}」({u}) 是混在其他字母中的西里爾字母。", u = code(*c))
+        }
+        Sign::Mixed(c, Some(Alphabet::Greek)) => {
+            format!("「{c}」({u}) 是混在其他字母中的希臘字母。", u = code(*c))
+        }
+        Sign::Mixed(c, None) => format!("「{c}」({u}) 與前後的字母不屬於同一種字母表。", u = code(*c)),
+        Sign::AllAlike(part, Alphabet::Cyrillic) => format!("「{part}」全部由形似拉丁字母的西里爾字母組成。"),
+        Sign::AllAlike(part, Alphabet::Greek) => format!("「{part}」全部由形似拉丁字母的希臘字母組成。"),
+        Sign::Mark(c) => format!("「{c}」({u}) 並不是它看起來的那個標點符號。", u = code(*c)),
+    },
+    lift_cover: "打開安全蓋",
+    shut_cover: "闔上安全蓋",
+    open_in: |browser| format!("用 {browser} 開啟"),
+    cover_shut: |key| match key {
+        Some(k) => format!("尚未開啟：請先打開安全蓋 ({k})。"),
+        None => "尚未開啟：請先用按鈕打開安全蓋。".into(),
+    },
+    cover_lifted: "安全蓋已打開。連結尚未開啟。",
+    to_lift: "打開安全蓋",
+    to_shut: "闔上安全蓋",
 
     clipboard: "剪貼簿",
     primary: "主要選取區",

@@ -1,8 +1,9 @@
 //! Indonesian. Plain imperatives, without "Anda". Nouns stay the same after
 //! a number.
 
-use super::{Entry, KeyName, Place, Text, Why};
+use super::{Entry, KeyName, Place, Text, Why, code};
 use crate::cleanup::{Fix, Problem};
+use crate::deception::{Alphabet, Sign};
 use crate::matching::Reason;
 
 pub static ID: Text = Text {
@@ -129,6 +130,41 @@ pub static ID: Text = Text {
         Place::Query => "di kueri",
         Place::Fragment => "di fragmen",
     },
+
+    goes_to: |host| format!("Peringatan: tautan ini menuju ke {host}."),
+    sign: |s| match s {
+        Sign::UserName(Some(name)) => format!("“{name}” hanya nama pengguna, bukan situsnya."),
+        Sign::UserName(None) => "Yang ada di depan @ adalah kata sandi, bukan situsnya.".into(),
+        Sign::Mixed(c, Some(Alphabet::Cyrillic)) => format!(
+            "“{c}” ({u}) adalah huruf Kiril di antara huruf lain.",
+            u = code(*c)
+        ),
+        Sign::Mixed(c, Some(Alphabet::Greek)) => format!(
+            "“{c}” ({u}) adalah huruf Yunani di antara huruf lain.",
+            u = code(*c)
+        ),
+        Sign::Mixed(c, None) => format!(
+            "“{c}” ({u}) berasal dari alfabet yang berbeda dengan huruf di sekitarnya.",
+            u = code(*c)
+        ),
+        Sign::AllAlike(part, Alphabet::Cyrillic) => {
+            format!("“{part}” seluruhnya huruf Kiril yang mirip huruf Latin.")
+        }
+        Sign::AllAlike(part, Alphabet::Greek) => {
+            format!("“{part}” seluruhnya huruf Yunani yang mirip huruf Latin.")
+        }
+        Sign::Mark(c) => format!("“{c}” ({u}) bukan tanda baca seperti kelihatannya.", u = code(*c)),
+    },
+    lift_cover: "Buka tutup pengaman",
+    shut_cover: "Pasang tutup pengaman",
+    open_in: |browser| format!("Buka di {browser}"),
+    cover_shut: |key| match key {
+        Some(k) => format!("Belum dibuka: buka dulu tutup pengaman ({k})."),
+        None => "Belum dibuka: buka dulu tutup pengaman dengan tombol.".into(),
+    },
+    cover_lifted: "Tutup pengaman sudah dibuka. Tautan belum dibuka.",
+    to_lift: "buka tutup pengaman",
+    to_shut: "pasang tutup pengaman",
 
     clipboard: "Papan klip",
     primary: "Seleksi primer",

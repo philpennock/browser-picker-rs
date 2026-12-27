@@ -13,6 +13,7 @@ use toml::{Table, Value};
 
 use crate::browsers::{BROWSERS, HIDE};
 use crate::colour;
+use crate::deception::{CHECKS, Check};
 use crate::discover::Targets;
 use crate::files::{read_any, read_regular, text};
 use crate::keys::Keys;
@@ -40,6 +41,8 @@ pub struct Rule {
     pub ask: Option<Vec<String>>,
     /// Preselected in the picker.
     pub suggest: Option<String>,
+    /// Safety checks that its links don't get.
+    pub safety_bypass: Vec<Check>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,6 +133,7 @@ const RULE_KEYS: &[&str] = &[
     "target",
     "ask",
     "suggest",
+    "safety_bypass",
 ];
 const STYLE_KEYS: &[&str] = &["bg", "fg", "label", "icon", "key", "browser_icon"];
 
@@ -481,6 +485,23 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
             }
         };
 
+        let Some(bypass) = strlist(r.get("safety_bypass"), &format!("{where_} safety_bypass"), errs) else {
+            continue;
+        };
+        let safety_bypass: Result<Vec<Check>, &String> =
+            bypass.iter().map(|s| Check::parse(s).ok_or(s)).collect();
+        let safety_bypass = match safety_bypass {
+            Ok(kinds) => kinds,
+            Err(s) => {
+                let all = CHECKS.map(|(_, n)| n).join(", ");
+                errs.push(format!(
+                    "{where_}: safety_bypass: must be from {all}, not {}",
+                    repr(s)
+                ));
+                continue;
+            }
+        };
+
         // An empty string is an unknown target, not "ask everything".
         let names = target
             .iter()
@@ -501,6 +522,7 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
             target,
             ask: ask_list,
             suggest,
+            safety_bypass,
         });
     }
 }

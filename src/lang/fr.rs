@@ -1,8 +1,9 @@
 //! French. A no-break space (`\u{a0}`) goes before a colon; the narrow one
 //! that's better still isn't in every font.
 
-use super::{Entry, KeyName, Place, Text, Why};
+use super::{Entry, KeyName, Place, Text, Why, code};
 use crate::cleanup::{Fix, Problem};
+use crate::deception::{Alphabet, Sign};
 use crate::matching::Reason;
 
 /// Nought is singular in French, too.
@@ -143,6 +144,46 @@ pub static FR: Text = Text {
         Place::Query => "la requête",
         Place::Fragment => "le fragment",
     },
+
+    goes_to: |host| format!("Attention, ce lien mène à {host}."),
+    sign: |s| match s {
+        Sign::UserName(Some(name)) => {
+            format!("«\u{a0}{name}\u{a0}» n'est qu'un nom d'utilisateur, pas le site.")
+        }
+        Sign::UserName(None) => "Ce qui précède le @ est un mot de passe, pas le site.".into(),
+        Sign::Mixed(c, Some(Alphabet::Cyrillic)) => format!(
+            "«\u{a0}{c}\u{a0}» ({u}) est une lettre cyrillique parmi d'autres qui ne le sont pas.",
+            u = code(*c)
+        ),
+        Sign::Mixed(c, Some(Alphabet::Greek)) => format!(
+            "«\u{a0}{c}\u{a0}» ({u}) est une lettre grecque parmi d'autres qui ne le sont pas.",
+            u = code(*c)
+        ),
+        Sign::Mixed(c, None) => format!(
+            "«\u{a0}{c}\u{a0}» ({u}) vient d'un autre alphabet que les lettres voisines.",
+            u = code(*c)
+        ),
+        Sign::AllAlike(part, Alphabet::Cyrillic) => format!(
+            "«\u{a0}{part}\u{a0}» n'a que des lettres cyrilliques qui ressemblent à des lettres latines."
+        ),
+        Sign::AllAlike(part, Alphabet::Greek) => format!(
+            "«\u{a0}{part}\u{a0}» n'a que des lettres grecques qui ressemblent à des lettres latines."
+        ),
+        Sign::Mark(c) => format!(
+            "«\u{a0}{c}\u{a0}» ({u}) n'est pas le signe de ponctuation dont il a l'air.",
+            u = code(*c)
+        ),
+    },
+    lift_cover: "Soulever le capot de sécurité",
+    shut_cover: "Refermer le capot de sécurité",
+    open_in: |browser| format!("Ouvrir dans {browser}"),
+    cover_shut: |key| match key {
+        Some(k) => format!("Pas ouvert\u{a0}: soulevez d'abord le capot de sécurité ({k})."),
+        None => "Pas ouvert\u{a0}: soulevez d'abord le capot de sécurité avec le bouton.".into(),
+    },
+    cover_lifted: "Le capot de sécurité est soulevé. Rien n'a encore été ouvert.",
+    to_lift: "soulever le capot de sécurité",
+    to_shut: "refermer le capot de sécurité",
 
     clipboard: "Presse-papiers",
     primary: "Sélection primaire",

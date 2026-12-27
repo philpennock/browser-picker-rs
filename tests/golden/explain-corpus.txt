@@ -24,7 +24,10 @@ action:     ask
 url:        https://github.com@evil.example/ExampleCorp/x
 normalised: https://evil.example/ExampleCorp/x
 decision:   no rule matched
+deceptive:  “github.com” is only a user name, not the site.
 action:     ask
+note:       the link may be deceptive, so the picker would warn about it
+            safety_bypass = ["user-name"] on a rule for it would allow it
 
 url:        https://www.google.com/url?q=https%3A%2F%2Fold.reddit.com%2Fr%2Frust&sa=D
 unwrapped:  https://old.reddit.com/r/rust
@@ -84,8 +87,11 @@ action:     ask
 url:        HTTPS://user:pw@Linear.App:8443/x?y#z
 normalised: https://linear.app:8443/x?y#z
 decision:   rule 3: Work sites and SaaS
+deceptive:  “user” is only a user name, not the site.
 action:     open in 'vivaldi/Work'
 command:    vivaldi '--profile-directory=Profile 1' -- 'HTTPS://user:pw@Linear.App:8443/x?y#z'
+note:       the link may be deceptive, so the picker would be shown instead
+            safety_bypass = ["user-name"] on a rule for it would allow it
 
 url:        http://linear.app:80
 normalised: http://linear.app/

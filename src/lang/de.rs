@@ -1,7 +1,8 @@
 //! German. Formal, but without "Sie" where a plain infinitive will do.
 
-use super::{Entry, KeyName, Place, Text, Why, count};
+use super::{Entry, KeyName, Place, Text, Why, code, count};
 use crate::cleanup::{Fix, Problem};
+use crate::deception::{Alphabet, Sign};
 use crate::matching::Reason;
 
 pub static DE: Text = Text {
@@ -132,6 +133,44 @@ pub static DE: Text = Text {
         Place::Query => "der Abfrage",
         Place::Fragment => "dem Fragment",
     },
+
+    goes_to: |host| format!("Achtung: Dieser Link führt zu {host}."),
+    sign: |s| match s {
+        Sign::UserName(Some(name)) => format!("„{name}“ ist nur ein Benutzername, nicht die Website."),
+        Sign::UserName(None) => "Vor dem @ steht ein Passwort, nicht die Website.".into(),
+        Sign::Mixed(c, Some(Alphabet::Cyrillic)) => format!(
+            "„{c}“ ({u}) ist ein kyrillischer Buchstabe unter anderen.",
+            u = code(*c)
+        ),
+        Sign::Mixed(c, Some(Alphabet::Greek)) => format!(
+            "„{c}“ ({u}) ist ein griechischer Buchstabe unter anderen.",
+            u = code(*c)
+        ),
+        Sign::Mixed(c, None) => format!(
+            "„{c}“ ({u}) stammt aus einem anderen Alphabet als die Buchstaben daneben.",
+            u = code(*c)
+        ),
+        Sign::AllAlike(part, Alphabet::Cyrillic) => {
+            format!("„{part}“ besteht nur aus kyrillischen Buchstaben, die wie lateinische aussehen.")
+        }
+        Sign::AllAlike(part, Alphabet::Greek) => {
+            format!("„{part}“ besteht nur aus griechischen Buchstaben, die wie lateinische aussehen.")
+        }
+        Sign::Mark(c) => format!(
+            "„{c}“ ({u}) ist nicht das Satzzeichen, nach dem es aussieht.",
+            u = code(*c)
+        ),
+    },
+    lift_cover: "Schutzabdeckung öffnen",
+    shut_cover: "Schutzabdeckung schließen",
+    open_in: |browser| format!("Öffnen in {browser}"),
+    cover_shut: |key| match key {
+        Some(k) => format!("Nicht geöffnet: zuerst die Schutzabdeckung öffnen ({k})."),
+        None => "Nicht geöffnet: zuerst die Schutzabdeckung mit der Schaltfläche öffnen.".into(),
+    },
+    cover_lifted: "Die Schutzabdeckung ist offen. Der Link wurde noch nicht geöffnet.",
+    to_lift: "Schutzabdeckung öffnen",
+    to_shut: "Schutzabdeckung schließen",
 
     clipboard: "Zwischenablage",
     primary: "Primäre Auswahl",

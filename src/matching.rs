@@ -6,6 +6,7 @@ use url::{Host, Position, Url};
 
 use crate::browsers::REDIRECTORS;
 use crate::config::{Config, Rule, Unwrap};
+use crate::deception::{Check, Trick, tricks};
 use crate::fnmatch::fnmatchcase;
 
 /// A link as it reached us. `given` is what the browser gets, never tidied:
@@ -169,17 +170,36 @@ pub struct Decision {
     pub reason: Reason,
     /// The URL rules were checked against.
     pub match_url: String,
+    /// What's deceptive about `match_url`.
+    pub tricks: Vec<Trick>,
+    /// And about the wrapper it was in.
+    pub on_wrapper: Vec<Trick>,
+    /// The checks that the rule bypasses. That's for the URL it matched, so
+    /// not for a wrapper.
+    pub bypass: Vec<Check>,
+}
+
+impl Decision {
+    /// What's deceptive that no bypass allows.
+    pub fn warnings(&self) -> impl Iterator<Item = &Trick> {
+        let inside = self.tricks.iter().filter(|t| !self.bypass.contains(&t.check()));
+        self.on_wrapper.iter().chain(inside)
+    }
 }
 
 pub fn decide(url: &str, cfg: &Config) -> Decision {
+    let nowhere = |reason, match_url| Decision {
+        target: None,
+        choices: None,
+        suggest: None,
+        reason,
+        match_url,
+        tricks: vec![],
+        on_wrapper: vec![],
+        bypass: vec![],
+    };
     if url.is_empty() {
-        return Decision {
-            target: None,
-            choices: None,
-            suggest: None,
-            reason: Reason::NoLink,
-            match_url: String::new(),
-        };
+        return nowhere(Reason::NoLink, String::new());
     }
     let match_url = if cfg.unwrap == Unwrap::Off {
         url.to_string()
@@ -187,45 +207,34 @@ pub fn decide(url: &str, cfg: &Config) -> Decision {
         unwrap(url, 3)
     };
     let link = normalise(&match_url);
-    for r in &cfg.rules {
-        if rule_matches(r, &link) {
-            let reason = Reason::Rule {
+    let rule = cfg.rules.iter().find(|r| rule_matches(r, &link));
+
+    let on_wrapper = if match_url == url { vec![] } else { tricks(url) };
+    let tricks = tricks(&match_url);
+    let bypass = rule.map_or(vec![], |r| r.safety_bypass.clone());
+
+    let (target, choices, suggest, reason) = match (rule, &cfg.fallback) {
+        (Some(r), _) => (
+            r.target.clone(),
+            r.ask.clone(),
+            r.target.clone().or(r.suggest.clone()),
+            Reason::Rule {
                 n: r.n,
                 note: r.note.clone(),
-            };
-            return match &r.target {
-                Some(t) => Decision {
-                    target: Some(t.clone()),
-                    choices: None,
-                    suggest: Some(t.clone()),
-                    reason,
-                    match_url,
-                },
-                None => Decision {
-                    target: None,
-                    choices: r.ask.clone(),
-                    suggest: r.suggest.clone(),
-                    reason,
-                    match_url,
-                },
-            };
-        }
-    }
-    match &cfg.fallback {
-        Some(fb) => Decision {
-            target: Some(fb.clone()),
-            choices: None,
-            suggest: Some(fb.clone()),
-            reason: Reason::Fallback,
-            match_url,
-        },
-        None => Decision {
-            target: None,
-            choices: None,
-            suggest: None,
-            reason: Reason::NoMatch,
-            match_url,
-        },
+            },
+        ),
+        (None, Some(fb)) => (Some(fb.clone()), None, Some(fb.clone()), Reason::Fallback),
+        (None, None) => (None, None, None, Reason::NoMatch),
+    };
+    Decision {
+        target,
+        choices,
+        suggest,
+        reason,
+        match_url,
+        tricks,
+        on_wrapper,
+        bypass,
     }
 }
 

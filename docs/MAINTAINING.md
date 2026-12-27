@@ -167,8 +167,8 @@ are the other way (next section). An argument that is a file's path, not a link,
   setting would be a standing exception to the rule above.
 - **A malformed link needs Ctrl+Enter** to open untouched, a different key
   from the usual ones, so that habit can't do it. A rule doesn't open one
-  either: `main::run` asks instead, with the rule's browser suggested. A
-  per-host exception can be added if one is ever needed.
+  either: `main::run` asks instead, with the rule's browser suggested,
+  unless the rule has `safety_bypass = "malformed"`.
 - **Whitespace isn't malformed**, except spaces beside a line break inside
   the link: the maintainer's decision, as it's common in copied links.
   Tested 2026-12 by command line with Vivaldi 8.3, Chromium, Brave 1.101,
@@ -191,6 +191,39 @@ are the other way (next section). An argument that is a file's path, not a link,
 - What the picker says about a problem names bytes, characters and tag
   names, and never quotes the link, whose query may be hidden.
 
+### Deceptive links are under a cover
+
+`src/deception.rs` finds links that look as if they go somewhere else;
+`src/picker/state.rs` puts them under a safety cover. The choices behind it
+(the maintainer agreed them in December 2026):
+
+- **Only what can be seen in the link itself**, with no list of known sites
+  to keep up: any user name or password, and lookalikes in the host. So
+  `examp1e.com` and `example-corp.com.evil.example` aren't found. If that is
+  ever wanted, the hosts in the user's own rules would be a list that keeps
+  itself up.
+- **Accents and whole names in another alphabet are fine**: most are honest.
+  A name counts if it mixes alphabets that aren't written together, or
+  if every letter in it is Cyrillic or Greek and looks Latin and the domain's
+  ending doesn't suit that alphabet. That's close to what Chromium does.
+- **Two different keys, and neither is an everyday one.** The first only
+  lifts the cover. Everything a hand does from habit, Ctrl+Enter
+  included, does nothing until then, and says why. A second click of a double
+  click doesn't count either.
+- **No holding down and no time limits**, which some assistive input can't
+  do. Selecting works with the cover shut or lifted, and never shuts it, so
+  the order doesn't matter. A clean-up does shut it: the link is another one.
+- **The pointer doesn't select by moving** while there's a cover, or it
+  would change the browser on its way to the button.
+- **Stripes are a picture of the state, not the only sign of it**: the text
+  says it too. They don't move, and nothing is written on them.
+- **`safety_bypass` is on a rule, never for all links**, and named so
+  that a reader of the config sees that a check is off. It speaks for the
+  address the rule matched, so not for a wrapper around it.
+- **Without a display, such links are refused**, malformed ones too, unless a
+  rule bypasses the check. Opening the suggested browser, as for other links,
+  would open just what we stop for.
+
 ### Keys can be changed, within limits
 
 `[keys]` in the config, read by `src/keys.rs`. The choices behind it (the
@@ -202,8 +235,9 @@ maintainer agreed them in December 2026):
   who hasn't read it. Settings for `open`, `cancel`, `up` and `down` only add.
 - **A key that's set beats a default.** So a later version can add a default
   key without breaking a config that uses it already.
-- **`open_as_is` needs Ctrl or Alt**, as a malformed link mustn't open by
-  habit (see the section before this).
+- **`open_as_is` and `lift_cover` need Ctrl or Alt, or a function key**, as
+  a malformed or deceptive link mustn't open by habit (see the sections
+  before this).
 - **What the picker says is made from the keys** (`Says` in
   `src/picker/state.rs`). Anything that names a key has to read well without
   one. Names in the config stay English; `Chord::name` makes the ones shown,
@@ -482,8 +516,8 @@ does:
 
 - Everything works from the keyboard: number keys, a letter per target,
   arrows and Enter, Page Up/Down and Home/End, Escape, Ctrl+C, Ctrl+L,
-  Ctrl+V, and Ctrl+P, Ctrl+K, Ctrl+I and Ctrl+Enter, each of which also
-  has a button that names its key.
+  Ctrl+V, and Ctrl+P, Ctrl+K, Ctrl+I, F8 and Ctrl+Enter, each of which
+  also has a button that names its key.
   A list taller than the screen's work area scrolls, by keyboard or
   wheel, and keeps the selected row in view.
 - Text the picker draws keeps to glyphs that common desktop fonts all
@@ -497,6 +531,10 @@ does:
   colours were also checked as people with red or green colour blindness
   see them (simulated): the warning keeps 4.5:1, the rim 3:1.
 - It follows the desktop's dark-mode and high-contrast settings.
+
+The biggest gap: screen readers can't read the picker, as FLTK doesn't tell
+them what's in its windows. So someone who relies on one can't hear why a
+link stopped. `safety_bypass` on a rule avoids that for sites they trust.
 
 We have looked for ways to do better and not yet found an economical
 one: one that doesn't add start-up time or shared libraries. That is a

@@ -613,18 +613,21 @@ fn rules_can_be_a_symlink() {
 fn a_malformed_link_is_asked_about_even_if_a_rule_matches() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
+    // With no display to ask on, that's to refuse.
     let asked = |rules: Option<&str>, links: &[&[u8]]| {
         let f = rules.map_or_else(Fixture::new, Fixture::with_rules);
         let args: Vec<&OsStr> = links.iter().map(|l| OsStr::from_bytes(l)).collect();
-        let err = String::from_utf8_lossy(&f.run(&args).stderr).into_owned();
+        let out = f.run(&args);
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(!err.contains("reddit"), "a link on stderr: {err}");
-        f.launched(1);
-        // The rule's browser is still the suggestion.
-        assert!(
-            !err.contains("picker failed") || err.contains("used 'vivaldi/Social'"),
+        let refused = out.status.code() == Some(1);
+        assert_eq!(
+            err.contains("not opened: the link is malformed, and the picker failed"),
+            refused,
             "{err}"
         );
-        err.contains("picker failed")
+        assert_eq!(f.launched(usize::from(!refused)).is_empty(), refused);
+        refused
     };
     let sound = b"https://www.reddit.com/r/rust";
     for bad in [
@@ -657,11 +660,25 @@ fn a_malformed_link_is_asked_about_even_if_a_rule_matches() {
         let link = [b"\n ", &sound[..], fine].concat();
         assert!(!asked(None, &[&link]), "{}", link.escape_ascii());
     }
+    // A rule can bypass the check, for the links it matches.
+    let bypass = |check| {
+        format!("[[rules]]\nhost = '*.reddit.com'\ntarget = 'vivaldi/Social'\nsafety_bypass = '{check}'\n")
+    };
+    let bad = b"https://www.reddit.com/\xe9";
+    let other = b"https://www.redditmedia.com/\xe9";
+    let rules = bypass("malformed") + "[[rules]]\nhost = '*.redditmedia.com'\ntarget = 'vivaldi/Social'\n";
+    assert!(!asked(Some(&rules), &[bad]));
+    assert!(!asked(Some(&rules), &[bad, sound]));
+    assert!(asked(Some(&rules), &[bad, other]));
+    assert!(asked(Some(&bypass("lookalikes")), &[bad]));
 
     let f = Fixture::new();
     let out = f.stdout(&["--explain", "https://www.reddit.com/\u{202e}"]);
     assert!(
-        out.contains("note:       the link is malformed, so the picker would be shown instead"),
+        out.contains(
+            "note:       the link is malformed, so the picker would be shown instead\n            \
+             safety_bypass = [\"malformed\"] on a rule for it would allow it\n"
+        ),
         "{out}"
     );
     let out = f.stdout(&["--explain", "https://www.reddit.com/\nx y"]);
@@ -735,10 +752,13 @@ fn links_are_opened_exactly_as_received() {
         b"https://www.google.com/url?q=https%3A%2F%2FExample.org%3A443",
         b"file:///tmp/../etc/hosts",
     ];
-    // Opened by the fallback, and by the picker that can't open.
-    for rules in ["fallback = \"vivaldi/Work\"\n", ""] {
+    // Opened by a rule, and by the picker that can't open. Some of these are
+    // odd enough to stop for, unless told not to.
+    for action in ["target = 'vivaldi/Work'", "ask = true"] {
         for unwrap in ["", "unwrap = \"open\"\n"] {
-            let f = Fixture::with_rules(&format!("{rules}{unwrap}"));
+            let f = Fixture::with_rules(&format!(
+                "{unwrap}[[rules]]\nregex = '.'\n{action}\nsafety_bypass = ['user-name', 'malformed']\n"
+            ));
             for link in links {
                 if !unwrap.is_empty() && link.starts_with(b"https://www.google.com/url") {
                     continue; // asked for: see unwrap_open_opens_the_destination
@@ -747,11 +767,115 @@ fn links_are_opened_exactly_as_received() {
                 assert_eq!(
                     got.escape_ascii().to_string(),
                     link.escape_ascii().to_string(),
-                    "{rules:?} {unwrap:?}"
+                    "{action} {unwrap:?}"
                 );
             }
         }
     }
+}
+
+/// The site a deceptive link really goes to, for the tests below.
+const TRICKS: &str = r#"
+[[rules]]
+host = "*.example"
+target = "vivaldi/Work"
+safety_bypass = BYPASS
+[[rules]]
+host = ["example-corp.com", "*.example-corp.com"]
+target = "vivaldi/Work"
+"#;
+
+/// Runs with those rules and no display, so a link that the picker would stop
+/// for is refused. Returns whether it was opened.
+fn opens_unasked(bypass: &str, links: &[&str]) -> bool {
+    let f = Fixture::with_rules(&TRICKS.replace("BYPASS", bypass));
+    assert!(errors(&f).is_empty(), "{bypass}");
+    let out = f.run(links);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!err.contains("example"), "a link on stderr: {err}");
+    let opened = out.status.success();
+    let refusal = "not opened: the link may be deceptive, and the picker failed (";
+    assert_eq!(err.contains(refusal), !opened, "{err}");
+    let launched = f.launched(usize::from(opened));
+    if opened {
+        assert_eq!(
+            launched,
+            [format!("--profile-directory=Profile 1 -- {}", links.join(" "))]
+        );
+    } else {
+        assert!(launched.is_empty(), "{launched:?}");
+    }
+    opened
+}
+
+#[test]
+fn a_deceptive_link_is_not_opened_unasked_without_a_bypass() {
+    let user = "https://example-corp.com@evil.example/";
+    let letter = "https://ex\u{430}mple-corp.example/";
+    let mark = "https://example-corp.com\u{2215}login.evil.example/";
+    let both = "https://me@ex\u{430}mple-corp.example/";
+    let fine = "https://www.example/me@home";
+    let all = "['user-name', 'lookalikes']";
+    for (bypass, links, want) in [
+        ("[]", &[fine][..], true),
+        ("[]", &[user], false),
+        ("[]", &[letter], false),
+        ("[]", &[mark], false),
+        // Each check is its own.
+        ("'user-name'", &[user], true),
+        ("'user-name'", &[letter], false),
+        ("'lookalikes'", &[letter], true),
+        ("'lookalikes'", &[mark], true),
+        ("'lookalikes'", &[user], false),
+        ("'user-name'", &[both], false),
+        ("'malformed'", &[both], false),
+        (all, &[both], true),
+        // Every link needs it, and one rule's isn't for another's links.
+        (all, &[user, letter], true),
+        ("'user-name'", &[user, letter], false),
+        (all, &[user, "https://me@example-corp.com/"], false),
+    ] {
+        assert_eq!(opens_unasked(bypass, links), want, "{bypass} {links:?}");
+    }
+}
+
+/// What the rule matched is inside the wrapper, so that's all it speaks for.
+#[test]
+fn a_bypass_is_not_for_the_wrapper_around_a_link() {
+    let inside = "https://www.google.com/url?q=https%3A%2F%2Fme%40evil.example%2F";
+    let outside = "https://me@www.google.com/url?q=https%3A%2F%2Fevil.example%2F";
+    assert!(!opens_unasked("[]", &[inside]));
+    assert!(opens_unasked("'user-name'", &[inside]));
+    assert!(!opens_unasked("'user-name'", &[outside]));
+}
+
+#[test]
+fn explain_says_what_is_deceptive_and_what_would_allow_it() {
+    let link = "https://me:hunter2@ex\u{430}mple.example/";
+    let explain = |bypass: &str, link: &str| {
+        let f = Fixture::with_rules(&TRICKS.replace("BYPASS", bypass));
+        f.stdout(&["--explain", link])
+    };
+    let out = explain("'user-name'", link);
+    for want in [
+        "deceptive:  \u{201c}me\u{201d} is only a user name, not the site.\n",
+        "(U+0430)",
+        "bypassed:   user-name (safety_bypass, on that rule)\n",
+        "note:       the link may be deceptive, so the picker would be shown instead\n            \
+         safety_bypass = [\"user-name\", \"lookalikes\"] on a rule for it would allow it\n",
+    ] {
+        assert!(out.contains(want), "no {want:?} in:\n{out}");
+    }
+    let out = explain("['user-name', 'lookalikes']", link);
+    assert!(out.contains("bypassed:   user-name, lookalikes ("), "{out}");
+    assert!(!out.contains("note:"), "{out}");
+    // Nothing on a rule allows this.
+    let out = explain(
+        "[]",
+        "https://me@www.google.com/url?q=https%3A%2F%2Fevil.example%2F",
+    );
+    assert!(out.contains("may be deceptive"), "{out}");
+    assert!(!out.contains("would allow it"), "{out}");
 }
 
 /// The limit is on all the links together, as the browser gets them at once.

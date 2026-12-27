@@ -35,6 +35,7 @@ mod clipboard;
 mod colour;
 mod config;
 mod dbus;
+mod deception;
 mod discover;
 mod files;
 mod fnmatch;
@@ -53,7 +54,7 @@ mod urlpattern;
 mod wayland;
 mod x11_colours;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
@@ -61,10 +62,11 @@ use std::process::ExitStatus;
 use crate::asked::{Asked, open_url};
 use crate::clipboard::Selection;
 use crate::config::{Config, load_config};
+use crate::deception::{Check, Trick};
 use crate::discover::{Target, Targets, discover_targets};
 use crate::lang::{EN, Text};
 use crate::launch::{Log, TokenEnv, config_path, launch};
-use crate::matching::{Received, decide, normalise};
+use crate::matching::{Decision, Received, decide, normalise};
 use crate::order::{picker_order, style_for};
 use crate::picker::{End, Handover};
 use crate::quote::{printable, repr, repr_list, shell_join, str_value};
@@ -334,6 +336,39 @@ fn lossy(args: &[OsString]) -> Vec<String> {
     args.iter().map(|a| a.to_string_lossy().into_owned()).collect()
 }
 
+/// The safety checks that `link` fails, in the note about it: what happens
+/// then (`so`), and what would allow it.
+fn explain_unsafe(d: &Decision, link: &Received, open: &OsStr, so: &str) {
+    let mut failed: Vec<Check> = d.warnings().map(Trick::check).collect();
+    let deceptive = !failed.is_empty();
+    if asked::malformed(d, link, open) {
+        failed.push(Check::Malformed);
+    }
+    if failed.is_empty() {
+        return;
+    }
+    let why = if deceptive {
+        "may be deceptive"
+    } else {
+        "is malformed"
+    };
+    println!("note:       the link {why}, so {so}");
+    let mut all = d.bypass.clone();
+    for c in &failed {
+        if !all.contains(c) {
+            all.push(*c);
+        }
+    }
+    let bypass: Vec<String> = all.iter().map(|c| format!("\"{}\"", c.name())).collect();
+    // A bypass is for what the rule matched.
+    if d.on_wrapper.is_empty() && (d.match_url == link.text || !failed.contains(&Check::Malformed)) {
+        println!(
+            "            safety_bypass = [{}] on a rule for it would allow it",
+            bypass.join(", ")
+        );
+    }
+}
+
 fn cmd_explain(urls: &[Received], bad: &[(String, String)], targets: &Targets, cfg: &Config) -> i32 {
     for e in &cfg.errors {
         println!("config error: {e}");
@@ -361,6 +396,13 @@ fn cmd_explain(urls: &[Received], bad: &[(String, String)], targets: &Targets, c
             println!("normalised: {}", printable(&normalise(&d.match_url).text));
         }
         println!("decision:   {}", printable(&d.reason.to_string()));
+        for t in d.on_wrapper.iter().chain(&d.tricks) {
+            println!("deceptive:  {}", printable(&(EN.sign)(&t.sign)));
+        }
+        if !d.bypass.is_empty() {
+            let all: Vec<&str> = d.bypass.iter().map(|c| c.name()).collect();
+            println!("bypassed:   {} (safety_bypass, on that rule)", all.join(", "));
+        }
         if let Some(target) = &d.target {
             let open = if u.is_empty() {
                 vec![]
@@ -378,8 +420,13 @@ fn cmd_explain(urls: &[Received], bad: &[(String, String)], targets: &Targets, c
                     "note:       the link is too long to open (over {} bytes), so the picker would be shown instead",
                     launch::LONGEST
                 );
-            } else if cleanup::malformed(&open) {
-                println!("note:       the link is malformed, so the picker would be shown instead");
+            } else {
+                explain_unsafe(
+                    &d,
+                    link,
+                    &open_url(cfg, &d, link),
+                    "the picker would be shown instead",
+                );
             }
         } else {
             let limit = d
@@ -393,6 +440,12 @@ fn cmd_explain(urls: &[Received], bad: &[(String, String)], targets: &Targets, c
                 .map(|s| format!(", {} preselected", repr(s)))
                 .unwrap_or_default();
             println!("action:     ask{limit}{sugg}");
+            explain_unsafe(
+                &d,
+                link,
+                &open_url(cfg, &d, link),
+                "the picker would warn about it",
+            );
         }
     }
     0
@@ -518,6 +571,14 @@ fn run() -> i32 {
                     }
                     Err(e) if failed => {
                         eprintln!("browser-picker: picker failed ({e})");
+                        return 1;
+                    }
+                    Err(e) if asked.unsafe_unasked().is_some() => {
+                        // Nobody to ask, and stderr is all we have to say so.
+                        let why = asked.unsafe_unasked().unwrap_or_default();
+                        let how = format!("not opened: the link {why}, and the picker failed ({e})");
+                        eprintln!("browser-picker: {how}");
+                        log.write(&format!("{how} {}", repr_list(&lossy(&links))));
                         return 1;
                     }
                     Err(e) => {

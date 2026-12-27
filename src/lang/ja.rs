@@ -11,16 +11,18 @@
 //! - Digits, Latin letters and brackets round a key are half width; sentences
 //!   end in 。.
 
-use super::{Entry, KeyName, Place, Text, Why};
+use super::{Entry, KeyName, Place, Text, Why, code};
 use crate::cleanup::{Fix, Problem};
+use crate::deception::{Alphabet, Sign};
 use crate::matching::Reason;
 
 pub static JA: Text = Text {
     code: "ja",
-    letters: "、。あいうえおかがきぎくけげこさしじすせそただちっつてでとどなにのはびほまみめもよらりるれわをんァア\
-              ィイウェエキクグコサザスセタチッデトドバパピフブプペボマムメャラリルレロンー一上下不中了付件伝体作使修個\
-              元先全内切列別制前加動取受可右合含告問報場多失字定容密対尾左常度式形後御必応性情戻所折択押指換改文方既書\
-              替末正残法済無用略異白目直省示秘移空答終編置能致行表要見視覧詳読警貼起跡返追途通違選長閉開限除集項頭題",
+    letters: "、。「」あいうえおかがきぎくけげこさざしじすせそただちっつてでとどなにのはびほまみめもよらりるれ\
+              わをんァアィイウェエカキギクグコサザシスセタチッテデトドバパピフブプペボマムメャユラリルレロワン\
+              ー一上下不中了付件伝似体作使修個元先全内切列別制前加動取受可右号合名含告問報場多失字安定容密対尾\
+              左常度式形後御必応性情戻所折択押指換改文方既書替末正残法混済無用略異白目直省示秘移種空答終編置能\
+              致行表要見視覧記詳読警貼起跡返追途通違選長閉開限除集項頭題類",
 
     comma: "、",
     and: "、",
@@ -138,6 +140,41 @@ pub static JA: Text = Text {
         Place::Query => "クエリ",
         Place::Fragment => "フラグメント",
     },
+
+    goes_to: |host| format!("警告: このリンクの行き先は{host}です。"),
+    sign: |s| match s {
+        Sign::UserName(Some(name)) => format!("「{name}」はただのユーザー名で、サイトの名前ではありません。"),
+        Sign::UserName(None) => "@の前にあるのはパスワードで、サイトの名前ではありません。".into(),
+        Sign::Mixed(c, Some(Alphabet::Cyrillic)) => format!(
+            "「{c}」({u}) は、ほかの文字に混ざったキリル文字です。",
+            u = code(*c)
+        ),
+        Sign::Mixed(c, Some(Alphabet::Greek)) => format!(
+            "「{c}」({u}) は、ほかの文字に混ざったギリシャ文字です。",
+            u = code(*c)
+        ),
+        Sign::Mixed(c, None) => format!(
+            "「{c}」({u}) は、前後の文字とは別の種類の文字です。",
+            u = code(*c)
+        ),
+        Sign::AllAlike(part, Alphabet::Cyrillic) => {
+            format!("「{part}」は、ラテン文字に似たキリル文字だけでできています。")
+        }
+        Sign::AllAlike(part, Alphabet::Greek) => {
+            format!("「{part}」は、ラテン文字に似たギリシャ文字だけでできています。")
+        }
+        Sign::Mark(c) => format!("「{c}」({u}) は、見かけとは違う記号です。", u = code(*c)),
+    },
+    lift_cover: "安全カバーを開ける",
+    shut_cover: "安全カバーを閉じる",
+    open_in: |browser| format!("{browser}で開く"),
+    cover_shut: |key| match key {
+        Some(k) => format!("開いていません。先に安全カバーを開けてください ({k})。"),
+        None => "開いていません。先にボタンで安全カバーを開けてください。".into(),
+    },
+    cover_lifted: "安全カバーが開いています。リンクはまだ開いていません。",
+    to_lift: "安全カバーを開ける",
+    to_shut: "安全カバーを閉じる",
 
     clipboard: "クリップボード",
     primary: "プライマリ選択",

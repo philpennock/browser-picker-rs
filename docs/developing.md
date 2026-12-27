@@ -96,7 +96,7 @@ BROWSER_PICKER_SWAY_TESTS=1 cargo test --test wayland
 ```
 
 They cover keys, clicks, pointer motion, cleaning up a malformed link,
-copied links, both palettes, activation tokens across workspaces,
+the safety cover on a deceptive one, copied links, both palettes, activation tokens across workspaces,
 descriptors not leaking into the browser, the process that holds the
 clipboard and what ends it, nothing being opened after start-up, and the
 link staying off the process list while the picker waits.
@@ -119,6 +119,7 @@ src/files.rs       reading a file without hanging or filling memory
 src/asked.rs       what to do about the links asked for, as a whole
 src/matching.rs    unwrapping, normalising, rule matching
 src/cleanup.rs     what's wrong with a link, and the clean-ups for it
+src/deception.rs   what makes a link look as if it goes somewhere else
 src/clipboard.rs   what the clipboards hold, and whether that is a link
 src/clipboard/     reading them, under Wayland and on X11
 src/holder.rs      keeping a copied link on the clipboard after the window

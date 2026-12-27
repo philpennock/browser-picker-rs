@@ -84,7 +84,11 @@
           "$ref": "#/definitions/keys"
         },
         "open_as_is": {
-          "description": "Open a malformed link untouched. Needs ctrl+ or alt+. Default: ctrl+enter.",
+          "description": "Open a malformed link untouched, or a deceptive one once its safety cover is lifted. Needs ctrl+ or alt+, or a function key. Default: ctrl+enter.",
+          "$ref": "#/definitions/keys"
+        },
+        "lift_cover": {
+          "description": "Lift the safety cover over a deceptive link, or shut it again. Opens nothing. Needs ctrl+ or alt+, or a function key. Default: f8.",
           "$ref": "#/definitions/keys"
         },
         "read_clipboard": {
@@ -120,6 +124,7 @@
     }
   },
   "definitions": {
+    "safetyCheck": { "type": "string", "enum": ["user-name", "lookalikes", "malformed"] },
     "target": {
       "description": "A target: \"<browser>/<profile name>\", such as \"vivaldi/Work\". `browser-picker --list` shows yours.",
       "type": "string",
@@ -249,6 +254,13 @@
         "suggest": {
           "description": "With ask: the target to preselect, so that Enter opens it.",
           "$ref": "#/definitions/target"
+        },
+        "safety_bypass": {
+          "description": "Turns off a safety check for links that match this rule, so that they open without a warning. \"user-name\": a name before an @, which can pass for the site. \"lookalikes\": letters or marks in the host that pass for others. \"malformed\": bytes that aren't UTF-8, control or invisible characters, or a line break with spaces beside it.",
+          "anyOf": [
+            { "$ref": "#/definitions/safetyCheck" },
+            { "type": "array", "items": { "$ref": "#/definitions/safetyCheck" } }
+          ]
         }
       },
       "allOf": [

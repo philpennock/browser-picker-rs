@@ -1,7 +1,8 @@
 //! Spanish. Formal ("pulse", "copie"), as desktops are.
 
-use super::{Entry, KeyName, Place, Text, Why, count};
+use super::{Entry, KeyName, Place, Text, Why, code, count};
 use crate::cleanup::{Fix, Problem};
+use crate::deception::{Alphabet, Sign};
 use crate::matching::Reason;
 
 pub static ES: Text = Text {
@@ -129,6 +130,44 @@ pub static ES: Text = Text {
         Place::Query => "la consulta",
         Place::Fragment => "el fragmento",
     },
+
+    goes_to: |host| format!("Atención: este enlace lleva a {host}."),
+    sign: |s| match s {
+        Sign::UserName(Some(name)) => format!("«{name}» es solo un nombre de usuario, no el sitio."),
+        Sign::UserName(None) => "Lo que hay delante de la @ es una contraseña, no el sitio.".into(),
+        Sign::Mixed(c, Some(Alphabet::Cyrillic)) => format!(
+            "«{c}» ({u}) es una letra cirílica entre otras que no lo son.",
+            u = code(*c)
+        ),
+        Sign::Mixed(c, Some(Alphabet::Greek)) => format!(
+            "«{c}» ({u}) es una letra griega entre otras que no lo son.",
+            u = code(*c)
+        ),
+        Sign::Mixed(c, None) => format!(
+            "«{c}» ({u}) es de un alfabeto distinto al de las letras que la rodean.",
+            u = code(*c)
+        ),
+        Sign::AllAlike(part, Alphabet::Cyrillic) => {
+            format!("«{part}» solo tiene letras cirílicas que parecen latinas.")
+        }
+        Sign::AllAlike(part, Alphabet::Greek) => {
+            format!("«{part}» solo tiene letras griegas que parecen latinas.")
+        }
+        Sign::Mark(c) => format!(
+            "«{c}» ({u}) no es el signo de puntuación que parece.",
+            u = code(*c)
+        ),
+    },
+    lift_cover: "Levantar la tapa de seguridad",
+    shut_cover: "Cerrar la tapa de seguridad",
+    open_in: |browser| format!("Abrir en {browser}"),
+    cover_shut: |key| match key {
+        Some(k) => format!("Sin abrir: levante antes la tapa de seguridad ({k})."),
+        None => "Sin abrir: levante antes la tapa de seguridad con el botón.".into(),
+    },
+    cover_lifted: "La tapa de seguridad está levantada. Aún no se ha abierto nada.",
+    to_lift: "levantar la tapa de seguridad",
+    to_shut: "cerrar la tapa de seguridad",
 
     clipboard: "Portapapeles",
     primary: "Selección primaria",

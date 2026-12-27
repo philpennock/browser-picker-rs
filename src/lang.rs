@@ -28,6 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub use en::EN;
 
 use crate::cleanup::{Fix, Found, Problem};
+use crate::deception::Sign;
 use crate::matching::Reason;
 
 /// Every language. English is the one to fall back on.
@@ -177,6 +178,22 @@ pub struct Text {
     pub within: fn(&str, &str) -> String,
     pub place: fn(Place) -> &'static str,
 
+    // Deceptive links, and the safety cover over the way to open one: it's
+    // lifted first, with a key or button of its own.
+    /// The host a link really goes to.
+    pub goes_to: fn(&str) -> String,
+    /// What makes it look otherwise. A letter comes with its code.
+    pub sign: fn(&Sign) -> String,
+    pub lift_cover: &'static str,
+    pub shut_cover: &'static str,
+    /// The browser. On a button.
+    pub open_in: fn(&str) -> String,
+    pub cover_shut: fn(Option<&str>) -> String,
+    pub cover_lifted: &'static str,
+    /// What the keys do, in the hint.
+    pub to_lift: &'static str,
+    pub to_shut: &'static str,
+
     // The clipboards.
     pub clipboard: &'static str,
     pub primary: &'static str,
@@ -231,6 +248,12 @@ fn count_in_three(n: usize, one: &str, few: &str, many: &str) -> String {
         _ => many,
     };
     format!("{n} {form}")
+}
+
+/// A letter or mark, for a message about it: "U+0435", as it may look like
+/// another.
+fn code(c: char) -> String {
+    format!("U+{:04X}", c as u32)
 }
 
 /// "a, b and c".
@@ -455,6 +478,11 @@ mod tests {
             t.already_copied,
             t.not_web_link,
             t.ignored,
+            t.lift_cover,
+            t.shut_cover,
+            t.cover_lifted,
+            t.to_lift,
+            t.to_shut,
             t.can_shorten,
             t.cannot_shorten,
             t.copy_instead,
@@ -469,13 +497,19 @@ mod tests {
         .map(String::from)
         .into();
         for key in [None, Some("KEY")] {
-            for f in [t.not_opened, t.not_openable, t.nothing_to_open, t.not_copied] {
+            for f in [
+                t.not_opened,
+                t.not_openable,
+                t.nothing_to_open,
+                t.not_copied,
+                t.cover_shut,
+            ] {
                 let s = f(key);
                 assert_eq!(s.contains("KEY"), key.is_some(), "{}: {s}", t.code);
                 all.push(s);
             }
         }
-        for f in [t.opening, t.has, t.malformed] {
+        for f in [t.opening, t.has, t.malformed, t.goes_to, t.open_in] {
             let s = f("THIS");
             assert!(s.contains("THIS"), "{}: {s}", t.code);
             all.push(s);
@@ -516,6 +550,21 @@ mod tests {
             }
             all.push(t.summaries(&found));
         }
+        use crate::deception::Alphabet::{Cyrillic, Greek};
+        for (sign, names) in [
+            (Sign::UserName(Some("NAME".into())), &["NAME"][..]),
+            (Sign::UserName(None), &["@"]),
+            (Sign::Mixed('a', Some(Cyrillic)), &["a", "U+0061"]),
+            (Sign::Mixed('a', Some(Greek)), &["a", "U+0061"]),
+            (Sign::Mixed('a', None), &["a", "U+0061"]),
+            (Sign::AllAlike("PART".into(), Cyrillic), &["PART"]),
+            (Sign::AllAlike("PART".into(), Greek), &["PART"]),
+            (Sign::Mark('-'), &["-", "U+002D"]),
+        ] {
+            let s = (t.sign)(&sign);
+            assert!(names.iter().all(|n| s.contains(n)), "{}: {s}", t.code);
+            all.push(s);
+        }
         for f in crate::cleanup::FIXES {
             all.push((t.fix)(f).into());
         }
@@ -530,7 +579,7 @@ mod tests {
     /// Liberation Sans and Inter, and their mono faces. Arrows (↑↓→) and
     /// ⚠ aren't: the Xft build has no fallback font, so they drew as boxes.
     fn in_common_fonts(c: char) -> bool {
-        matches!(c, ' '..='\u{ff}' | 'А'..='я') || "–—…ЁёЄєІіЇїҐґ".contains(c)
+        matches!(c, ' '..='\u{ff}' | 'А'..='я') || "–—…“”„ЁёЄєІіЇїҐґ".contains(c)
     }
 
     #[test]
