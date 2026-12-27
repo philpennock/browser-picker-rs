@@ -544,11 +544,33 @@ The biggest gap: screen readers can't read the picker, as FLTK doesn't tell
 them what's in its windows. So someone who relies on one can't hear why a
 link stopped. `safety_bypass` on a rule avoids that for sites they trust.
 
-We have looked for ways to do better and not yet found an economical
-one: one that doesn't add start-up time or shared libraries. That is a
-"not yet", not a "no". If you find a sane option, for example in a newer
-FLTK or a desktop setting that can be read at no start-up cost, raise it
-in an issue or PR with what it would cost.
+A trial in December 2026 closed that gap, and the maintainer chose to leave it
+out for now. It's commit 70e42c3, on the branch `claude/project-thread-6n3otf`:
+
+- **How**: [AccessKit](https://accesskit.dev/) (`accesskit_unix` 0.24.2)
+  described the window beside FLTK, which went on drawing it. It started only
+  if the desktop said that accessibility was in use, which a thread asked while
+  the display was being set up.
+- **What worked**: Orca 46 read and worked the picker, safety cover and
+  clean-ups included, on X11 and on GNOME 46 under native Wayland, as an
+  ordinary user. That's from Orca's log of what it said. KDE wasn't tried, nor
+  did anyone who relies on a screen reader try it.
+- **What it cost**: 78 more crates in `Cargo.lock` (79 to 157) and a binary of
+  7.7 MB, not 5.0. No new shared libraries, and nothing opened after `ready`.
+  With no screen reader running, the median start-up differed by between
+  nothing and 1.2 ms, which is close to the noise.
+- **What crossed D-Bus**, which is how Linux screen readers get everything: a
+  link's host, the names of browsers and profiles, rules' notes, and the
+  picker's own words. Never a link's path, query, fragment or password, and
+  its user name only if that looked like a site's. While accessibility is on,
+  other programs of the same user can read all that, and press the picker's
+  buttons too, the safety cover's among them.
+
+We'd still like an economical way to do better: one that doesn't add
+start-up time or shared libraries, and brings in less than that did. If you find
+a sane option, for example in a newer FLTK or a desktop setting that can be
+read at no start-up cost, raise it in an issue or PR with what it would
+cost.
 
 ## Hygiene
 
