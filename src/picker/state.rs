@@ -359,8 +359,6 @@ pub struct State {
     scroll: i32,
     max_h: i32,
     last_pointer: Option<(i32, i32)>,
-    /// The key held down.
-    held: Option<Key>,
 }
 
 impl State {
@@ -401,7 +399,6 @@ impl State {
             scroll: 0,
             max_h,
             last_pointer: None,
-            held: None,
         };
         st.load(asked, rows);
         st
@@ -956,27 +953,16 @@ impl State {
         }
     }
 
-    /// A key went down, or repeats as it's held. Only moving repeats: after
-    /// Ctrl+C, a C held longer than its Ctrl would open the browser whose
-    /// letter that is.
-    pub fn press(&mut self, p: &Press) -> Outcome {
-        let again = self.held.replace(p.key) == Some(p.key);
+    /// A key went down, or repeats as it's held (`again`). Only moving
+    /// repeats: after Ctrl+C, a C held longer than its Ctrl would open the
+    /// browser whose letter that is.
+    pub fn press(&mut self, p: &Press, again: bool) -> Outcome {
         let moves = [Key::Up, Key::Down, Key::Tab, Key::PageUp, Key::PageDown].contains(&p.key)
             || matches!(self.command(p), Some(Command::Up | Command::Down));
         if again && !moves {
             return Outcome::Nothing;
         }
         self.key(p)
-    }
-
-    pub fn release(&mut self, key: Key) {
-        if self.held == Some(key) {
-            self.held = None;
-        }
-    }
-
-    pub fn holding(&self, key: Key) -> bool {
-        self.held == Some(key)
     }
 
     /// The command this key is for. By its place only if what it types does

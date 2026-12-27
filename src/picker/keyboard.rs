@@ -1,5 +1,7 @@
 //! From what FLTK says about a key press to what the config calls it.
 
+use std::ffi::c_ulong;
+
 use fltk::enums::{Key, Shortcut};
 
 use crate::keys::{Base, Chord};
@@ -58,6 +60,47 @@ impl Press<'_> {
     }
 }
 
+/// Which keys are held down, to tell a repeat from a new press.
+#[derive(Default)]
+pub struct HeldKeys {
+    /// The latest key that isn't a modifier: the only one that repeats.
+    key: Option<Key>,
+    /// The latest modifier. It doesn't end the repeats of the key above.
+    modifier: Option<Key>,
+    /// What was last let go, and when by the X server's clock.
+    let_go: Option<(Key, c_ulong)>,
+}
+
+impl HeldKeys {
+    /// Notes that `key` went down, and says whether that's a repeat.
+    ///
+    /// X11 repeats a key by letting it go and pressing it again at the same
+    /// time (`at`; `None` on Wayland). FLTK hides that if both have come by
+    /// the time it looks, which on a busy machine they often haven't.
+    pub fn press(&mut self, key: Key, at: Option<c_ulong>) -> bool {
+        // Shift, Ctrl, Caps Lock, Meta, Alt, Super and Hyper; AltGr.
+        let modifier = matches!(key.bits(), 0xffe1..=0xffee | 0xfe03);
+        let slot = if modifier {
+            &mut self.modifier
+        } else {
+            &mut self.key
+        };
+        let held = slot.replace(key) == Some(key);
+        held || at.is_some_and(|t| self.let_go == Some((key, t)))
+    }
+
+    pub fn release(&mut self, key: Key, at: Option<c_ulong>) {
+        for slot in [&mut self.key, &mut self.modifier] {
+            slot.take_if(|k| *k == key);
+        }
+        self.let_go = at.map(|t| (key, t));
+    }
+
+    pub fn has(&self, key: Key) -> bool {
+        [self.key, self.modifier].contains(&Some(key))
+    }
+}
+
 fn base(key: Key) -> Option<Base> {
     Some(match key {
         Key::Enter | Key::KPEnter => Base::Named(KeyName::Enter),
@@ -108,6 +151,33 @@ mod tests {
             press(0xff1b, Shortcut::None, "\x1b", Some('q')).letter_by_place(),
             None
         );
+    }
+
+    #[test]
+    fn repeats_are_told_from_new_presses() {
+        let c = Key::from_char('c');
+        let mut held = HeldKeys::default();
+        assert!(!held.press(Key::ControlL, Some(10)));
+        assert!(!held.press(c, Some(20)));
+        held.release(Key::ControlL, Some(30));
+        assert!(held.press(c, Some(500)), "FLTK hid the release");
+        for t in [540, 580] {
+            held.release(c, Some(t));
+            assert!(held.press(c, Some(t)), "FLTK told us of the release");
+        }
+        assert!(!held.press(Key::ShiftL, Some(600)));
+        assert!(held.has(Key::ShiftL) && held.has(c));
+        assert!(held.press(c, Some(620)), "Shift went down meanwhile");
+        held.release(c, Some(700));
+        assert!(!held.has(c));
+        assert!(!held.press(c, Some(701)), "pressed again");
+
+        // Wayland gives no times, and never lets go of a key that repeats.
+        let mut held = HeldKeys::default();
+        assert!(!held.press(c, None));
+        assert!(held.press(c, None));
+        held.release(c, None);
+        assert!(!held.press(c, None));
     }
 
     #[test]
