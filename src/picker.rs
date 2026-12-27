@@ -45,7 +45,7 @@ use display::{
     x11_set_on_top,
 };
 use icons::load_icon;
-use keyboard::Press;
+use keyboard::{HeldKeys, Press};
 use look::{
     Knobs, Palette, apply_text_scale, ask_desktop, choose_palette, choose_palette_from, col, desktop_answer,
     row_fg,
@@ -291,12 +291,14 @@ pub fn run_picker(a: &PickerArgs) -> Result<End, String> {
         let result = result.clone();
         let wl = wl.clone();
         let (read, switched, has_focus) = (read.clone(), switched.clone(), has_focus.clone());
+        let mut held = HeldKeys::default();
         win.handle(move |w, ev| {
             #[cfg(feature = "wayland")]
             if let Some(a) = wl.borrow().activation {
                 a.pump();
             }
             let mut st = state.borrow_mut();
+            let event_time = || (backend == Backend::X11).then(x_event_time);
             let outcome = match ev {
                 Event::Unfocus if st.opening() => Outcome::Cancel,
                 Event::Focus => {
@@ -307,7 +309,7 @@ pub fn run_picker(a: &PickerArgs) -> Result<End, String> {
                 Event::KeyDown | Event::Shortcut => {
                     let key = app::event_key();
                     // A key that wasn't for us comes back as a shortcut.
-                    let back = ev == Event::Shortcut && st.holding(key);
+                    let back = ev == Event::Shortcut && held.has(key);
                     let code = match backend {
                         Backend::X11 => x_key_code(),
                         Backend::Wayland => wl.borrow().key_code(back),
@@ -319,13 +321,14 @@ pub fn run_picker(a: &PickerArgs) -> Result<End, String> {
                         us: code.and_then(us_letter),
                     };
                     if ev == Event::KeyDown {
-                        st.press(&press)
+                        let again = held.press(key, event_time());
+                        st.press(&press, again)
                     } else {
                         st.key(&press)
                     }
                 }
                 Event::KeyUp => {
-                    st.release(app::event_key());
+                    held.release(app::event_key(), event_time());
                     Outcome::NotOurs
                 }
                 Event::Enter | Event::Move | Event::Drag => {

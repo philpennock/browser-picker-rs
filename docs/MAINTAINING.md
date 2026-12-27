@@ -214,6 +214,11 @@ types means nothing to the picker. FLTK only says what a key types. X11's own
 event has its place; under Wayland `src/activation.rs` hears each press
 as well and keeps them in order, as FLTK keeps no event we could look at.
 
+Only keys that move the selection repeat. X11 repeats a held key as a
+release and a press with the same time, and FLTK doesn't always hide the
+release, so `HeldKeys` in `src/picker/keyboard.rs` compares the times.
+Otherwise a C held longer than its Ctrl opens the browser with that letter.
+
 ### What people see is translated, what they paste isn't
 
 `src/lang.rs` picks the language and `src/lang/` has one file for each. The

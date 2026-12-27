@@ -845,24 +845,28 @@ fn the_user_goes_from_one_clipboard_to_the_other() {
 }
 
 /// Ctrl+C with Ctrl let go first: the C goes on repeating, now without it,
-/// and C is Consulting's letter.
+/// and C is Consulting's letter. So it does if Shift goes down meanwhile.
 #[test]
 fn a_held_key_opens_nothing() {
     let Some(d) = display() else { return };
-    let f = Fixture::new();
-    let _c = Owner::new(&d, "clipboard", &[], b"https://example.org/page");
-    let mut p = open_clipboard(&f, &d, "--from-clipboard");
-    xdotool(&d, &["keydown", "ctrl", "keydown", "c", "keyup", "ctrl"]);
-    std::thread::sleep(Duration::from_millis(1200));
-    let waiting = p.waiting();
-    xdotool(&d, &["keyup", "c"]);
-    assert!(waiting, "the held C opened Consulting");
-    p.key("c");
-    assert_eq!(p.wait(), 0);
-    assert_eq!(
-        f.launched(1),
-        ["--profile-directory=Profile 2 -- https://example.org/page"]
-    );
+    let ctrl_first = ["keydown", "ctrl", "keydown", "c", "keyup", "ctrl"];
+    let then_shift = [&ctrl_first[..], &["keydown", "shift"]].concat();
+    for keys in [&ctrl_first[..], &then_shift] {
+        let f = Fixture::new();
+        let _c = Owner::new(&d, "clipboard", &[], b"https://example.org/page");
+        let mut p = open_clipboard(&f, &d, "--from-clipboard");
+        xdotool(&d, keys);
+        std::thread::sleep(Duration::from_millis(1200));
+        let waiting = p.waiting();
+        xdotool(&d, &["keyup", "c", "keyup", "shift"]);
+        assert!(waiting, "{keys:?}: the held C opened Consulting");
+        p.key("c");
+        assert_eq!(p.wait(), 0);
+        assert_eq!(
+            f.launched(1),
+            ["--profile-directory=Profile 2 -- https://example.org/page"]
+        );
+    }
 }
 
 #[test]
