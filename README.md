@@ -57,14 +57,17 @@ part of the build, so you also need CMake, a C++ compiler, and the X11,
 Wayland and Pango headers. libdbus's are needed too: the linker asks for
 them even when the build ends up not using it. On Debian or Ubuntu:
 
-```bash
-sudo apt install cmake g++ libx11-dev libxext-dev libxft-dev libxinerama-dev libxcursor-dev libxrender-dev libxfixes-dev libfontconfig-dev libpango1.0-dev libwayland-dev wayland-protocols libxkbcommon-dev libgl1-mesa-dev libdbus-1-dev
+```sh
+sudo apt install cmake g++ libx11-dev libxext-dev libxft-dev \
+  libxinerama-dev libxcursor-dev libxrender-dev libxfixes-dev \
+  libfontconfig-dev libpango1.0-dev libwayland-dev wayland-protocols \
+  libxkbcommon-dev libgl1-mesa-dev libdbus-1-dev
 ```
 
 Then build and install, which puts the program in `~/.cargo/bin/`. From a
 copy of this repository (recommended):
 
-```bash
+```sh
 git clone https://github.com/philpennock/browser-picker-rs
 cd browser-picker-rs
 cargo install --locked --path .
@@ -78,7 +81,7 @@ Or from crates.io. Cargo doesn't read a crate's own build settings when
 installing it from there, so that FLTK option has to be passed by hand.
 Without it everything still works, just linked to libdbus:
 
-```bash
+```sh
 printf 'set(FLTK_USE_DBUS OFF CACHE BOOL "" FORCE)\n' > "$HOME/fltk-no-dbus.cmake"
 CFLTK_TOOLCHAIN="$HOME/fltk-no-dbus.cmake" cargo install --locked browser-picker
 ```
@@ -86,7 +89,7 @@ CFLTK_TOOLCHAIN="$HOME/fltk-no-dbus.cmake" cargo install --locked browser-picker
 Then make it the default browser. This writes a desktop entry pointing at
 the binary you run, so run the installed one:
 
-```bash
+```sh
 ~/.cargo/bin/browser-picker --install
 ```
 
@@ -123,19 +126,19 @@ instead of Pango/Cairo: about 5 ms faster to the window and 23 fewer
 shared libraries. It needs only the first nine packages above. Add two
 options to either `cargo install` command:
 
-```bash
+```sh
 cargo install --locked --path . --no-default-features --features x11-only
 ```
 
 To see which build you have installed (0 means X11-only):
 
-```bash
+```sh
 ldd ~/.cargo/bin/browser-picker | grep -c wayland
 ```
 
 ## Configure
 
-```bash
+```sh
 browser-picker --edit
 ```
 
@@ -170,11 +173,11 @@ port; anything else there is reported too.
 Targets are `browser/profile name`. To see what it found, and what it
 would do with a link:
 
-```bash
+```sh
 browser-picker --list
 ```
 
-```bash
+```sh
 browser-picker --explain 'https://docs.google.com/document/d/x'
 ```
 
@@ -221,7 +224,7 @@ stays.)
 
 ### Links from the clipboard
 
-```bash
+```sh
 browser-picker --from-clipboard
 ```
 
@@ -259,7 +262,7 @@ editor once you have [one](#configure).
 
 A hotkey needs the program's full path, which this prints:
 
-```bash
+```sh
 echo ~/.cargo/bin/browser-picker --from-clipboard
 ```
 
@@ -286,26 +289,26 @@ whichever reads better, so one `fg` serves light, dark and high contrast.
 
 The picker speaks:
 
-| Language | `language` |
-|---|---|
-| Chinese (simplified) | `"zh_CN"` |
-| Chinese (traditional) | `"zh_TW"` |
-| Dutch | `"nl"` |
-| English | `"en"` |
-| French | `"fr"` |
-| German | `"de"` |
-| Indonesian | `"id"` |
-| Japanese | `"ja"` |
-| Portuguese (Brazilian) | `"pt"` |
-| Russian | `"ru"` |
-| Spanish | `"es"` |
-| Ukrainian | `"uk"` |
-| Vietnamese | `"vi"` |
+| Language               | `language` |
+| ---------------------- | ---------- |
+| Chinese (simplified)   | `"zh_CN"`  |
+| Chinese (traditional)  | `"zh_TW"`  |
+| Dutch                  | `"nl"`     |
+| English                | `"en"`     |
+| French                 | `"fr"`     |
+| German                 | `"de"`     |
+| Indonesian             | `"id"`     |
+| Japanese               | `"ja"`     |
+| Portuguese (Brazilian) | `"pt"`     |
+| Russian                | `"ru"`     |
+| Spanish                | `"es"`     |
+| Ukrainian              | `"uk"`     |
+| Vietnamese             | `"vi"`     |
 
 It follows your desktop, unless you set `language` in the config. To try one
 without changing anything:
 
-```bash
+```sh
 LANG=nl_NL.UTF-8 browser-picker --ask https://example.org/
 ```
 
