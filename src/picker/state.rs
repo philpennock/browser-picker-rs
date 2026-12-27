@@ -681,7 +681,7 @@ impl State {
             c.y += PANEL_Y + 2;
             let top = c.y;
             c.text(
-                &(t.malformed)(&t.summaries(self.cleaner.left(), true)),
+                &(t.malformed)(&t.summaries(self.cleaner.alarming())),
                 BOLD,
                 FONT_SIZE,
                 pal.error,
@@ -712,7 +712,7 @@ impl State {
                 };
                 c.text(what, FONT, FONT_SIZE, pal.text);
             } else {
-                let what = t.summaries(self.cleaner.left(), false);
+                let what = t.summaries(self.cleaner.untidy());
                 c.text(&(t.has)(&what), FONT, FONT_SIZE, pal.text);
             }
             c.y += 4;

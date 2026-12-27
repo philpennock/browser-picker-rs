@@ -89,11 +89,6 @@ impl Problem {
         )
     }
 
-    /// Whether the one-key clean-up does anything about it.
-    pub fn recommended(self) -> bool {
-        self.fixes().iter().any(|f| f.recommended())
-    }
-
     fn fixes(self) -> &'static [Fix] {
         match self {
             Problem::NoScheme => &[Fix::Scheme],
@@ -415,6 +410,20 @@ impl Cleaner {
         &self.left
     }
 
+    /// What's malformed about `links`.
+    pub fn alarming(&self) -> impl Iterator<Item = &Found> {
+        self.left.iter().filter(|f| f.problem.serious())
+    }
+
+    /// The rest that's worth saying: what we'd recommend a clean-up for, and
+    /// what the user has picked one for, as `toggle` would do that again.
+    pub fn untidy(&self) -> impl Iterator<Item = &Found> {
+        let wanted = |fix: &Fix| fix.recommended() || self.ready.has(*fix);
+        self.left
+            .iter()
+            .filter(move |f| !f.problem.serious() && f.problem.fixes().iter().any(wanted))
+    }
+
     /// The clean-ups that would do something, in the order to list them.
     pub fn offered(&self) -> Vec<Fix> {
         let mut all: Vec<Fix> = self
@@ -460,7 +469,7 @@ impl Cleaner {
     /// Whether what would be opened is malformed, so opening it needs a
     /// deliberate confirmation.
     pub fn needs_confirming(&self) -> bool {
-        self.left.iter().any(|f| f.problem.serious())
+        self.alarming().next().is_some()
     }
 
     /// Between the links as received and cleaned up.
@@ -678,6 +687,41 @@ mod tests {
             "https://example.org/#?utm_source=x",
         ] {
             assert!(cleaner(&[link.as_bytes()]).offered().is_empty(), "{link}");
+        }
+    }
+
+    /// Whenever the window offers to clean up, it can say what's wrong, also
+    /// after clean-ups we don't recommend were ticked and unticked again.
+    #[test]
+    fn an_offer_to_clean_up_has_a_reason() {
+        let problems = |c: &Cleaner| c.untidy().map(|f| f.problem).collect::<Vec<_>>();
+        let mut c = cleaner(&[b"https://example.org/?utm_id=1"]);
+        assert!(!c.can_toggle() && problems(&c).is_empty());
+        c.flip(Fix::Tracking);
+        c.flip(Fix::Tracking);
+        assert_eq!(problems(&c), [Problem::Tracking]);
+
+        for link in [
+            &b"https://example.org/a\tb?utm_id=1 "[..],
+            b" https://example.org/\xe9\n \x01\t\xe2\x80\xae?utm_id=1",
+            b"example.org/?utm_id=1",
+        ] {
+            let all = cleaner(&[link]).offered();
+            for picked in 0..1 << all.len() {
+                let mut c = cleaner(&[link]);
+                let pick = |n: &usize| picked >> n & 1 == 1;
+                let picks: Vec<Fix> = (0..all.len()).filter(pick).map(|n| all[n]).collect();
+                for undo in [false, true] {
+                    for &f in &picks {
+                        c.flip(f);
+                        let reason = c.cleaned() || c.needs_confirming() || c.untidy().next().is_some();
+                        assert!(
+                            reason || !c.can_toggle(),
+                            "{link:?}: {picks:?}, undo: {undo}, at {f:?}"
+                        );
+                    }
+                }
+            }
         }
     }
 

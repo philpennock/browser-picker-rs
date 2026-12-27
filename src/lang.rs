@@ -238,14 +238,9 @@ impl Text {
         what + self.stop + (self.about)(f.problem)
     }
 
-    /// The problems in words, the serious ones or the others that are worth
-    /// a clean-up.
-    pub fn summaries(&self, found: &[Found], serious: bool) -> String {
-        let all: Vec<String> = found
-            .iter()
-            .filter(|f| f.problem.serious() == serious && f.problem.recommended())
-            .map(|f| self.summary(f))
-            .collect();
+    /// The problems in words, in one list.
+    pub fn summaries<'a>(&self, found: impl IntoIterator<Item = &'a Found>) -> String {
+        let all: Vec<String> = found.into_iter().map(|f| self.summary(f)).collect();
         list(self, &all)
     }
 }
@@ -432,8 +427,7 @@ mod tests {
                 all.push(t.summary(f));
                 all.push(t.detail(f));
             }
-            all.push(t.summaries(&found, true));
-            all.push(t.summaries(&found, false));
+            all.push(t.summaries(&found));
         }
         for f in crate::cleanup::FIXES {
             all.push((t.fix)(f).into());
@@ -486,19 +480,14 @@ mod tests {
     fn problems_in_a_list() {
         let [once, twice] = trouble();
         assert_eq!(
-            EN.summaries(&twice, true),
-            "malformed UTF-8 in 2 places, 2 line breaks with spaces beside them, 2 control characters and 2 invisible characters"
+            EN.summaries(&twice[..3]),
+            "malformed UTF-8 in 2 places, 2 line breaks with spaces beside them and 2 line breaks or tabs inside it"
         );
         assert_eq!(
-            EN.summaries(&twice, false),
-            "2 line breaks or tabs inside it and spaces or the like at the start and the end"
-        );
-        assert_eq!(
-            EN.summaries(&once[..2], true),
+            EN.summaries(&once[..2]),
             "no https:// at the start and malformed UTF-8 in 1 place"
         );
-        assert_eq!(EN.summaries(&once[..1], true), "no https:// at the start");
-        assert_eq!(EN.summaries(&[], true), "");
+        assert_eq!(EN.summaries(&once[..1]), "no https:// at the start");
         // Not the first byte: that would be half a letter.
         assert_eq!(capital("éà"), "Éà");
         assert_eq!(capital(""), "");
