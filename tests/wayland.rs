@@ -557,6 +557,7 @@ fn nothing_is_acquired_after_start_up_on_wayland() {
         ("clean up in ja", OsStr::from_bytes(MALFORMED), &TOUR[..]),
         ("clean up in vi", OsStr::from_bytes(MALFORMED), &TOUR[..]),
         ("clean up in zh_CN", OsStr::from_bytes(MALFORMED), &TOUR[..]),
+        ("decoded", OsStr::new(PUNYCODE), &["ctrl+l", "2"][..]),
         ("cover", OsStr::new(DECEPTIVE), &COVER_TOUR[..]),
         ("cover in ja", OsStr::new(DECEPTIVE), &COVER_TOUR[..]),
         ("cover in zh_CN", OsStr::new(DECEPTIVE), &COVER_TOUR[..]),
@@ -674,6 +675,9 @@ fn malformed_link_is_confirmed_or_cleaned_up_on_wayland() {
         assert_eq!(f.arg().as_deref(), Some(want), "{keys:?}");
     }
 }
+
+/// A host in Japanese, which shows only once it's decoded.
+const PUNYCODE: &str = "https://xn--r8jz45g.example/?x";
 
 /// Two sorts of deceptive, with a mark that few fonts have.
 const DECEPTIVE: &str = "https://example-corp.com@ex\u{430}mple\u{29f8}x.example/";

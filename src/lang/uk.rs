@@ -140,6 +140,7 @@ pub static UK: Text = Text {
     },
 
     goes_to: |host| format!("Увага: це посилання веде на {host}."),
+    decoded: |name| format!("Після розкодування ім'я з xn-- виглядає так: «{name}»."),
     sign: |s| match s {
         Sign::UserName(Some(name)) => format!("«{name}» — це лише ім'я користувача, а не сайт."),
         Sign::UserName(None) => "Перед @ стоїть пароль, а не сайт.".into(),

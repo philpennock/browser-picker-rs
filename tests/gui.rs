@@ -259,6 +259,43 @@ fn a_picked_link_is_opened_exactly_as_received() {
     assert_eq!(f.launched(1), [format!("--profile-directory=Profile 1 -- {ODD}")]);
 }
 
+/// The picker says how a punycode host reads, which takes a line. A fake one
+/// that a rule lets through gets none: nothing would say that it's fake.
+#[test]
+fn a_punycode_host_is_shown_decoded() {
+    let Some(d) = display() else { return };
+    let rules = format!(
+        "{}\n[[rules]]\nhost = 'xn--xample-2of.com'\ntarget = 'vivaldi/Work'\nsafety_bypass = 'lookalikes'\n",
+        common::FIXTURE_RULES
+    );
+    let height = |link: &str| {
+        let f = Fixture::with_rules(&rules);
+        // `--ask` gives each the same reason, so the same lines otherwise.
+        let p = Picker::open(&f, &d, &["--ask", link]);
+        let h = p.geometry().3;
+        p.key("1");
+        assert_eq!(p.wait(), 0);
+        assert_eq!(
+            f.launched(1),
+            [format!("--profile-directory=Profile 1 -- {link}")]
+        );
+        h
+    };
+    let plain = height("https://example.org/");
+    let decoded = height("https://xn--bcher-kva.example/");
+    assert!((10..30).contains(&(decoded - plain)), "{plain}, then {decoded}");
+    assert_eq!(height("https://b\u{fc}cher.example/"), plain);
+    assert_eq!(height("https://xn--xample-2of.com/"), plain);
+
+    // Under the cover it's beside the warning, and nowhere else.
+    let covered = |link: &str| {
+        let p = Picker::open(&Fixture::new(), &d, &["--ask", link]);
+        p.geometry().3
+    };
+    let taller = covered("https://me@xn--bcher-kva.example/") - covered("https://me@example.org/");
+    assert_eq!(taller, decoded - plain);
+}
+
 #[test]
 fn letter_key_opens_its_target() {
     let Some(d) = display() else { return };
@@ -695,6 +732,9 @@ fn a_copy_ends_with_the_time_limit_or_the_display() {
     assert!(ends(holder), "stayed when the display went away");
 }
 
+/// A host in Japanese, which shows only once it's decoded.
+const PUNYCODE: &str = "https://xn--r8jz45g.example/?x";
+
 /// Gives Personal the icon that its style in the fixture rules names.
 fn add_icon(f: &Fixture) {
     let icons = f.home().join(".local/share/icons");
@@ -738,6 +778,7 @@ fn nothing_is_acquired_after_start_up() {
         ("clean up in vi", ask(malformed()), &tour[..]),
         ("clean up in zh_CN", ask(malformed()), &tour[..]),
         ("clean up in zh_TW", ask(malformed()), &tour[..]),
+        ("decoded", ask(PUNYCODE.into()), &["ctrl+l", "2"][..]),
         ("cover", ask(lookalike.into()), &COVER_TOUR[..]),
         ("cover in ja", ask(lookalike.into()), &COVER_TOUR[..]),
         ("cover in ru", ask(lookalike.into()), &COVER_TOUR[..]),

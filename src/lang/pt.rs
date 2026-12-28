@@ -137,6 +137,7 @@ pub static PT: Text = Text {
     },
 
     goes_to: |host| format!("Atenção: este link leva a {host}."),
+    decoded: |name| format!("Decodificado, o nome com xn-- fica assim: “{name}”."),
     sign: |s| match s {
         Sign::UserName(Some(name)) => format!("“{name}” é só um nome de usuário, não o site."),
         Sign::UserName(None) => "O que vem antes do @ é uma senha, não o site.".into(),

@@ -878,6 +878,36 @@ fn explain_says_what_is_deceptive_and_what_would_allow_it() {
     assert!(!out.contains("would allow it"), "{out}");
 }
 
+#[test]
+fn explain_shows_a_punycode_host_decoded() {
+    let f = Fixture::new();
+    let decoded = |link: &str| {
+        let out = f.stdout(&["--explain", link]);
+        let line = out.lines().find_map(|l| l.strip_prefix("decoded:    "));
+        (line.map(str::to_string), out)
+    };
+    let (name, out) = decoded("https://XN--Bcher-KVA.example/x");
+    assert_eq!(name.as_deref(), Some("b\u{fc}cher.example"), "{out}");
+    assert!(
+        out.contains("normalised: https://xn--bcher-kva.example/x\n"),
+        "{out}"
+    );
+    // A fake one comes with its warning.
+    let (name, out) = decoded("https://xn--xample-2of.com/");
+    assert_eq!(name.as_deref(), Some("\u{435}xample.com"), "{out}");
+    assert!(out.contains("deceptive:  ") && out.contains("U+0435"), "{out}");
+    // Of the link inside a wrapper, as that's where it goes.
+    let (name, out) = decoded("https://www.google.com/url?q=https%3A%2F%2Fxn--bcher-kva.example%2F");
+    assert_eq!(name.as_deref(), Some("b\u{fc}cher.example"), "{out}");
+    for link in [
+        "https://b\u{fc}cher.example/",
+        "https://example.org/xn--bcher-kva",
+    ] {
+        let (name, out) = decoded(link);
+        assert_eq!(name, None, "{out}");
+    }
+}
+
 /// The limit is on all the links together, as the browser gets them at once.
 /// Without a display, there's no picker to say so.
 #[test]
