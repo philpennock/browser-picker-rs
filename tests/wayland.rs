@@ -378,7 +378,7 @@ fn slow_browser(f: &Fixture, before: &str) {
         "#!/bin/sh\necho started >> \"$TESTDIR/launched\"\nsleep {before}\n\
          printf '%s|' \"$XDG_ACTIVATION_TOKEN\" > \"$TESTDIR/token\"\nexec sleep 8\n"
     );
-    std::fs::write(f.bin().join("vivaldi"), script).unwrap();
+    f.set_program("vivaldi", &script);
 }
 
 /// GNOME refuses a token once the window it was made for has gone. sway

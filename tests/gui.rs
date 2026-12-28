@@ -1368,11 +1368,10 @@ fn appearance_picks_the_palette() {
 fn browser_gets_no_stray_descriptors() {
     let Some(d) = display() else { return };
     let f = Fixture::new();
-    std::fs::write(
-        f.bin().join("vivaldi"),
+    f.set_program(
+        "vivaldi",
         "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TESTDIR/launched\"\nls -l /proc/self/fd/ > \"$TESTDIR/fds\"\nps -o sid= -p $$ > \"$TESTDIR/sid\"\n",
-    )
-    .unwrap();
+    );
     let p = Picker::open(&f, &d, &[UNMATCHED]);
     let picker_pid = p.child.id();
     p.key("1");
@@ -1420,7 +1419,7 @@ fn the_picker_shows_when_a_rules_browser_fails() {
     for end in ["sleep 0.5; exit 127", "kill -SEGV $$", "unrunnable"] {
         let f = Fixture::new();
         let given_up = if end == "unrunnable" {
-            std::fs::write(f.bin().join("vivaldi"), "#!/nonexistent/interpreter\n").unwrap();
+            f.set_program("vivaldi", "#!/nonexistent/interpreter\n");
             0
         } else {
             f.fail_once(end);

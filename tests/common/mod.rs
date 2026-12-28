@@ -6,7 +6,6 @@
 #![allow(dead_code)]
 
 use std::ffi::OsStr;
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -31,13 +30,10 @@ impl Fixture {
         std::fs::create_dir_all(f.home().join(".config/vivaldi")).unwrap();
         std::fs::write(f.home().join(".config/vivaldi/Local State"), LOCAL_STATE).unwrap();
         std::fs::create_dir_all(f.bin()).unwrap();
-        let fake = f.bin().join("vivaldi");
-        std::fs::write(
-            &fake,
+        f.set_program(
+            "vivaldi",
             "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TESTDIR/launched\"\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         f.set_rules(rules);
         f
     }
@@ -45,13 +41,26 @@ impl Fixture {
     /// Another fake browser on `$PATH`, named `cmd`, that records
     /// `cmd: <args>` in `TESTDIR/launched`.
     pub fn add_browser(&self, cmd: &str) {
-        let fake = self.bin().join(cmd);
-        std::fs::write(
-            &fake,
+        self.set_program(
+            cmd,
             "#!/bin/sh\nprintf '%s: %s\\n' \"${0##*/}\" \"$*\" >> \"$TESTDIR/launched\"\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
+    }
+
+    /// Writes `script` as the program `name` on `$PATH`, replacing any there.
+    ///
+    /// A shell writes the file, because this process must never have it open
+    /// for writing. Tests run in parallel, and a process that another test
+    /// starts at that moment holds a copy of the descriptor until its exec.
+    /// Until then the kernel refuses to run the script: "Text file busy".
+    pub fn set_program(&self, name: &str, script: &str) {
+        let status = Command::new("/bin/sh")
+            .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(self.bin().join(name))
+            .arg(script)
+            .status()
+            .unwrap();
+        assert!(status.success(), "could not write the fake {name}: {status}");
     }
 
     pub fn root(&self) -> &Path {
@@ -136,12 +145,11 @@ impl Fixture {
     /// `XDG_ACTIVATION_TOKEN|DESKTOP_STARTUP_ID|`, in `TESTDIR/token`. (Shell
     /// builtins only: the CLI tests' PATH has nothing else.)
     pub fn record_tokens(&self) {
-        std::fs::write(
-            self.bin().join("vivaldi"),
+        self.set_program(
+            "vivaldi",
             "#!/bin/sh\nprintf '%s|%s|' \"$XDG_ACTIVATION_TOKEN\" \"$DESKTOP_STARTUP_ID\" > \"$TESTDIR/token\"\n\
              printf '%s\\n' \"$*\" >> \"$TESTDIR/launched\"\n",
-        )
-        .unwrap();
+        );
     }
 
     /// What `record_tokens` recorded, waiting briefly for it.
@@ -168,17 +176,16 @@ impl Fixture {
             "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TESTDIR/launched\"\n\
              [ -e \"$TESTDIR/failed\" ] && exit 0\n: > \"$TESTDIR/failed\"\n{end}\n"
         );
-        std::fs::write(self.bin().join("vivaldi"), script).unwrap();
+        self.set_program("vivaldi", &script);
     }
 
     /// Makes the fake browser record its last argument exactly, for `arg`.
     pub fn record_arg(&self) {
         // A nul marks the end, so half a write isn't taken for the whole.
-        std::fs::write(
-            self.bin().join("vivaldi"),
+        self.set_program(
+            "vivaldi",
             "#!/bin/sh\nfor a; do :; done\nprintf '%s\\0' \"$a\" > \"$TESTDIR/arg\"\n",
-        )
-        .unwrap();
+        );
     }
 
     /// What `record_arg` recorded, waiting briefly for it.

@@ -1029,7 +1029,9 @@ fn activation_token_passes_through_when_no_picker_shows() {
             ("XDG_ACTIVATION_TOKEN", "tok-123"),
             ("DESKTOP_STARTUP_ID", "tok-123"),
         ];
-        assert_eq!(f.run_env(&[link], &env).status.code(), Some(0));
+        let out = f.run_env(&[link], &env);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{link}: {stderr}");
         assert_eq!(f.tokens(), Some(("tok-123".into(), "tok-123".into())), "{link}");
     }
 }
@@ -1039,7 +1041,7 @@ fn launch_failure_exits_1() {
     let f = Fixture::new();
     // vivaldi found during discovery, then gone before launch: simulate with
     // a fake that isn't runnable.
-    std::fs::write(f.bin().join("vivaldi"), "#!/nonexistent/interpreter\n").unwrap();
+    f.set_program("vivaldi", "#!/nonexistent/interpreter\n");
     let out = f.run(&["https://github.com/example-oss/x"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("Could not start vivaldi"));
@@ -1155,10 +1157,7 @@ fn other_config_file() {
 #[test]
 fn edit_runs_the_editor() {
     let f = Fixture::new();
-    let fake = f.bin().join("vim");
-    std::fs::write(&fake, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$TESTDIR/edited\"\n").unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    f.set_program("vim", "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$TESTDIR/edited\"\n");
     let out = f.run(&["-e", "--config", "sub/dir/r.toml"]);
     assert_eq!(
         out.status.code(),
@@ -1189,7 +1188,7 @@ fn edit_runs_the_editor() {
     assert!(edited.starts_with("-R\n+/"), "{edited}");
 
     // No editor at all.
-    std::fs::remove_file(&fake).unwrap();
+    std::fs::remove_file(f.bin().join("vim")).unwrap();
     assert_eq!(f.run(&["--edit"]).status.code(), Some(69));
 }
 
@@ -1241,11 +1240,10 @@ fn the_command_line_stays_in_english() {
 #[test]
 fn the_browser_gets_no_variable_of_ours() {
     let f = Fixture::with_rules("language = 'ja'");
-    std::fs::write(
-        f.bin().join("vivaldi"),
+    f.set_program(
+        "vivaldi",
         "#!/bin/sh\nprintf '%s||' \"${PANGO_LANGUAGE-none}\" > \"$TESTDIR/token\"\n",
-    )
-    .unwrap();
+    );
     for (env, want) in [(&[][..], "none"), (&[("PANGO_LANGUAGE", "fr")], "fr")] {
         f.run_env(&["https://example.org/"], env);
         assert_eq!(f.tokens().expect("opened").0, want);
@@ -1454,12 +1452,10 @@ fn install_survives_an_odd_schema() {
 /// `unknown`, which we refuse, in mimeapps.list and in our desktop entry.
 #[test]
 fn install_undoes_what_xdg_settings_adds() {
-    use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new();
     // Shell builtins only: the PATH here has nothing else.
-    let fake = f.bin().join("xdg-settings");
-    std::fs::write(
-        &fake,
+    f.set_program(
+        "xdg-settings",
         r#"#!/bin/sh
 printf '%s\n' '[Default Applications]' 'x-scheme-handler/mailto=mail.desktop' \
   "text/html=$3" "x-scheme-handler/http=$3" "x-scheme-handler/https=$3" \
@@ -1468,9 +1464,7 @@ printf '%s\n' '[Desktop Entry]' \
   'MimeType=x-scheme-handler/unknown;x-scheme-handler/about;x-scheme-handler/http;' \
   > "$HOME/.local/share/applications/$3"
 "#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     // A symlink, as people keep it with their dotfiles: it must stay one.
     let list = f.home().join(".config/mimeapps.list");
     std::fs::write(f.home().join("dotfiles.list"), "").unwrap();
@@ -1510,7 +1504,6 @@ printf '%s\n' '[Desktop Entry]' \
 /// a wait doesn't look like a hang, and a failure says why.
 #[test]
 fn install_names_each_command_before_running_it() {
-    use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new();
     // Each fake copies what --install had printed by the time it started.
     // Shell builtins only: the PATH here has nothing else.
@@ -1518,13 +1511,11 @@ fn install_names_each_command_before_running_it() {
         ("xdg-settings", "exit 0"),
         ("xdg-mime", "echo 'no luck' >&2; exit 3"),
     ] {
-        let fake = f.bin().join(tool);
         let script = format!(
             "#!/bin/sh\nwhile read -r l; do printf '%s\\n' \"$l\"; done \
              < \"$TESTDIR/stdout\" > \"$TESTDIR/seen-{tool}\"\n{end}\n"
         );
-        std::fs::write(&fake, script).unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        f.set_program(tool, &script);
     }
     let stdout = f.root().join("stdout");
     let status = std::process::Command::new(common::BIN)
