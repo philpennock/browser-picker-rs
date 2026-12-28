@@ -193,7 +193,7 @@
           "type": "string"
         },
         "key": {
-          "description": "A single letter that picks this button.",
+          "description": "A single letter that picks this button. No two buttons can have the same. A browser's goes to the first of its profiles.",
           "type": "string",
           "pattern": "^\\p{Alphabetic}$"
         },

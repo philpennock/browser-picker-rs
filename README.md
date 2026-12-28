@@ -163,6 +163,11 @@ bg = "#10B981"
 key = "w"
 ```
 
+Two buttons can't share a `key`: if a picker would show both, that's a
+mistake, and until you fix it only one of them has the letter. A `key` for a
+whole browser, under `[style.firefox]` say, goes to the first of its profiles
+in the picker that has none of its own.
+
 A `url` pattern is `scheme://host/path`, and `*` never crosses from one of
 those parts into the next: `https://*.example.com/*` can't match
 `https://evil.example/?u=https://www.example.com/`. A pattern without all

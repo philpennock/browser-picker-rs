@@ -47,7 +47,8 @@ language = "auto"
 #   bg, fg        colours: "#rrggbb" or a name like "firebrick". fg is
 #                 optional: an fg that wouldn't read on bg (in dark or
 #                 high-contrast mode too) gives way to black or white.
-#   key           a letter that picks this button
+#   key           a letter that picks this button; no two can have the same.
+#                 A browser's goes to the first of its profiles
 #   label         replaces "Vivaldi — Work"
 #   icon          an extra icon: theme name or image path
 #   browser_icon  false hides the browser's icon

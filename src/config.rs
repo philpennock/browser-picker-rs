@@ -18,7 +18,7 @@ use crate::discover::Targets;
 use crate::files::{read_any, read_regular, text};
 use crate::keys::Keys;
 use crate::lang::{self, Text};
-use crate::order::resolve_hidden;
+use crate::order::{letter_clashes, resolve_hidden};
 use crate::paths::config_path;
 use crate::quote::{repr, repr_value, str_value};
 use crate::urlpattern::{UrlPattern, parse_host};
@@ -184,6 +184,8 @@ pub fn load_config(path: &Path, targets: &Targets) -> Config {
     patterns.sort();
     patterns.extend(cfg.hide.iter().cloned());
     cfg.hidden = resolve_hidden(&patterns, targets, &mut cfg);
+    let clashes = letter_clashes(&cfg, targets);
+    cfg.errors.extend(clashes);
     cfg
 }
 

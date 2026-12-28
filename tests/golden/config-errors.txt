@@ -721,3 +721,46 @@ action:     open in 'vivaldi/Personal'
 command:    vivaldi --profile-directory=Default -- https://k.example/
 note:       config has errors, so the picker would be shown instead
 
+### bad config 17
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: style.'vivaldi/Social': key: 'vivaldi/Work' has the letter 'w' too
+  config error: style.'vivaldi/Personal': key: 'vivaldi/Banking' has the letter 'p' too
+targets:
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+                                   key=p
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   key=w
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+                                   key=w
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+                                   key=W
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'  [hidden]
+                                   key=p
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'  [hidden]
+                                   key=w
+  skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: style.'vivaldi/Social': key: 'vivaldi/Work' has the letter 'w' too
+config error: style.'vivaldi/Personal': key: 'vivaldi/Banking' has the letter 'p' too
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   rule 3
+action:     ask limited to ['vivaldi/Old Test', 'vivaldi/Old Test']
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   rule 1
+action:     ask limited to ['vivaldi/Banking', 'vivaldi/Personal']
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   rule 2
+action:     ask limited to ['vivaldi/Personal', 'vivaldi/Banking']
+

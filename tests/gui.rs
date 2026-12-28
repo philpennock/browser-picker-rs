@@ -282,6 +282,39 @@ fn letter_key_opens_its_target() {
 }
 
 #[test]
+fn a_letter_that_several_buttons_have_opens_one_of_them() {
+    let Some(d) = display() else { return };
+    let style = |id: &str, key: &str| format!("[style.\"{id}\"]\nkey = \"{key}\"\n");
+    for (rules, profile) in [
+        // The upper of two: Work is above Consulting.
+        (
+            style("vivaldi/Consulting", "w") + &style("vivaldi/Work", "W"),
+            "Profile 1",
+        ),
+        // The browser's letter: its first profile without one of its own.
+        (
+            style("vivaldi", "w") + &style("vivaldi/Personal", "p"),
+            "Profile 1",
+        ),
+        // A profile's own letter comes before the browser's.
+        (
+            style("vivaldi", "w") + &style("vivaldi/Social", "w"),
+            "Profile 10",
+        ),
+    ] {
+        let f = Fixture::with_rules(&rules);
+        let p = Picker::open(&f, &d, &[UNMATCHED]);
+        p.key("w");
+        assert_eq!(p.wait(), 0, "{rules}");
+        assert_eq!(
+            f.launched(1),
+            [format!("--profile-directory={profile} -- {UNMATCHED}")],
+            "{rules}"
+        );
+    }
+}
+
+#[test]
 fn number_key_opens_that_row() {
     let Some(d) = display() else { return };
     let f = Fixture::new();

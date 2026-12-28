@@ -350,6 +350,34 @@ target = "vivaldi/Personal"
 safety_bypass = ["user-name", "lookalikes", "malformed"]
 "#
         .into(),
+        // Work and Social clash, and so do Banking and Personal, but only in
+        // the rule's picker. Old Test is never shown with Work. Consulting
+        // has the browser's letter, which is Work's too: no mistake.
+        r#"
+hide = ["vivaldi/Banking", "vivaldi/Old Test"]
+[style.vivaldi]
+key = "w"
+[style."vivaldi/Social"]
+key = "W"
+[style."vivaldi/Work"]
+key = "w"
+[style."vivaldi/Old Test"]
+key = "w"
+[style."vivaldi/Banking"]
+key = "p"
+[style."vivaldi/Personal"]
+key = "p"
+[[rules]]
+host = "j.example"
+ask = ["vivaldi/Banking", "vivaldi/Personal"]
+[[rules]]
+host = "k.example"
+ask = ["vivaldi/Personal", "vivaldi/Banking"]
+[[rules]]
+host = "example.org"
+ask = ["vivaldi/Old Test", "vivaldi/Old Test"]
+"#
+        .into(),
     ];
     for (i, c) in bad_configs.iter().enumerate() {
         t.note(&format!("bad config {}", i + 1));

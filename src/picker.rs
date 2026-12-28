@@ -43,7 +43,7 @@ use crate::holder::{self, Owner};
 use crate::keys::us_letter;
 use crate::lang::{EN, Text};
 use crate::launch::TokenEnv;
-use crate::order::{picker_order, style_for};
+use crate::order::{letters, picker_order, style_for};
 use crate::trace;
 pub use display::has_display;
 use display::{
@@ -156,7 +156,9 @@ pub struct Kept {
 /// `choices`, or all but the hidden ones.
 fn build_rows(a: &PickerArgs, pal: &Palette, choices: Option<&[String]>, icon_cache: &mut Icons) -> Vec<Row> {
     let mut rows = Vec::new();
-    for tid in picker_order(a.cfg, a.targets, choices) {
+    let order = picker_order(a.cfg, a.targets, choices);
+    let (letters, _) = letters(a.cfg, a.targets, &order);
+    for tid in order {
         let Some(t) = a.targets.get(&tid) else { continue };
         let st = style_for(a.cfg, t);
         let s = |k: &str| st.get(k).and_then(|v| v.as_str());
@@ -182,7 +184,10 @@ fn build_rows(a: &PickerArgs, pal: &Palette, choices: Option<&[String]>, icon_ca
         rows.push(Row {
             number: rows::number(rows.len()),
             label: s("label").map(str::to_string).unwrap_or_else(|| t.label.clone()),
-            key: s("key").map(str::to_lowercase),
+            key: letters
+                .iter()
+                .find(|l| l.target.id == tid)
+                .map(|l| l.letter.clone()),
             id: tid,
             icons,
             bg,

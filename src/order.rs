@@ -7,6 +7,7 @@ use toml::Table;
 use crate::config::Config;
 use crate::discover::{Target, Targets};
 use crate::fnmatch::{fnmatchcase, is_glob};
+use crate::quote::repr;
 
 /// Exact ids always hide; glob patterns skip anything the config mentions.
 pub fn resolve_hidden(patterns: &[String], targets: &Targets, cfg: &mut Config) -> Vec<String> {
@@ -50,7 +51,7 @@ pub fn resolve_hidden(patterns: &[String], targets: &Targets, cfg: &mut Config) 
                 hidden.push(p.clone());
             }
         } else {
-            errors.push(format!("hide: unknown target {}", crate::quote::repr(p)));
+            errors.push(format!("hide: unknown target {}", repr(p)));
         }
     }
     cfg.errors.extend(errors);
@@ -91,6 +92,87 @@ pub fn picker_order(cfg: &Config, targets: &Targets, restrict: Option<&[String]>
     let rest: Vec<String> = pool.iter().filter(|t| !out.contains(t)).cloned().collect();
     out.extend(rest);
     out
+}
+
+/// A target's letter in the picker.
+pub struct Letter<'a> {
+    pub target: &'a Target,
+    pub letter: String,
+    /// The style it's from: the target's own, or its browser's.
+    style: &'a str,
+}
+
+impl<'a> Letter<'a> {
+    fn new(cfg: &'a Config, target: &'a Target) -> Option<Self> {
+        [&target.id, &target.browser].into_iter().find_map(|style| {
+            let letter = cfg.style(style)?.get("key")?.as_str()?.to_lowercase();
+            Some(Letter {
+                target,
+                letter,
+                style,
+            })
+        })
+    }
+
+    fn is_own(&self) -> bool {
+        self.style == self.target.id
+    }
+}
+
+/// The letters for a picker that shows `order`, and the pairs of styles that
+/// clash, first the one that loses. Each letter goes to one target: one with
+/// that letter in its own style before one that has it from its browser's,
+/// and otherwise the higher in the picker.
+///
+/// A browser's profiles share its style, so they don't clash over the letter
+/// in it. If they did, adding a profile to the browser would be a mistake in
+/// the config, and stop every rule.
+pub fn letters<'a>(
+    cfg: &'a Config,
+    targets: &'a Targets,
+    order: &[String],
+) -> (Vec<Letter<'a>>, Vec<(Letter<'a>, &'a str)>) {
+    let mut all: Vec<Letter> = order
+        .iter()
+        .filter_map(|id| Letter::new(cfg, targets.get(id)?))
+        .collect();
+    all.sort_by_key(|l| !l.is_own());
+    let mut given: Vec<Letter> = Vec::new();
+    let mut clashes = Vec::new();
+    for l in all {
+        match given.iter().find(|g| g.letter == l.letter) {
+            None => given.push(l),
+            Some(g) if !l.is_own() && g.target.browser == l.target.browser => {}
+            Some(g) if g.style == l.style => {} // a rule lists it twice
+            Some(g) => clashes.push((l, g.style)),
+        }
+    }
+    (given, clashes)
+}
+
+/// A mistake for every two styles with the same letter, if some picker shows
+/// both: the usual one, or one that a rule limits to a few targets.
+pub fn letter_clashes(cfg: &Config, targets: &Targets) -> Vec<String> {
+    let limited = cfg.rules.iter().filter_map(|r| r.ask.as_deref());
+    let mut seen: Vec<[&str; 2]> = Vec::new();
+    let mut errors = Vec::new();
+    for choices in std::iter::once(None).chain(limited.map(Some)) {
+        let order = picker_order(cfg, targets, choices);
+        for (lost, winner) in letters(cfg, targets, &order).1 {
+            // Another picker may show the two the other way round.
+            if seen.contains(&[lost.style, winner]) || seen.contains(&[winner, lost.style]) {
+                continue;
+            }
+            seen.push([lost.style, winner]);
+            errors.push(format!(
+                "style.{}: key: {} has the letter {} too",
+                repr(lost.style),
+                repr(winner),
+                repr(&lost.letter)
+            ));
+        }
+    }
+    errors
 }
 
 /// The browser's style, overridden key by key by the target's own.

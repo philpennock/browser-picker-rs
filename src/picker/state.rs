@@ -945,8 +945,7 @@ impl State {
             return None;
         }
         let c = c.to_lowercase().to_string();
-        // The last, if two rows have the same letter.
-        self.rows.iter().rposition(|r| r.key.as_ref() == Some(&c))
+        self.rows.iter().position(|r| r.key.as_ref() == Some(&c))
     }
 
     pub fn key(&mut self, p: &Press) -> Outcome {
