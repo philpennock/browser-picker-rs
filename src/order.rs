@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use toml::Table;
 
-use crate::config::Config;
+use crate::config::{Config, SEE_LIST};
 use crate::discover::{Target, Targets};
 use crate::fnmatch::{fnmatchcase, is_glob};
 use crate::quote::repr;
@@ -51,7 +51,7 @@ pub fn resolve_hidden(patterns: &[String], targets: &Targets, cfg: &mut Config) 
                 hidden.push(p.clone());
             }
         } else {
-            errors.push(format!("hide: unknown target {}", repr(p)));
+            errors.push(format!("hide: unknown target {}{SEE_LIST}", repr(p)));
         }
     }
     cfg.errors.extend(errors);

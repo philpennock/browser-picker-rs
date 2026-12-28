@@ -36,7 +36,7 @@ pub static NL: Text = Text {
     options: "Opschoonopties voor deze link",
     open_as_is: "Ongewijzigd openen",
     use_clipboard: "Het klembord gebruiken",
-    use_primary: "De primaire selectie gebruiken",
+    use_primary: "De geselecteerde tekst gebruiken",
     back: "Terug naar de browsers",
 
     rows_open: "1–9 / letter: openen",
@@ -93,8 +93,8 @@ pub static NL: Text = Text {
     copy_instead: "Kopiëren kan nog wel, om de link op een andere manier te openen.",
     fix: |f| match f {
         Fix::Scheme => "https:// ervoor zetten",
-        Fix::EscapeBytes => "Ongeldige bytes als %XX schrijven",
-        Fix::ReplaceBytes => "Ongeldige bytes door U+FFFD vervangen",
+        Fix::EscapeBytes => "Beschadigde tekens als %XX schrijven",
+        Fix::ReplaceBytes => "Beschadigde tekens door U+FFFD vervangen",
         Fix::Breaks => "Regeleinden en tabs verwijderen",
         Fix::Controls => "Besturingstekens verwijderen",
         Fix::Invisible => "Onzichtbare tekens verwijderen",
@@ -103,7 +103,11 @@ pub static NL: Text = Text {
     },
     problem: |p, n, places| match p {
         Problem::NoScheme => "geen https:// aan het begin".into(),
-        Problem::BadBytes => format!("ongeldige UTF-8 op {}", count(n, "plaats", "plaatsen")),
+        Problem::BadBytes => count(
+            n,
+            "beschadigd teken (ongeldige UTF-8)",
+            "beschadigde tekens (ongeldige UTF-8)",
+        ),
         Problem::Wrapped => count(
             n,
             "regeleinde met spaties ernaast",
@@ -120,7 +124,7 @@ pub static NL: Text = Text {
             "Veel programma's laten dat weg, maar zonder https:// kan de link niet worden geopend."
         }
         Problem::BadBytes => {
-            "Browsers zetten er soms U+FFFD voor in de plaats, en dan gaat verloren wat er stond."
+            "Browsers zetten er soms U+FFFD voor in de plaats, het teken voor “onbekend”, en dan gaat verloren wat er stond."
         }
         Problem::Wrapped => {
             "Dat komt doordat een link is afgebroken en ingesprongen. Browsers laten de spaties staan, en dan is het een ander adres."
@@ -136,8 +140,8 @@ pub static NL: Text = Text {
         Place::Start => "het begin",
         Place::End => "het einde",
         Place::Address => "het adres",
-        Place::Query => "de query",
-        Place::Fragment => "het fragment",
+        Place::Query => "de query (na “?”)",
+        Place::Fragment => "het fragment (na “#”)",
     },
 
     goes_to: |host| format!("Let op: deze link gaat naar {host}."),
@@ -146,21 +150,24 @@ pub static NL: Text = Text {
         Sign::UserName(Some(name)) => format!("“{name}” is maar een gebruikersnaam, niet de site."),
         Sign::UserName(None) => "Wat voor de @ staat is een wachtwoord, niet de site.".into(),
         Sign::Mixed(c, Some(Alphabet::Cyrillic)) => format!(
-            "“{c}” ({u}) is een cyrillische letter tussen andere.",
+            "“{c}” ({u}) is een cyrillische letter tussen niet-cyrillische.",
             u = code(*c)
         ),
         Sign::Mixed(c, Some(Alphabet::Greek)) => {
-            format!("“{c}” ({u}) is een Griekse letter tussen andere.", u = code(*c))
+            format!(
+                "“{c}” ({u}) is een Griekse letter tussen niet-Griekse.",
+                u = code(*c)
+            )
         }
         Sign::Mixed(c, None) => format!(
             "“{c}” ({u}) komt uit een ander alfabet dan de letters eromheen.",
             u = code(*c)
         ),
         Sign::AllAlike(part, Alphabet::Cyrillic) => {
-            format!("“{part}” bestaat uit cyrillische letters die op Latijnse lijken.")
+            format!("“{part}” bestaat uit cyrillische letters die op Latijnse (a–z) lijken.")
         }
         Sign::AllAlike(part, Alphabet::Greek) => {
-            format!("“{part}” bestaat uit Griekse letters die op Latijnse lijken.")
+            format!("“{part}” bestaat uit Griekse letters die op Latijnse (a–z) lijken.")
         }
         Sign::Mark(c) => format!(
             "“{c}” ({u}) is niet het leesteken waar het op lijkt.",
@@ -179,7 +186,7 @@ pub static NL: Text = Text {
     to_shut: "veiligheidsklep sluiten",
 
     clipboard: "Klembord",
-    primary: "Primair",
+    primary: "Geselecteerde tekst",
     why: |w| match w {
         Why::Reading => "wordt gelezen…",
         Why::Unread => "klik op dit venster om het te lezen",
@@ -188,10 +195,10 @@ pub static NL: Text = Text {
         Why::Secret => "gemarkeerd als geheim, dus niet gelezen",
         Why::NotText => "geen tekst",
         Why::TooLong => "te lang om te openen",
-        Why::NoAnswer => "geen antwoord van het programma waar het in staat",
+        Why::NoAnswer => "geen antwoord van het programma waar het vandaan komt",
         Why::Missing => "bestaat niet op dit bureaublad",
     },
-    nothing_here: "Hier staat geen link, maar in het andere wel.",
+    nothing_here: "Hier staat geen link, maar in de andere bron wel.",
     nothing_to_open: |key| match key {
         Some(k) => format!("Nog niets te openen. Kopieer een link, kom hier terug en druk op {k}."),
         None => "Niets te openen. Kopieer een link en start dit opnieuw.".into(),

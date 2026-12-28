@@ -1215,7 +1215,7 @@ fn clipboards_that_hold_no_link() {
             &[],
             b"https://example.org/",
             true,
-            "no answer from the program it's in",
+            "no answer from the program it came from",
         ),
         (&[], b"https://example.org/\nexample.com/", false, "links"),
     ] {

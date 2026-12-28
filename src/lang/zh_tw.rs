@@ -12,12 +12,12 @@ use crate::matching::Reason;
 
 pub static ZH_TW: Text = Text {
     code: "zh_TW",
-    letters: "、。「」一丁上下不並中主了些仍他代以任似但位何使來供依保個們僅元先內全共其再別到制則前剪加動勾區\
-              即原參取另只可右合同名向含告和哪問啟單器回因在址境多失始字它安完定容密實寫將尚就尾屬左已希帶常度\
-              建式形後得復必忽情應成或打找折拉拒指按捲排控提換援擇支收改效整數文新方於是時會有未本束查格桌標樣\
-              機檔檢次正此段母求沒況法消混清源瀏為無然爾片理環生用由留略發白的省看知確碼示移程種稱空窗站符簿細\
-              組結絕網編縮者能臘與蓋藉藏處號行表被裡製複西要見規視覽解訊設許詢該詳請識警議讀變貼資起蹤輯返追這\
-              通連過選遺還那部里重鈕鍵長閉開闔關限除際隨隱需面頁項須預頭題類顯點，：",
+    letters: "、。「」一丁上下不並中之了些仍他代以任似但位何使來供依保個們僅元先內全共其再別到制則前剪加動勾即\
+              原參取另只可右合同名向含告和哪問啟單器回因在址境壞多失始字它安完定容密實寫將尚就尾屬左已希帶常度\
+              建式形後得復必忽情應成或打找折拉拒指按捲排控提換援損擇支收改效整數文新方於是時會有未本束查格桌標\
+              樣機檔檢次正此段母求沒況法消混清源瀏為無然爾片理環生用由留略發白的省看知確碼示移程種稱空窗站符簿\
+              細組結絕網編縮者能臘與蓋藉藏處號行表被裡製複西要見規視覽解訊設許詢該詳請識警議讀變貼資起蹤輯返追\
+              這通連過選遺還那部里重鈕鍵長閉開闔關限除際隨隱需非面頁項須預頭題類顯點，：",
 
     comma: "、",
     and: "、",
@@ -46,7 +46,7 @@ pub static ZH_TW: Text = Text {
     options: "此連結的清理選項",
     open_as_is: "依原樣開啟",
     use_clipboard: "改用剪貼簿",
-    use_primary: "改用主要選取區",
+    use_primary: "改用選取的文字",
     back: "返回瀏覽器清單",
 
     rows_open: "1–9 / 字母：開啟",
@@ -97,8 +97,8 @@ pub static ZH_TW: Text = Text {
     copy_instead: "仍可複製連結，再用其他方式開啟。",
     fix: |f| match f {
         Fix::Scheme => "在開頭加上 https://",
-        Fix::EscapeBytes => "將無效的位元組寫成 %XX",
-        Fix::ReplaceBytes => "將無效的位元組取代為 U+FFFD",
+        Fix::EscapeBytes => "將損壞的字元寫成 %XX",
+        Fix::ReplaceBytes => "將損壞的字元取代為 U+FFFD",
         Fix::Breaks => "移除換行和定位字元",
         Fix::Controls => "移除控制字元",
         Fix::Invisible => "移除看不見的字元",
@@ -107,7 +107,7 @@ pub static ZH_TW: Text = Text {
     },
     problem: |p, n, places| match p {
         Problem::NoScheme => "開頭沒有 https://".into(),
-        Problem::BadBytes => format!("{n} 處無效的 UTF-8"),
+        Problem::BadBytes => format!("{n} 個損壞的字元 (無效的 UTF-8)"),
         Problem::Wrapped => format!("{n} 處帶有空格的換行"),
         Problem::Breaks => format!("{n} 個換行或定位字元"),
         Problem::Controls => format!("{n} 個控制字元"),
@@ -117,7 +117,7 @@ pub static ZH_TW: Text = Text {
     },
     about: |p| match p {
         Problem::NoScheme => "許多程式會省略它，但沒有它就無法開啟連結。",
-        Problem::BadBytes => "瀏覽器可能會將其取代為 U+FFFD，原本的內容會因此遺失。",
+        Problem::BadBytes => "瀏覽器可能會將其取代為 U+FFFD (「未知字元」符號)，原本的內容會因此遺失。",
         Problem::Wrapped => "連結被折行並縮排時會發生這種情況。瀏覽器會保留空格，使其變成另一個網址。",
         Problem::Breaks => "瀏覽器會忽略它們。",
         Problem::Controls => "連結中不應含有控制字元。",
@@ -130,8 +130,8 @@ pub static ZH_TW: Text = Text {
         Place::Start => "開頭",
         Place::End => "結尾",
         Place::Address => "位址",
-        Place::Query => "查詢參數",
-        Place::Fragment => "片段識別碼",
+        Place::Query => "查詢參數 (「?」之後)",
+        Place::Fragment => "片段識別碼 (「#」之後)",
     },
 
     goes_to: |host| format!("警告：此連結實際指向 {host}。"),
@@ -140,14 +140,18 @@ pub static ZH_TW: Text = Text {
         Sign::UserName(Some(name)) => format!("「{name}」只是使用者名稱，不是網站。"),
         Sign::UserName(None) => "@ 前面的是密碼，不是網站。".into(),
         Sign::Mixed(c, Some(Alphabet::Cyrillic)) => {
-            format!("「{c}」({u}) 是混在其他字母中的西里爾字母。", u = code(*c))
+            format!("「{c}」({u}) 是混在非西里爾字母中的西里爾字母。", u = code(*c))
         }
         Sign::Mixed(c, Some(Alphabet::Greek)) => {
-            format!("「{c}」({u}) 是混在其他字母中的希臘字母。", u = code(*c))
+            format!("「{c}」({u}) 是混在非希臘字母中的希臘字母。", u = code(*c))
         }
         Sign::Mixed(c, None) => format!("「{c}」({u}) 與前後的字母不屬於同一種字母表。", u = code(*c)),
-        Sign::AllAlike(part, Alphabet::Cyrillic) => format!("「{part}」全部由形似拉丁字母的西里爾字母組成。"),
-        Sign::AllAlike(part, Alphabet::Greek) => format!("「{part}」全部由形似拉丁字母的希臘字母組成。"),
+        Sign::AllAlike(part, Alphabet::Cyrillic) => {
+            format!("「{part}」全部由形似拉丁字母 (a–z) 的西里爾字母組成。")
+        }
+        Sign::AllAlike(part, Alphabet::Greek) => {
+            format!("「{part}」全部由形似拉丁字母 (a–z) 的希臘字母組成。")
+        }
         Sign::Mark(c) => format!("「{c}」({u}) 並不是它看起來的那個標點符號。", u = code(*c)),
     },
     lift_cover: "打開安全蓋",
@@ -162,7 +166,7 @@ pub static ZH_TW: Text = Text {
     to_shut: "闔上安全蓋",
 
     clipboard: "剪貼簿",
-    primary: "主要選取區",
+    primary: "選取的文字",
     why: |w| match w {
         Why::Reading => "正在讀取…",
         Why::Unread => "請點一下此視窗以讀取",

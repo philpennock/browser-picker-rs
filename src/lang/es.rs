@@ -36,7 +36,7 @@ pub static ES: Text = Text {
     options: "Limpiezas para este enlace",
     open_as_is: "Abrir tal cual",
     use_clipboard: "Usar el portapapeles",
-    use_primary: "Usar la selección primaria",
+    use_primary: "Usar el texto seleccionado",
     back: "Volver a los navegadores",
 
     rows_open: "1–9 / letra: abrir",
@@ -88,8 +88,8 @@ pub static ES: Text = Text {
     copy_instead: "Aun así, puede copiarlo para abrirlo de otra manera.",
     fix: |f| match f {
         Fix::Scheme => "Poner https:// delante",
-        Fix::EscapeBytes => "Escribir los bytes no válidos como %XX",
-        Fix::ReplaceBytes => "Sustituir los bytes no válidos por U+FFFD",
+        Fix::EscapeBytes => "Escribir los caracteres dañados como %XX",
+        Fix::ReplaceBytes => "Sustituir los caracteres dañados por U+FFFD",
         Fix::Breaks => "Quitar saltos de línea y tabuladores",
         Fix::Controls => "Quitar caracteres de control",
         Fix::Invisible => "Quitar caracteres invisibles",
@@ -98,7 +98,11 @@ pub static ES: Text = Text {
     },
     problem: |p, n, places| match p {
         Problem::NoScheme => "falta https:// al principio".into(),
-        Problem::BadBytes => format!("UTF-8 no válido en {}", count(n, "lugar", "lugares")),
+        Problem::BadBytes => count(
+            n,
+            "carácter dañado (UTF-8 no válido)",
+            "caracteres dañados (UTF-8 no válido)",
+        ),
         Problem::Wrapped => count(
             n,
             "salto de línea con espacios al lado",
@@ -112,7 +116,9 @@ pub static ES: Text = Text {
     },
     about: |p| match p {
         Problem::NoScheme => "Muchos programas lo omiten, pero sin él no se puede abrir el enlace.",
-        Problem::BadBytes => "A veces los navegadores ponen U+FFFD en su lugar, y se pierde lo que había.",
+        Problem::BadBytes => {
+            "A veces los navegadores ponen en su lugar U+FFFD, el signo de «carácter desconocido», y se pierde lo que había."
+        }
         Problem::Wrapped => {
             "Ocurre cuando un enlace se parte en líneas con sangría. Los navegadores conservan los espacios, y el resultado es otra dirección."
         }
@@ -127,8 +133,8 @@ pub static ES: Text = Text {
         Place::Start => "al principio",
         Place::End => "al final",
         Place::Address => "la dirección",
-        Place::Query => "la consulta",
-        Place::Fragment => "el fragmento",
+        Place::Query => "la consulta (tras «?»)",
+        Place::Fragment => "el fragmento (tras «#»)",
     },
 
     goes_to: |host| format!("Atención: este enlace lleva a {host}."),
@@ -149,10 +155,10 @@ pub static ES: Text = Text {
             u = code(*c)
         ),
         Sign::AllAlike(part, Alphabet::Cyrillic) => {
-            format!("«{part}» solo tiene letras cirílicas que parecen latinas.")
+            format!("«{part}» solo tiene letras cirílicas que parecen latinas (a–z).")
         }
         Sign::AllAlike(part, Alphabet::Greek) => {
-            format!("«{part}» solo tiene letras griegas que parecen latinas.")
+            format!("«{part}» solo tiene letras griegas que parecen latinas (a–z).")
         }
         Sign::Mark(c) => format!(
             "«{c}» ({u}) no es el signo de puntuación que parece.",
@@ -171,7 +177,7 @@ pub static ES: Text = Text {
     to_shut: "cerrar la tapa de seguridad",
 
     clipboard: "Portapapeles",
-    primary: "Selección primaria",
+    primary: "Texto seleccionado",
     why: |w| match w {
         Why::Reading => "leyendo…",
         Why::Unread => "haga clic en esta ventana para leer el contenido",

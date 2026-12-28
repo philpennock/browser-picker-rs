@@ -38,7 +38,7 @@ pub static VI: Text = Text {
     options: "Các cách làm sạch liên kết này",
     open_as_is: "Mở nguyên trạng",
     use_clipboard: "Dùng bộ nhớ tạm",
-    use_primary: "Dùng vùng chọn chính",
+    use_primary: "Dùng văn bản đã chọn",
     back: "Quay lại danh sách trình duyệt",
 
     rows_open: "1–9 / chữ cái: mở",
@@ -89,8 +89,8 @@ pub static VI: Text = Text {
     copy_instead: "Vẫn có thể sao chép liên kết để mở bằng cách khác.",
     fix: |f| match f {
         Fix::Scheme => "Thêm https:// vào đầu",
-        Fix::EscapeBytes => "Viết các byte không hợp lệ dưới dạng %XX",
-        Fix::ReplaceBytes => "Thay các byte không hợp lệ bằng U+FFFD",
+        Fix::EscapeBytes => "Viết các ký tự bị hỏng dưới dạng %XX",
+        Fix::ReplaceBytes => "Thay các ký tự bị hỏng bằng U+FFFD",
         Fix::Breaks => "Xóa dấu ngắt dòng và tab",
         Fix::Controls => "Xóa ký tự điều khiển",
         Fix::Invisible => "Xóa ký tự vô hình",
@@ -99,7 +99,7 @@ pub static VI: Text = Text {
     },
     problem: |p, n, places| match p {
         Problem::NoScheme => "không có https:// ở đầu".into(),
-        Problem::BadBytes => format!("UTF-8 không hợp lệ ở {n} chỗ"),
+        Problem::BadBytes => format!("{n} ký tự bị hỏng (UTF-8 không hợp lệ)"),
         Problem::Wrapped => format!("{n} dấu ngắt dòng có khoảng trắng bên cạnh"),
         Problem::Breaks => format!("{n} dấu ngắt dòng hoặc tab"),
         Problem::Controls => format!("{n} ký tự điều khiển"),
@@ -109,7 +109,9 @@ pub static VI: Text = Text {
     },
     about: |p| match p {
         Problem::NoScheme => "Nhiều chương trình bỏ phần này đi, nhưng thiếu nó thì không mở được liên kết.",
-        Problem::BadBytes => "Trình duyệt có thể thay chúng bằng U+FFFD, làm mất nội dung ban đầu.",
+        Problem::BadBytes => {
+            "Trình duyệt có thể thay chúng bằng U+FFFD, dấu “ký tự không xác định”, làm mất nội dung ban đầu."
+        }
         Problem::Wrapped => {
             "Điều này xảy ra khi liên kết bị ngắt dòng và thụt lề. Trình duyệt giữ lại các khoảng trắng, nên liên kết trở thành một địa chỉ khác."
         }
@@ -124,8 +126,8 @@ pub static VI: Text = Text {
         Place::Start => "ở đầu",
         Place::End => "ở cuối",
         Place::Address => "trong địa chỉ",
-        Place::Query => "trong phần truy vấn",
-        Place::Fragment => "trong phần phân đoạn",
+        Place::Query => "trong phần truy vấn (sau “?”)",
+        Place::Fragment => "trong phần phân đoạn (sau “#”)",
     },
 
     goes_to: |host| format!("Cảnh báo: liên kết này dẫn đến {host}."),
@@ -134,11 +136,11 @@ pub static VI: Text = Text {
         Sign::UserName(Some(name)) => format!("“{name}” chỉ là tên người dùng, không phải trang web."),
         Sign::UserName(None) => "Phần đứng trước @ là mật khẩu, không phải trang web.".into(),
         Sign::Mixed(c, Some(Alphabet::Cyrillic)) => format!(
-            "“{c}” ({u}) là chữ cái Kirin nằm giữa các chữ cái khác.",
+            "“{c}” ({u}) là chữ cái Kirin lẫn giữa các chữ cái không phải Kirin.",
             u = code(*c)
         ),
         Sign::Mixed(c, Some(Alphabet::Greek)) => format!(
-            "“{c}” ({u}) là chữ cái Hy Lạp nằm giữa các chữ cái khác.",
+            "“{c}” ({u}) là chữ cái Hy Lạp lẫn giữa các chữ cái không phải Hy Lạp.",
             u = code(*c)
         ),
         Sign::Mixed(c, None) => format!(
@@ -146,10 +148,10 @@ pub static VI: Text = Text {
             u = code(*c)
         ),
         Sign::AllAlike(part, Alphabet::Cyrillic) => {
-            format!("“{part}” chỉ gồm các chữ cái Kirin trông giống chữ Latinh.")
+            format!("“{part}” chỉ gồm các chữ cái Kirin trông giống chữ Latinh (a–z).")
         }
         Sign::AllAlike(part, Alphabet::Greek) => {
-            format!("“{part}” chỉ gồm các chữ cái Hy Lạp trông giống chữ Latinh.")
+            format!("“{part}” chỉ gồm các chữ cái Hy Lạp trông giống chữ Latinh (a–z).")
         }
         Sign::Mark(c) => format!(
             "“{c}” ({u}) không phải là dấu câu mà nó trông giống.",
@@ -168,7 +170,7 @@ pub static VI: Text = Text {
     to_shut: "đóng nắp an toàn",
 
     clipboard: "Bộ nhớ tạm",
-    primary: "Vùng chọn chính",
+    primary: "Văn bản đã chọn",
     why: |w| match w {
         Why::Reading => "đang đọc…",
         Why::Unread => "hãy nhấp vào cửa sổ này để đọc",

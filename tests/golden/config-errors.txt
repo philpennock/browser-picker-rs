@@ -1,7 +1,7 @@
 ### bad config 1
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
-  config error: fallback: unknown target 'vivaldi/Nope'
+  config error: fallback: unknown target 'vivaldi/Nope' (see browser-picker --list)
 targets:
   'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
                                    fg=black bg=#10B981 key=w
@@ -22,7 +22,7 @@ targets:
   skipped firefox: firefox not on $PATH
 
 $ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
-config error: fallback: unknown target 'vivaldi/Nope'
+config error: fallback: unknown target 'vivaldi/Nope' (see browser-picker --list)
 
 url:        https://example.org/
 normalised: https://example.org/
@@ -46,7 +46,7 @@ note:       config has errors, so the picker would be shown instead
 ### bad config 2
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
-  config error: fallback: unknown target 5
+  config error: fallback: unknown target 5 (see browser-picker --list)
 targets:
   'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
                                    fg=black bg=#10B981 key=w
@@ -67,7 +67,7 @@ targets:
   skipped firefox: firefox not on $PATH
 
 $ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
-config error: fallback: unknown target 5
+config error: fallback: unknown target 5 (see browser-picker --list)
 
 url:        https://example.org/
 normalised: https://example.org/
@@ -136,7 +136,7 @@ note:       config has errors, so the picker would be shown instead
 ### bad config 4
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
-  config error: order: expected a string or a list of strings
+  config error: order: must be "text", or a list such as ["one", "two"]
 targets:
   'vivaldi/Personal'               vivaldi --profile-directory=Default
                                    fg=black icon=~/.local/share/icons/no-such-icon.png
@@ -157,7 +157,7 @@ targets:
   skipped firefox: firefox not on $PATH
 
 $ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
-config error: order: expected a string or a list of strings
+config error: order: must be "text", or a list such as ["one", "two"]
 
 url:        https://example.org/
 normalised: https://example.org/
@@ -181,7 +181,7 @@ note:       config has errors, so the picker would be shown instead
 ### bad config 5
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
-  config error: order: unknown target 'vivaldi/Nope'
+  config error: order: unknown target 'vivaldi/Nope' (see browser-picker --list)
 targets:
   'vivaldi/Personal'               vivaldi --profile-directory=Default
                                    fg=black icon=~/.local/share/icons/no-such-icon.png
@@ -202,7 +202,7 @@ targets:
   skipped firefox: firefox not on $PATH
 
 $ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
-config error: order: unknown target 'vivaldi/Nope'
+config error: order: unknown target 'vivaldi/Nope' (see browser-picker --list)
 
 url:        https://example.org/
 normalised: https://example.org/
@@ -316,8 +316,8 @@ note:       config has errors, so the picker would be shown instead
 ### bad config 8
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
-  config error: unknown top-level key 'bogus'
-  config error: unknown top-level key 'zzz'
+  config error: unknown setting or section 'bogus'
+  config error: unknown setting or section 'zzz'
 targets:
   'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
                                    fg=black bg=#10B981 key=w
@@ -338,8 +338,8 @@ targets:
   skipped firefox: firefox not on $PATH
 
 $ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
-config error: unknown top-level key 'bogus'
-config error: unknown top-level key 'zzz'
+config error: unknown setting or section 'bogus'
+config error: unknown setting or section 'zzz'
 
 url:        https://example.org/
 normalised: https://example.org/
@@ -363,7 +363,7 @@ note:       config has errors, so the picker would be shown instead
 ### bad config 9
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
-  config error: style: expected a table
+  config error: style: must be in sections, each headed as in [style."browser/Profile"]
 targets:
   'vivaldi/Personal'               vivaldi --profile-directory=Default
   'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
@@ -378,7 +378,7 @@ targets:
   skipped firefox: firefox not on $PATH
 
 $ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
-config error: style: expected a table
+config error: style: must be in sections, each headed as in [style."browser/Profile"]
 
 url:        https://example.org/
 normalised: https://example.org/
@@ -398,7 +398,7 @@ action:     ask
 ### bad config 10
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
-  config error: rules: expected [[rules]] tables
+  config error: rules: each must be a section, headed [[rules]]
 targets:
   'vivaldi/Personal'               vivaldi --profile-directory=Default
   'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
@@ -413,7 +413,7 @@ targets:
   skipped firefox: firefox not on $PATH
 
 $ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
-config error: rules: expected [[rules]] tables
+config error: rules: each must be a section, headed [[rules]]
 
 url:        https://example.org/
 normalised: https://example.org/
@@ -433,8 +433,8 @@ action:     ask
 ### bad config 11
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
-  config error: rule 1: expected a table
-  config error: rule 2: expected a table
+  config error: rule 1: must be a section, headed [[rules]]
+  config error: rule 2: must be a section, headed [[rules]]
 targets:
   'vivaldi/Personal'               vivaldi --profile-directory=Default
   'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
@@ -449,8 +449,8 @@ targets:
   skipped firefox: firefox not on $PATH
 
 $ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
-config error: rule 1: expected a table
-config error: rule 2: expected a table
+config error: rule 1: must be a section, headed [[rules]]
+config error: rule 2: must be a section, headed [[rules]]
 
 url:        https://example.org/
 normalised: https://example.org/
@@ -470,24 +470,24 @@ action:     ask
 ### bad config 12
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
-  config error: style: unknown target 'nosuch'
-  config error: style.'vivaldi/Work': unknown key 'colour'
+  config error: style: unknown target 'nosuch' (see browser-picker --list)
+  config error: style.'vivaldi/Work': unknown setting 'colour'
   config error: style.'vivaldi/Work': key must be a single letter
   config error: style.'vivaldi/Banking': key must be a single letter
-  config error: rule 1: unknown target(s) 'vivaldi/work'
-  config error: rule 2 (no outcome): needs exactly one of target or ask
+  config error: rule 1: unknown target(s) 'vivaldi/work' (see browser-picker --list)
+  config error: rule 2 (no outcome): needs either target or ask, not both
   config error: rule 3: ask must be true or a non-empty list of targets
   config error: rule 4: ask must be true or a non-empty list of targets
-  config error: rule 5 ask: expected a string or a list of strings
+  config error: rule 5 ask: must be "text", or a list such as ["one", "two"]
   config error: rule 6: needs at least one of url, host, regex
-  config error: rule 7 url: expected a string or a list of strings
-  config error: rule 7 host: expected a string or a list of strings
-  config error: rule 7 regex: expected a string or a list of strings
-  config error: rule 8: needs exactly one of target or ask
-  config error: rule 9: target must be a string
-  config error: rule 10: suggest must be a string
-  config error: rule 11: unknown key 'oops'
-  config error: rule 11: unknown target(s) 'vivaldi/Nope', 'vivaldi/Gone'
+  config error: rule 7 url: must be "text", or a list such as ["one", "two"]
+  config error: rule 7 host: must be "text", or a list such as ["one", "two"]
+  config error: rule 7 regex: must be "text", or a list such as ["one", "two"]
+  config error: rule 8: needs either target or ask, not both
+  config error: rule 9: target must be text in quotes
+  config error: rule 10: suggest must be text in quotes
+  config error: rule 11: unknown setting 'oops'
+  config error: rule 11: unknown target(s) 'vivaldi/Nope', 'vivaldi/Gone' (see browser-picker --list)
 targets:
   'vivaldi/Personal'               vivaldi --profile-directory=Default
   'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
@@ -503,24 +503,24 @@ targets:
   skipped firefox: firefox not on $PATH
 
 $ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
-config error: style: unknown target 'nosuch'
-config error: style.'vivaldi/Work': unknown key 'colour'
+config error: style: unknown target 'nosuch' (see browser-picker --list)
+config error: style.'vivaldi/Work': unknown setting 'colour'
 config error: style.'vivaldi/Work': key must be a single letter
 config error: style.'vivaldi/Banking': key must be a single letter
-config error: rule 1: unknown target(s) 'vivaldi/work'
-config error: rule 2 (no outcome): needs exactly one of target or ask
+config error: rule 1: unknown target(s) 'vivaldi/work' (see browser-picker --list)
+config error: rule 2 (no outcome): needs either target or ask, not both
 config error: rule 3: ask must be true or a non-empty list of targets
 config error: rule 4: ask must be true or a non-empty list of targets
-config error: rule 5 ask: expected a string or a list of strings
+config error: rule 5 ask: must be "text", or a list such as ["one", "two"]
 config error: rule 6: needs at least one of url, host, regex
-config error: rule 7 url: expected a string or a list of strings
-config error: rule 7 host: expected a string or a list of strings
-config error: rule 7 regex: expected a string or a list of strings
-config error: rule 8: needs exactly one of target or ask
-config error: rule 9: target must be a string
-config error: rule 10: suggest must be a string
-config error: rule 11: unknown key 'oops'
-config error: rule 11: unknown target(s) 'vivaldi/Nope', 'vivaldi/Gone'
+config error: rule 7 url: must be "text", or a list such as ["one", "two"]
+config error: rule 7 host: must be "text", or a list such as ["one", "two"]
+config error: rule 7 regex: must be "text", or a list such as ["one", "two"]
+config error: rule 8: needs either target or ask, not both
+config error: rule 9: target must be text in quotes
+config error: rule 10: suggest must be text in quotes
+config error: rule 11: unknown setting 'oops'
+config error: rule 11: unknown target(s) 'vivaldi/Nope', 'vivaldi/Gone' (see browser-picker --list)
 
 url:        https://example.org/
 normalised: https://example.org/
@@ -544,7 +544,7 @@ $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
   config error: rule 1 (with a scheme): bad host pattern: 'https://j.example' must be a host alone, as in 'example.com' (to match more of a link, use url)
   config error: rule 2 (one bad host in a list): bad host pattern: 'localhost:3000' can't include a port (to match one, use url, as in 'http://localhost:3000/*')
-  config error: rule 3: bad host pattern: leave out the user name and '@': links are matched without theirs
+  config error: rule 3: bad host pattern: leave out the user name and '@': rules don't look at user names
   config error: rule 4 case_sensitive: must be true or false, not 'false'
 targets:
   'vivaldi/Personal'               vivaldi --profile-directory=Default
@@ -562,7 +562,7 @@ targets:
 $ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
 config error: rule 1 (with a scheme): bad host pattern: 'https://j.example' must be a host alone, as in 'example.com' (to match more of a link, use url)
 config error: rule 2 (one bad host in a list): bad host pattern: 'localhost:3000' can't include a port (to match one, use url, as in 'http://localhost:3000/*')
-config error: rule 3: bad host pattern: leave out the user name and '@': links are matched without theirs
+config error: rule 3: bad host pattern: leave out the user name and '@': rules don't look at user names
 config error: rule 4 case_sensitive: must be true or false, not 'false'
 
 url:        https://example.org/
@@ -588,7 +588,7 @@ config: $ROOT/home/.config/browser-picker/rules.toml
   config error: rule 1: bad url pattern: '*j.example*' must be scheme://host/path, as in 'https://*.example.com/*' (to match text anywhere in a link, use regex)
   config error: rule 2 (one bad pattern in a list): bad url pattern: 'https://k.example' needs a / after the host, as in 'https://example.com/*'
   config error: rule 3: bad url pattern: scheme 'ftp' matches none of http, https, file
-  config error: rule 4: bad url pattern: leave out the user name before '@' in front of 'j.example': links are matched without theirs
+  config error: rule 4: bad url pattern: leave out the user name before '@' in front of 'j.example': rules don't look at user names
   config error: rule 5: bad url pattern: 'https:///x' has no host
   config error: rule 6: bad url pattern: port 'https' isn't a number or a wildcard
   config error: rule 7: bad url pattern: host 'j.example?a=b' can't contain '='
@@ -611,7 +611,7 @@ $ browser-picker --explain https://example.org/ https://j.example/ https://k.exa
 config error: rule 1: bad url pattern: '*j.example*' must be scheme://host/path, as in 'https://*.example.com/*' (to match text anywhere in a link, use regex)
 config error: rule 2 (one bad pattern in a list): bad url pattern: 'https://k.example' needs a / after the host, as in 'https://example.com/*'
 config error: rule 3: bad url pattern: scheme 'ftp' matches none of http, https, file
-config error: rule 4: bad url pattern: leave out the user name before '@' in front of 'j.example': links are matched without theirs
+config error: rule 4: bad url pattern: leave out the user name before '@' in front of 'j.example': rules don't look at user names
 config error: rule 5: bad url pattern: 'https:///x' has no host
 config error: rule 6: bad url pattern: port 'https' isn't a number or a wildcard
 config error: rule 7: bad url pattern: host 'j.example?a=b' can't contain '='
@@ -639,11 +639,11 @@ note:       config has errors, so the picker would be shown instead
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
   config error: keys: unknown action 'cpoy'
-  config error: keys.copy: 'ctrl+space': that key's use is fixed
-  config error: keys.down: 'W': a profile has that letter as its key, under style
-  config error: keys.look_closer: 'f2': keys.show_link has that key too
-  config error: keys.open_as_is: 'o': this one needs ctrl+ or alt+, or a function key
-  config error: keys.lift_cover: 'shift+l': this one needs ctrl+ or alt+, or a function key
+  config error: keys.copy: 'ctrl+space': that key can't be changed
+  config error: keys.down: 'W': that letter already picks a profile (its key, under style)
+  config error: keys.look_closer: 'f2': keys.show_link uses that key too
+  config error: keys.open_as_is: 'o': this needs a key with ctrl+ or alt+, or a function key
+  config error: keys.lift_cover: 'shift+l': this needs a key with ctrl+ or alt+, or a function key
 targets:
   'vivaldi/Personal'               vivaldi --profile-directory=Default
   'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
@@ -660,11 +660,11 @@ targets:
 
 $ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
 config error: keys: unknown action 'cpoy'
-config error: keys.copy: 'ctrl+space': that key's use is fixed
-config error: keys.down: 'W': a profile has that letter as its key, under style
-config error: keys.look_closer: 'f2': keys.show_link has that key too
-config error: keys.open_as_is: 'o': this one needs ctrl+ or alt+, or a function key
-config error: keys.lift_cover: 'shift+l': this one needs ctrl+ or alt+, or a function key
+config error: keys.copy: 'ctrl+space': that key can't be changed
+config error: keys.down: 'W': that letter already picks a profile (its key, under style)
+config error: keys.look_closer: 'f2': keys.show_link uses that key too
+config error: keys.open_as_is: 'o': this needs a key with ctrl+ or alt+, or a function key
+config error: keys.lift_cover: 'shift+l': this needs a key with ctrl+ or alt+, or a function key
 
 url:        https://example.org/
 normalised: https://example.org/
@@ -684,8 +684,8 @@ action:     ask
 ### bad config 16
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
-  config error: unknown top-level key 'safety_bypass'
-  config error: rule 1: safety_bypass: must be from user-name, lookalikes, malformed, not 'typos'
+  config error: unknown setting or section 'safety_bypass'
+  config error: rule 1: safety_bypass: must be one or more of user-name, lookalikes, malformed, not 'typos'
 targets:
   'vivaldi/Personal'               vivaldi --profile-directory=Default
   'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
@@ -700,8 +700,8 @@ targets:
   skipped firefox: firefox not on $PATH
 
 $ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
-config error: unknown top-level key 'safety_bypass'
-config error: rule 1: safety_bypass: must be from user-name, lookalikes, malformed, not 'typos'
+config error: unknown setting or section 'safety_bypass'
+config error: rule 1: safety_bypass: must be one or more of user-name, lookalikes, malformed, not 'typos'
 
 url:        https://example.org/
 normalised: https://example.org/

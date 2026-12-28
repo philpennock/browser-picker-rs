@@ -14,12 +14,12 @@ use crate::matching::Reason;
 
 pub static ZH_CN: Text = Text {
     code: "zh_CN",
-    letters: "、。一丁上下不与丢个中为主了于些仅仍他以们件任会似但位何使供保借先全共关其内再写况出击列则删到制\
-              前剪加动勾包匹区即原去参取变口另只可右号合同名后向含启告和响哪器回因在地址处复多失头始字存它安完\
-              实容密将尔尚就尾属左已希带常并序应度开式形得忽情成或户打找折拉拒择持指按换接控推提撤支收改效数整\
-              文新方无时是显替有未末本机来板查标样格桌次正此段母求没法浏消混添清源滚点然片现理用由留略的盖省看\
-              知码确示种称程空窗立站符类粘组绝编缩网置能腊节荐藏行表被西要见规览解警认记许识询该详请读贴起跟踪\
-              辑过返还这进退选通那部配里重钮链销长闭问际限除隐需面页项题首默，：",
+    letters: "、。一丁上下不与丢个中为之了于些仅仍他以们件任会似但位何使供保借先全共关其内再写况出击列则删到制\
+              前剪加动勾包匹即原去参取变口另只可右号合同名后向含启告和响哪器回因在地址坏处复多失头始字存它安完\
+              实容密将尔尚就尾属左已希带常并序应度开式形得忽情成或户打找折拉拒择持指按损换接控推提撤支收改效数\
+              整文新方无时是显替有未末本机来板查标样格桌次正此段母求没法浏消混添清源滚点然片现理用由留略的盖省\
+              看知码确示种称程空窗立站符类粘组绝编缩网置能腊节荐藏行表被西要见规览解警认记许识询该详请读贴起跟\
+              踪辑过返还这进退选通那部配里重钮链销长闭问际限除隐需非面页项题首默，：",
 
     comma: "、",
     and: "、",
@@ -48,7 +48,7 @@ pub static ZH_CN: Text = Text {
     options: "此链接的清理选项",
     open_as_is: "原样打开",
     use_clipboard: "改用剪贴板",
-    use_primary: "改用主选区",
+    use_primary: "改用选中的文本",
     back: "返回浏览器列表",
 
     rows_open: "1–9 / 字母：打开",
@@ -99,8 +99,8 @@ pub static ZH_CN: Text = Text {
     copy_instead: "仍可复制链接，再用其他方式打开。",
     fix: |f| match f {
         Fix::Scheme => "在开头加上 https://",
-        Fix::EscapeBytes => "将无效字节写成 %XX",
-        Fix::ReplaceBytes => "将无效字节替换为 U+FFFD",
+        Fix::EscapeBytes => "将损坏的字符写成 %XX",
+        Fix::ReplaceBytes => "将损坏的字符替换为 U+FFFD",
         Fix::Breaks => "删除换行符和制表符",
         Fix::Controls => "删除控制字符",
         Fix::Invisible => "删除不可见字符",
@@ -109,7 +109,7 @@ pub static ZH_CN: Text = Text {
     },
     problem: |p, n, places| match p {
         Problem::NoScheme => "开头没有 https://".into(),
-        Problem::BadBytes => format!("{n} 处无效的 UTF-8"),
+        Problem::BadBytes => format!("{n} 个损坏的字符 (无效的 UTF-8)"),
         Problem::Wrapped => format!("{n} 处带有空格的换行"),
         Problem::Breaks => format!("{n} 个换行符或制表符"),
         Problem::Controls => format!("{n} 个控制字符"),
@@ -119,7 +119,7 @@ pub static ZH_CN: Text = Text {
     },
     about: |p| match p {
         Problem::NoScheme => "许多程序会省略它，但没有它就无法打开链接。",
-        Problem::BadBytes => "浏览器可能会将其替换为 U+FFFD，原有内容会因此丢失。",
+        Problem::BadBytes => "浏览器可能会将其替换为 U+FFFD (“未知字符”标记)，原有内容会因此丢失。",
         Problem::Wrapped => "链接被折行并缩进时会出现这种情况。浏览器会保留空格，使其变成另一个地址。",
         Problem::Breaks => "浏览器会忽略它们。",
         Problem::Controls => "链接中不应包含控制字符。",
@@ -132,8 +132,8 @@ pub static ZH_CN: Text = Text {
         Place::Start => "开头",
         Place::End => "末尾",
         Place::Address => "地址",
-        Place::Query => "查询参数",
-        Place::Fragment => "片段标识",
+        Place::Query => "查询参数 (“?”之后)",
+        Place::Fragment => "片段标识 (“#”之后)",
     },
 
     goes_to: |host| format!("警告：此链接实际指向 {host}。"),
@@ -142,14 +142,16 @@ pub static ZH_CN: Text = Text {
         Sign::UserName(Some(name)) => format!("“{name}”只是用户名，不是网站。"),
         Sign::UserName(None) => "@ 前面的是密码，不是网站。".into(),
         Sign::Mixed(c, Some(Alphabet::Cyrillic)) => {
-            format!("“{c}”({u}) 是混在其他字母中的西里尔字母。", u = code(*c))
+            format!("“{c}”({u}) 是混在非西里尔字母中的西里尔字母。", u = code(*c))
         }
         Sign::Mixed(c, Some(Alphabet::Greek)) => {
-            format!("“{c}”({u}) 是混在其他字母中的希腊字母。", u = code(*c))
+            format!("“{c}”({u}) 是混在非希腊字母中的希腊字母。", u = code(*c))
         }
         Sign::Mixed(c, None) => format!("“{c}”({u}) 与前后的字母不属于同一种字母表。", u = code(*c)),
-        Sign::AllAlike(part, Alphabet::Cyrillic) => format!("“{part}”全部由形似拉丁字母的西里尔字母组成。"),
-        Sign::AllAlike(part, Alphabet::Greek) => format!("“{part}”全部由形似拉丁字母的希腊字母组成。"),
+        Sign::AllAlike(part, Alphabet::Cyrillic) => {
+            format!("“{part}”全部由形似拉丁字母 (a–z) 的西里尔字母组成。")
+        }
+        Sign::AllAlike(part, Alphabet::Greek) => format!("“{part}”全部由形似拉丁字母 (a–z) 的希腊字母组成。"),
         Sign::Mark(c) => format!("“{c}”({u}) 并不是它看上去的那个标点符号。", u = code(*c)),
     },
     lift_cover: "打开安全盖",
@@ -164,7 +166,7 @@ pub static ZH_CN: Text = Text {
     to_shut: "合上安全盖",
 
     clipboard: "剪贴板",
-    primary: "主选区",
+    primary: "选中的文本",
     why: |w| match w {
         Why::Reading => "正在读取…",
         Why::Unread => "请点击此窗口以读取",

@@ -36,7 +36,7 @@ pub static DE: Text = Text {
     options: "Bereinigungen für diesen Link",
     open_as_is: "Unverändert öffnen",
     use_clipboard: "Stattdessen die Zwischenablage verwenden",
-    use_primary: "Stattdessen die primäre Auswahl verwenden",
+    use_primary: "Stattdessen den markierten Text verwenden",
     back: "Zurück zu den Browsern",
 
     rows_open: "1–9 / Buchstabe: öffnen",
@@ -88,8 +88,8 @@ pub static DE: Text = Text {
     copy_instead: "Er lässt sich aber kopieren, um ihn auf andere Weise zu öffnen.",
     fix: |f| match f {
         Fix::Scheme => "https:// voranstellen",
-        Fix::EscapeBytes => "Ungültige Bytes als %XX schreiben",
-        Fix::ReplaceBytes => "Ungültige Bytes durch U+FFFD ersetzen",
+        Fix::EscapeBytes => "Beschädigte Zeichen als %XX schreiben",
+        Fix::ReplaceBytes => "Beschädigte Zeichen durch U+FFFD ersetzen",
         Fix::Breaks => "Zeilenumbrüche und Tabs entfernen",
         Fix::Controls => "Steuerzeichen entfernen",
         Fix::Invisible => "Unsichtbare Zeichen entfernen",
@@ -99,7 +99,11 @@ pub static DE: Text = Text {
     // After "enthält" and on their own, so in words that are the same in both.
     problem: |p, n, places| match p {
         Problem::NoScheme => "kein https:// am Anfang".into(),
-        Problem::BadBytes => format!("ungültiges UTF-8 an {}", count(n, "Stelle", "Stellen")),
+        Problem::BadBytes => count(
+            n,
+            "beschädigtes Zeichen (ungültiges UTF-8)",
+            "beschädigte Zeichen (ungültiges UTF-8)",
+        ),
         Problem::Wrapped => count(
             n,
             "Zeilenumbruch mit Leerzeichen daneben",
@@ -115,7 +119,9 @@ pub static DE: Text = Text {
         Problem::NoScheme => {
             "Viele Programme lassen es weg, aber ohne https:// lässt sich der Link nicht öffnen."
         }
-        Problem::BadBytes => "Browser setzen dafür manchmal U+FFFD ein, und was dort stand, geht verloren.",
+        Problem::BadBytes => {
+            "Browser setzen dafür manchmal U+FFFD ein, das Zeichen für „unbekannt“, und was dort stand, geht verloren."
+        }
         Problem::Wrapped => {
             "Das kommt vom Umbrechen und Einrücken eines Links. Browser behalten die Leerzeichen bei, und damit ist es eine andere Adresse."
         }
@@ -130,8 +136,8 @@ pub static DE: Text = Text {
         Place::Start => "am Anfang",
         Place::End => "am Ende",
         Place::Address => "der Adresse",
-        Place::Query => "der Abfrage",
-        Place::Fragment => "dem Fragment",
+        Place::Query => "der Abfrage (nach „?“)",
+        Place::Fragment => "dem Fragment (nach „#“)",
     },
 
     goes_to: |host| format!("Achtung: Dieser Link führt zu {host}."),
@@ -140,11 +146,11 @@ pub static DE: Text = Text {
         Sign::UserName(Some(name)) => format!("„{name}“ ist nur ein Benutzername, nicht die Website."),
         Sign::UserName(None) => "Vor dem @ steht ein Passwort, nicht die Website.".into(),
         Sign::Mixed(c, Some(Alphabet::Cyrillic)) => format!(
-            "„{c}“ ({u}) ist ein kyrillischer Buchstabe unter anderen.",
+            "„{c}“ ({u}) ist ein kyrillischer Buchstabe zwischen nicht kyrillischen.",
             u = code(*c)
         ),
         Sign::Mixed(c, Some(Alphabet::Greek)) => format!(
-            "„{c}“ ({u}) ist ein griechischer Buchstabe unter anderen.",
+            "„{c}“ ({u}) ist ein griechischer Buchstabe zwischen nicht griechischen.",
             u = code(*c)
         ),
         Sign::Mixed(c, None) => format!(
@@ -152,10 +158,10 @@ pub static DE: Text = Text {
             u = code(*c)
         ),
         Sign::AllAlike(part, Alphabet::Cyrillic) => {
-            format!("„{part}“ besteht nur aus kyrillischen Buchstaben, die wie lateinische aussehen.")
+            format!("„{part}“ besteht nur aus kyrillischen Buchstaben, die wie lateinische (a–z) aussehen.")
         }
         Sign::AllAlike(part, Alphabet::Greek) => {
-            format!("„{part}“ besteht nur aus griechischen Buchstaben, die wie lateinische aussehen.")
+            format!("„{part}“ besteht nur aus griechischen Buchstaben, die wie lateinische (a–z) aussehen.")
         }
         Sign::Mark(c) => format!(
             "„{c}“ ({u}) ist nicht das Satzzeichen, nach dem es aussieht.",
@@ -174,7 +180,7 @@ pub static DE: Text = Text {
     to_shut: "Schutzabdeckung schließen",
 
     clipboard: "Zwischenablage",
-    primary: "Primäre Auswahl",
+    primary: "Markierter Text",
     why: |w| match w {
         Why::Reading => "wird gelesen…",
         Why::Unread => "zum Lesen in dieses Fenster klicken",

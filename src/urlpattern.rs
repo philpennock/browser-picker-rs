@@ -52,7 +52,7 @@ impl UrlPattern {
         // Before anything that quotes the pattern: this could hold a password.
         if let Some((_, host)) = authority.rsplit_once('@') {
             return Err(format!(
-                "leave out the user name before '@' in front of {}: links are matched without theirs",
+                "leave out the user name before '@' in front of {}: rules don't look at user names",
                 repr(host)
             ));
         }
@@ -102,7 +102,7 @@ impl UrlPattern {
 pub fn parse_host(pat: &str) -> Result<String, String> {
     // Before anything that quotes the pattern: this could hold a password.
     if pat.contains('@') {
-        return Err("leave out the user name and '@': links are matched without theirs".into());
+        return Err("leave out the user name and '@': rules don't look at user names".into());
     }
     if pat.contains('/') {
         return Err(format!(

@@ -45,14 +45,14 @@ pub fn cmd_edit(config_file: &Path) -> i32 {
         match shell_words::split(&val) {
             Ok(a) if !a.is_empty() => a,
             _ => {
-                eprintln!("browser-picker: cannot make sense of ${var}: {}", repr(&val));
+                eprintln!("browser-picker: cannot read ${var} as a command: {}", repr(&val));
                 return 69; // EX_UNAVAILABLE
             }
         }
     } else if let Some(found) = FALLBACKS.iter().find_map(|f| which(f)) {
         vec![found.to_string_lossy().into_owned()]
     } else {
-        eprintln!("browser-picker: unable to find a text editor to invoke");
+        eprintln!("browser-picker: no text editor found; set $EDITOR to the one to use");
         return 69; // EX_UNAVAILABLE
     };
 

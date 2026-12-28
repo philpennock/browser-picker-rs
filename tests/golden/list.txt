@@ -45,7 +45,7 @@ targets:
 ### hide with exact and unknown names
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
-  config error: hide: unknown target 'vivaldi/Nope'
+  config error: hide: unknown target 'vivaldi/Nope' (see browser-picker --list)
 targets:
   'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
                                    fg=black bg=#10B981 key=w
@@ -68,7 +68,7 @@ targets:
 ### order with patterns and an unknown name
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
-  config error: order: unknown target 'vivaldi/Nope'
+  config error: order: unknown target 'vivaldi/Nope' (see browser-picker --list)
 targets:
   'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
                                    fg=black

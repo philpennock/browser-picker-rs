@@ -90,8 +90,8 @@ pub static RU: Text = Text {
     copy_instead: "Её всё же можно скопировать, чтобы открыть другим способом.",
     fix: |f| match f {
         Fix::Scheme => "Добавить https:// в начало",
-        Fix::EscapeBytes => "Записать недопустимые байты как %XX",
-        Fix::ReplaceBytes => "Заменить недопустимые байты на U+FFFD",
+        Fix::EscapeBytes => "Записать повреждённые символы как %XX",
+        Fix::ReplaceBytes => "Заменить повреждённые символы на U+FFFD",
         Fix::Breaks => "Удалить переводы строк и табуляции",
         Fix::Controls => "Удалить управляющие символы",
         Fix::Invisible => "Удалить невидимые символы",
@@ -100,7 +100,12 @@ pub static RU: Text = Text {
     },
     problem: |p, n, places| match p {
         Problem::NoScheme => "нет https:// в начале".into(),
-        Problem::BadBytes => format!("недопустимый UTF-8 в {}", count(n, "месте", "местах", "местах")),
+        Problem::BadBytes => count(
+            n,
+            "повреждённый символ (недопустимый UTF-8)",
+            "повреждённых символа (недопустимый UTF-8)",
+            "повреждённых символов (недопустимый UTF-8)",
+        ),
         Problem::Wrapped => count(
             n,
             "перевод строки с пробелами рядом",
@@ -130,7 +135,9 @@ pub static RU: Text = Text {
     },
     about: |p| match p {
         Problem::NoScheme => "Многие программы его опускают, но без него ссылку не открыть.",
-        Problem::BadBytes => "Браузеры могут подставить U+FFFD, и то, что там было, потеряется.",
+        Problem::BadBytes => {
+            "Браузеры могут подставить U+FFFD, знак «неизвестный символ», и то, что там было, потеряется."
+        }
         Problem::Wrapped => {
             "Так бывает, когда ссылку разбивают на строки с отступом. Браузеры сохраняют пробелы, и получается другой адрес."
         }
@@ -145,8 +152,8 @@ pub static RU: Text = Text {
         Place::Start => "в начале",
         Place::End => "в конце",
         Place::Address => "в адресе",
-        Place::Query => "в запросе",
-        Place::Fragment => "во фрагменте",
+        Place::Query => "в запросе (после «?»)",
+        Place::Fragment => "во фрагменте (после «#»)",
     },
 
     goes_to: |host| format!("Внимание: эта ссылка ведёт на {host}."),
@@ -155,20 +162,23 @@ pub static RU: Text = Text {
         Sign::UserName(Some(name)) => format!("«{name}» — это только имя пользователя, а не сайт."),
         Sign::UserName(None) => "Перед @ стоит пароль, а не сайт.".into(),
         Sign::Mixed(c, Some(Alphabet::Cyrillic)) => {
-            format!("«{c}» ({u}) — буква кириллицы среди других букв.", u = code(*c))
+            format!(
+                "«{c}» ({u}) — буква кириллицы среди некириллических.",
+                u = code(*c)
+            )
         }
         Sign::Mixed(c, Some(Alphabet::Greek)) => {
-            format!("«{c}» ({u}) — греческая буква среди других букв.", u = code(*c))
+            format!("«{c}» ({u}) — греческая буква среди негреческих.", u = code(*c))
         }
         Sign::Mixed(c, None) => format!(
             "«{c}» ({u}) — буква не из того алфавита, что соседние.",
             u = code(*c)
         ),
         Sign::AllAlike(part, Alphabet::Cyrillic) => {
-            format!("«{part}» состоит только из букв кириллицы, похожих на латинские.")
+            format!("«{part}» состоит только из букв кириллицы, похожих на латинские (a–z).")
         }
         Sign::AllAlike(part, Alphabet::Greek) => {
-            format!("«{part}» состоит только из греческих букв, похожих на латинские.")
+            format!("«{part}» состоит только из греческих букв, похожих на латинские (a–z).")
         }
         Sign::Mark(c) => format!(
             "«{c}» ({u}) — не тот знак препинания, на который похож.",

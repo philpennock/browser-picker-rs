@@ -107,7 +107,10 @@ fn exact_hide_wins_and_unknown_is_an_error() {
     )]));
     let l = listed(&f);
     assert!(l.contains(&"vivaldi/Personal [hidden]".to_string()), "{l:?}");
-    assert_eq!(errors(&f), ["hide: unknown target 'vivaldi/Nope'"]);
+    assert_eq!(
+        errors(&f),
+        ["hide: unknown target 'vivaldi/Nope' (see browser-picker --list)"]
+    );
 }
 
 #[test]
@@ -127,7 +130,10 @@ fn order_patterns() {
             "vivaldi/Social"
         ]
     );
-    assert_eq!(errors(&f), ["order: unknown target 'vivaldi/Nope'"]);
+    assert_eq!(
+        errors(&f),
+        ["order: unknown target 'vivaldi/Nope' (see browser-picker --list)"]
+    );
 }
 
 // ---- Decisions from the fixture's rules ---------------------------------------
@@ -238,7 +244,10 @@ fn ask_list_without_suggestion_uses_picker_order() {
 #[test]
 fn unknown_fallback_behaves_as_ask() {
     let f = Fixture::with_rules(&rules_with(&[("fallback", "\"vivaldi/Nope\"")]));
-    assert_eq!(errors(&f), ["fallback: unknown target 'vivaldi/Nope'"]);
+    assert_eq!(
+        errors(&f),
+        ["fallback: unknown target 'vivaldi/Nope' (see browser-picker --list)"]
+    );
     let out = f.stdout(&["--explain", "https://example.org/"]);
     assert!(
         out.contains("decision:   no rule matched\naction:     ask"),
@@ -252,7 +261,7 @@ fn wrong_case_target_skips_the_rule() {
     let f = Fixture::with_rules(&rules);
     assert_eq!(
         errors(&f),
-        ["rule 1 (Work GitHub orgs): unknown target(s) 'vivaldi/work'"]
+        ["rule 1 (Work GitHub orgs): unknown target(s) 'vivaldi/work' (see browser-picker --list)"]
     );
     let out = f.stdout(&["--explain", "https://github.com/example-oss/x"]);
     assert!(out.contains("no rule matched"), "{out}");
@@ -314,7 +323,7 @@ fn style_values_are_checked() {
         [
             "style.'vivaldi/Work': bg: unknown colour '#12345'",
             "style.'vivaldi/Work': fg: unknown colour 'not a colour'",
-            "style.'vivaldi/Work': label must be a string",
+            "style.'vivaldi/Work': label must be text in quotes",
             "style.'vivaldi/Work': browser_icon must be true or false",
         ]
     );
@@ -324,7 +333,10 @@ fn style_values_are_checked() {
 fn empty_target_is_an_error() {
     // Not "ask everything".
     let f = Fixture::with_rules("[[rules]]\nhost = \"x.example\"\ntarget = \"\"\n");
-    assert_eq!(errors(&f), ["rule 1: unknown target(s) ''"]);
+    assert_eq!(
+        errors(&f),
+        ["rule 1: unknown target(s) '' (see browser-picker --list)"]
+    );
 }
 
 #[test]
@@ -1668,7 +1680,7 @@ fn from_clipboard_takes_the_name_of_one_and_needs_a_display() {
         let out = f.run(&[option]);
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
         assert_eq!(out.status.code(), Some(1), "{option}: {err}");
-        assert!(err.contains("no reading the clipboard"), "{option}: {err}");
+        assert!(err.contains("the clipboard can't be read"), "{option}: {err}");
     }
     for args in [
         ["--from-clipboard", "--explain"],

@@ -37,7 +37,7 @@ pub static ID: Text = Text {
     options: "Pembersihan untuk tautan ini",
     open_as_is: "Buka apa adanya",
     use_clipboard: "Gunakan papan klip",
-    use_primary: "Gunakan seleksi primer",
+    use_primary: "Gunakan teks yang dipilih",
     back: "Kembali ke daftar peramban",
 
     rows_open: "1–9 / huruf: buka",
@@ -90,8 +90,8 @@ pub static ID: Text = Text {
     copy_instead: "Tautan masih bisa disalin untuk dibuka dengan cara lain.",
     fix: |f| match f {
         Fix::Scheme => "Tambahkan https:// di depan",
-        Fix::EscapeBytes => "Tulis byte yang tidak valid sebagai %XX",
-        Fix::ReplaceBytes => "Ganti byte yang tidak valid dengan U+FFFD",
+        Fix::EscapeBytes => "Tulis karakter rusak sebagai %XX",
+        Fix::ReplaceBytes => "Ganti karakter rusak dengan U+FFFD",
         Fix::Breaks => "Hapus ganti baris dan tab",
         Fix::Controls => "Hapus karakter kontrol",
         Fix::Invisible => "Hapus karakter tak terlihat",
@@ -100,7 +100,7 @@ pub static ID: Text = Text {
     },
     problem: |p, n, places| match p {
         Problem::NoScheme => "tidak ada https:// di awal".into(),
-        Problem::BadBytes => format!("UTF-8 tidak valid di {n} tempat"),
+        Problem::BadBytes => format!("{n} karakter rusak (UTF-8 tidak valid)"),
         Problem::Wrapped => format!("{n} ganti baris dengan spasi di sebelahnya"),
         Problem::Breaks => format!("{n} ganti baris atau tab"),
         Problem::Controls => format!("{n} karakter kontrol"),
@@ -112,7 +112,9 @@ pub static ID: Text = Text {
         Problem::NoScheme => {
             "Banyak program menghilangkannya, tetapi tanpa https:// tautan tidak bisa dibuka."
         }
-        Problem::BadBytes => "Peramban mungkin menggantinya dengan U+FFFD, sehingga isi aslinya hilang.",
+        Problem::BadBytes => {
+            "Peramban mungkin menggantinya dengan U+FFFD, tanda “karakter tidak dikenal”, sehingga isi aslinya hilang."
+        }
         Problem::Wrapped => {
             "Ini terjadi bila tautan dipotong menjadi beberapa baris yang menjorok. Peramban mempertahankan spasinya, sehingga menjadi alamat yang berbeda."
         }
@@ -127,8 +129,8 @@ pub static ID: Text = Text {
         Place::Start => "di awal",
         Place::End => "di akhir",
         Place::Address => "di alamat",
-        Place::Query => "di kueri",
-        Place::Fragment => "di fragmen",
+        Place::Query => "di kueri (setelah “?”)",
+        Place::Fragment => "di fragmen (setelah “#”)",
     },
 
     goes_to: |host| format!("Peringatan: tautan ini menuju ke {host}."),
@@ -137,11 +139,11 @@ pub static ID: Text = Text {
         Sign::UserName(Some(name)) => format!("“{name}” hanya nama pengguna, bukan situsnya."),
         Sign::UserName(None) => "Yang ada di depan @ adalah kata sandi, bukan situsnya.".into(),
         Sign::Mixed(c, Some(Alphabet::Cyrillic)) => format!(
-            "“{c}” ({u}) adalah huruf Kiril di antara huruf lain.",
+            "“{c}” ({u}) adalah huruf Kiril yang tercampur dengan huruf bukan Kiril.",
             u = code(*c)
         ),
         Sign::Mixed(c, Some(Alphabet::Greek)) => format!(
-            "“{c}” ({u}) adalah huruf Yunani di antara huruf lain.",
+            "“{c}” ({u}) adalah huruf Yunani yang tercampur dengan huruf bukan Yunani.",
             u = code(*c)
         ),
         Sign::Mixed(c, None) => format!(
@@ -149,10 +151,10 @@ pub static ID: Text = Text {
             u = code(*c)
         ),
         Sign::AllAlike(part, Alphabet::Cyrillic) => {
-            format!("“{part}” seluruhnya huruf Kiril yang mirip huruf Latin.")
+            format!("“{part}” seluruhnya huruf Kiril yang mirip huruf Latin (a–z).")
         }
         Sign::AllAlike(part, Alphabet::Greek) => {
-            format!("“{part}” seluruhnya huruf Yunani yang mirip huruf Latin.")
+            format!("“{part}” seluruhnya huruf Yunani yang mirip huruf Latin (a–z).")
         }
         Sign::Mark(c) => format!("“{c}” ({u}) bukan tanda baca seperti kelihatannya.", u = code(*c)),
     },
@@ -168,7 +170,7 @@ pub static ID: Text = Text {
     to_shut: "pasang tutup pengaman",
 
     clipboard: "Papan klip",
-    primary: "Seleksi primer",
+    primary: "Teks yang dipilih",
     why: |w| match w {
         Why::Reading => "sedang membaca…",
         Why::Unread => "klik jendela ini untuk membacanya",

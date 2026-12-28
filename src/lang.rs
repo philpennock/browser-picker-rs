@@ -631,11 +631,11 @@ mod tests {
         let [once, twice] = trouble();
         assert_eq!(
             EN.summaries(&twice[..3]),
-            "malformed UTF-8 in 2 places, 2 line breaks with spaces beside them and 2 line breaks or tabs inside it"
+            "2 broken characters (not valid UTF-8), 2 line breaks with spaces beside them and 2 line breaks or tabs inside it"
         );
         assert_eq!(
             EN.summaries(&once[..2]),
-            "no https:// at the start and malformed UTF-8 in 1 place"
+            "no https:// at the start and 1 broken character (not valid UTF-8)"
         );
         assert_eq!(EN.summaries(&once[..1]), "no https:// at the start");
         // Not the first byte: that would be half a letter.
@@ -652,9 +652,9 @@ mod tests {
         let c = Cleaner::new(links.iter().map(|l| OsString::from_vec(l.to_vec())).collect());
         let all: Vec<String> = c.found().iter().map(|f| EN.detail(f)).collect();
         for (got, want) in all.iter().zip([
-            "malformed UTF-8 in 3 places, in the address and the query: E9, FF. ",
-            "1 control character, in the fragment: U+001B. ",
-            "spaces or the like at the start: U+0020. ",
+            "3 broken characters (not valid UTF-8), in the address and the query (after “?”): E9, FF. ",
+            "1 control character, in the fragment (after “#”): U+001B. ",
+            "spaces or similar at the start: U+0020. ",
             "1 tracking tag: utm_id. ",
         ]) {
             assert!(got.starts_with(want), "{got:?}");

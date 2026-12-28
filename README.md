@@ -241,8 +241,8 @@ itself: a rule that matches only has its browser selected, ready for Enter.
 Linux desktops have two clipboards, and the picker shows what's in each:
 
 - **Clipboard**: what you copied, with Ctrl+C or "Copy link".
-- **Primary**: the text you last highlighted. `--from-clipboard=primary`
-  starts with this one.
+- **Selected text**: what you last highlighted, also called the primary
+  selection. `--from-clipboard=primary` starts with this one.
 
 **Ctrl+P** goes from one to the other if both hold links, and **Ctrl+V**
 reads them again. It's the link as it was when read, whatever is copied
@@ -256,7 +256,7 @@ password manager has marked as a password. Not every password manager does,
 but what isn't a link is never shown.
 
 Ctrl+C is only of use here once the link is cleaned up, or if it came
-from Primary.
+from the selected text.
 
 To see what the rules make of a copied link, without opening anything:
 
@@ -266,8 +266,8 @@ browser-picker --from-clipboard --explain
 
 It first says what kind of thing is in each clipboard, then prints what
 `--explain` would for the link (`--from-clipboard=primary` explains the one
-in Primary). The link is printed whole, tokens and all, so mind where you
-paste that. Anything that isn't a link is never printed, and the exit status
+in the selected text). The link is printed whole, tokens and all, so mind
+where you paste that. Anything that isn't a link is never printed, and the exit status
 is then 1. Under Wayland a small window opens for a moment, as only the
 window with the focus may read the clipboard.
 
@@ -277,7 +277,7 @@ window with the focus may read the clipboard.
 that does this. To keep it in GNOME's dock, find it in the overview
 (press Super and type "copied"), right-click it and choose "Pin to Dash".
 Right-clicking it also offers "Open Selected Text", which starts with
-Primary, and "Edit Rules", which opens `rules.toml` in your desktop's text
+that text, and "Edit Rules", which opens `rules.toml` in your desktop's text
 editor once you have [one](#configure).
 
 A hotkey needs the program's full path, which this prints:
@@ -398,7 +398,7 @@ The picker says when there's something to clean up:
   Two more are only ever made if you tick them: removing tracking tags
   (`utm_source`, `fbclid` and so on; the list is in
   [`src/browsers.rs`](src/browsers.rs)), which Ctrl+K does too if the link
-  is too long to open otherwise, and replacing bad bytes with
+  is too long to open otherwise, and replacing broken characters with
   U+FFFD, the "unknown character" mark, as v0.1.1 did.
 
 A malformed link (one with bytes that aren't UTF-8, control or invisible

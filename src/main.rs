@@ -246,7 +246,7 @@ fn run() -> i32 {
                         holder::hold(owner, 1, foreground);
                     }
                     Err(e) if clipboard.is_some() => {
-                        eprintln!("browser-picker: picker failed ({e}), so there's no reading the clipboard");
+                        eprintln!("browser-picker: picker failed ({e}), so the clipboard can't be read");
                         return 1;
                     }
                     Err(e) if failed => {

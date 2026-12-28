@@ -779,7 +779,7 @@ fn clipboards_that_hold_no_link_on_wayland() {
             &[],
             b"https://example.org/",
             true,
-            "no answer from the program it's in",
+            "no answer from the program it came from",
         ),
     ] {
         let f = Fixture::new();

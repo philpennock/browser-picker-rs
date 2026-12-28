@@ -42,7 +42,7 @@ pub static FR: Text = Text {
     options: "Nettoyages possibles pour ce lien",
     open_as_is: "Ouvrir tel quel",
     use_clipboard: "Utiliser plutôt le presse-papiers",
-    use_primary: "Utiliser plutôt la sélection primaire",
+    use_primary: "Utiliser plutôt le texte sélectionné",
     back: "Retour aux navigateurs",
 
     rows_open: "1–9 / lettre\u{a0}: ouvrir",
@@ -98,8 +98,8 @@ pub static FR: Text = Text {
     copy_instead: "Vous pouvez tout de même le copier, pour l'ouvrir autrement.",
     fix: |f| match f {
         Fix::Scheme => "Mettre https:// au début",
-        Fix::EscapeBytes => "Écrire les octets non valides sous la forme %XX",
-        Fix::ReplaceBytes => "Remplacer les octets non valides par U+FFFD",
+        Fix::EscapeBytes => "Écrire les caractères endommagés sous la forme %XX",
+        Fix::ReplaceBytes => "Remplacer les caractères endommagés par U+FFFD",
         Fix::Breaks => "Supprimer les sauts de ligne et les tabulations",
         Fix::Controls => "Supprimer les caractères de contrôle",
         Fix::Invisible => "Supprimer les caractères invisibles",
@@ -108,7 +108,11 @@ pub static FR: Text = Text {
     },
     problem: |p, n, places| match p {
         Problem::NoScheme => "pas de https:// au début".into(),
-        Problem::BadBytes => format!("UTF-8 non valide à {}", count(n, "endroit", "endroits")),
+        Problem::BadBytes => count(
+            n,
+            "caractère endommagé (UTF-8 non valide)",
+            "caractères endommagés (UTF-8 non valide)",
+        ),
         Problem::Wrapped => count(
             n,
             "saut de ligne accompagné d'espaces",
@@ -125,7 +129,7 @@ pub static FR: Text = Text {
             "Beaucoup de programmes l'omettent, mais sans lui le lien ne peut pas être ouvert."
         }
         Problem::BadBytes => {
-            "Les navigateurs y mettent parfois U+FFFD, et ce qui s'y trouvait est alors perdu."
+            "Les navigateurs y mettent parfois U+FFFD, le signe «\u{a0}caractère inconnu\u{a0}», et ce qui s'y trouvait est alors perdu."
         }
         Problem::Wrapped => {
             "Cela arrive quand un lien est coupé et mis en retrait. Les navigateurs gardent les espaces, ce qui donne une autre adresse."
@@ -141,8 +145,8 @@ pub static FR: Text = Text {
         Place::Start => "au début",
         Place::End => "à la fin",
         Place::Address => "l'adresse",
-        Place::Query => "la requête",
-        Place::Fragment => "le fragment",
+        Place::Query => "la requête (après «\u{a0}?\u{a0}»)",
+        Place::Fragment => "le fragment (après «\u{a0}#\u{a0}»)",
     },
 
     goes_to: |host| format!("Attention, ce lien mène à {host}."),
@@ -165,10 +169,10 @@ pub static FR: Text = Text {
             u = code(*c)
         ),
         Sign::AllAlike(part, Alphabet::Cyrillic) => format!(
-            "«\u{a0}{part}\u{a0}» n'a que des lettres cyrilliques qui ressemblent à des lettres latines."
+            "«\u{a0}{part}\u{a0}» n'a que des lettres cyrilliques qui ressemblent à des lettres latines (a–z)."
         ),
         Sign::AllAlike(part, Alphabet::Greek) => format!(
-            "«\u{a0}{part}\u{a0}» n'a que des lettres grecques qui ressemblent à des lettres latines."
+            "«\u{a0}{part}\u{a0}» n'a que des lettres grecques qui ressemblent à des lettres latines (a–z)."
         ),
         Sign::Mark(c) => format!(
             "«\u{a0}{c}\u{a0}» ({u}) n'est pas le signe de ponctuation dont il a l'air.",
@@ -187,7 +191,7 @@ pub static FR: Text = Text {
     to_shut: "refermer le capot de sécurité",
 
     clipboard: "Presse-papiers",
-    primary: "Sélection primaire",
+    primary: "Texte sélectionné",
     why: |w| match w {
         Why::Reading => "lecture…",
         Why::Unread => "cliquez sur cette fenêtre pour lire le contenu",

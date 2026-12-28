@@ -38,7 +38,7 @@ pub static PT: Text = Text {
     options: "Limpezas para este link",
     open_as_is: "Abrir como está",
     use_clipboard: "Usar a área de transferência",
-    use_primary: "Usar a seleção primária",
+    use_primary: "Usar o texto selecionado",
     back: "Voltar aos navegadores",
 
     rows_open: "1–9 / letra: abrir",
@@ -89,8 +89,8 @@ pub static PT: Text = Text {
     copy_instead: "Ainda é possível copiar o link para abrir de outra forma.",
     fix: |f| match f {
         Fix::Scheme => "Pôr https:// no início",
-        Fix::EscapeBytes => "Escrever os bytes inválidos como %XX",
-        Fix::ReplaceBytes => "Substituir os bytes inválidos por U+FFFD",
+        Fix::EscapeBytes => "Escrever os caracteres corrompidos como %XX",
+        Fix::ReplaceBytes => "Substituir os caracteres corrompidos por U+FFFD",
         Fix::Breaks => "Remover quebras de linha e tabulações",
         Fix::Controls => "Remover caracteres de controle",
         Fix::Invisible => "Remover caracteres invisíveis",
@@ -99,7 +99,11 @@ pub static PT: Text = Text {
     },
     problem: |p, n, places| match p {
         Problem::NoScheme => "falta https:// no início".into(),
-        Problem::BadBytes => format!("UTF-8 inválido em {}", count(n, "lugar", "lugares")),
+        Problem::BadBytes => count(
+            n,
+            "caractere corrompido (UTF-8 inválido)",
+            "caracteres corrompidos (UTF-8 inválido)",
+        ),
         Problem::Wrapped => count(
             n,
             "quebra de linha com espaços ao lado",
@@ -117,7 +121,9 @@ pub static PT: Text = Text {
     },
     about: |p| match p {
         Problem::NoScheme => "Muitos programas omitem isso, mas sem https:// não é possível abrir o link.",
-        Problem::BadBytes => "Às vezes os navegadores põem U+FFFD no lugar, e o que havia ali se perde.",
+        Problem::BadBytes => {
+            "Às vezes os navegadores põem no lugar U+FFFD, o sinal de “caractere desconhecido”, e o que havia ali se perde."
+        }
         Problem::Wrapped => {
             "Isso acontece quando um link é quebrado em linhas com recuo. Os navegadores mantêm os espaços, e o resultado é outro endereço."
         }
@@ -132,8 +138,8 @@ pub static PT: Text = Text {
         Place::Start => "no início",
         Place::End => "no fim",
         Place::Address => "no endereço",
-        Place::Query => "na consulta",
-        Place::Fragment => "no fragmento",
+        Place::Query => "na consulta (após “?”)",
+        Place::Fragment => "no fragmento (após “#”)",
     },
 
     goes_to: |host| format!("Atenção: este link leva a {host}."),
@@ -154,10 +160,10 @@ pub static PT: Text = Text {
             u = code(*c)
         ),
         Sign::AllAlike(part, Alphabet::Cyrillic) => {
-            format!("“{part}” só tem letras cirílicas que parecem latinas.")
+            format!("“{part}” só tem letras cirílicas que parecem latinas (a–z).")
         }
         Sign::AllAlike(part, Alphabet::Greek) => {
-            format!("“{part}” só tem letras gregas que parecem latinas.")
+            format!("“{part}” só tem letras gregas que parecem latinas (a–z).")
         }
         Sign::Mark(c) => format!(
             "“{c}” ({u}) não é o sinal de pontuação que parece ser.",
@@ -176,7 +182,7 @@ pub static PT: Text = Text {
     to_shut: "fechar a tampa de segurança",
 
     clipboard: "Área de transferência",
-    primary: "Seleção primária",
+    primary: "Texto selecionado",
     why: |w| match w {
         Why::Reading => "lendo…",
         Why::Unread => "clique nesta janela para ler o conteúdo",

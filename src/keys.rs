@@ -122,7 +122,7 @@ impl Chord {
             }
         }
         if FIXED.contains(&key) || (key == "enter" && !ctrl && !alt) {
-            return Err(format!("{}: that key's use is fixed", repr(s)));
+            return Err(format!("{}: that key can't be changed", repr(s)));
         }
         let mut chars = key.chars();
         let base = match (chars.next(), chars.next()) {
@@ -201,7 +201,7 @@ impl Keys {
     /// anything else. A setting with a mistake in it counts as not there.
     pub fn from_config(v: &Value, letters: &HashSet<String>, errs: &mut Vec<String>) -> Keys {
         let Value::Table(table) = v else {
-            errs.push("keys: expected a table".into());
+            errs.push("keys: must be a section, headed [keys]".into());
             return Keys::default();
         };
         let mut set: Vec<(Command, Vec<Chord>)> = Vec::new();
@@ -256,15 +256,15 @@ fn check(
     let modified = c.ctrl || c.alt;
     if matches!(cmd, Command::OpenAsIs | Command::LiftCover) && !modified && !matches!(c.base, Base::F(_)) {
         // Habit mustn't open a malformed or deceptive link.
-        return Err("this one needs ctrl+ or alt+, or a function key".into());
+        return Err("this needs a key with ctrl+ or alt+, or a function key".into());
     }
     if let (Base::Letter(l), false) = (c.base, modified)
         && letters.contains(&l.to_string())
     {
-        return Err("a profile has that letter as its key, under style".into());
+        return Err("that letter already picks a profile (its key, under style)".into());
     }
     if let Some((other, _)) = set.iter().find(|(_, chords)| chords.contains(&c)) {
-        return Err(format!("keys.{} has that key too", COMMANDS[*other as usize].1));
+        return Err(format!("keys.{} uses that key too", COMMANDS[*other as usize].1));
     }
     Ok(())
 }
@@ -356,18 +356,24 @@ mod tests {
     #[test]
     fn mistakes_leave_the_default() {
         for (toml, want) in [
-            ("copy = 5", "keys.copy: expected a string or a list of strings"),
+            (
+                "copy = 5",
+                "keys.copy: must be \"text\", or a list such as [\"one\", \"two\"]",
+            ),
             ("cpoy = 'f2'", "keys: unknown action 'cpoy'"),
-            ("copy = 'escape'", "keys.copy: 'escape': that key's use is fixed"),
+            (
+                "copy = 'escape'",
+                "keys.copy: 'escape': that key can't be changed",
+            ),
             (
                 "copy = 'ctrl+Tab'",
-                "keys.copy: 'ctrl+Tab': that key's use is fixed",
+                "keys.copy: 'ctrl+Tab': that key can't be changed",
             ),
             (
                 "copy = 'shift+enter'",
-                "keys.copy: 'shift+enter': that key's use is fixed",
+                "keys.copy: 'shift+enter': that key can't be changed",
             ),
-            ("copy = '1'", "keys.copy: '1': that key's use is fixed"),
+            ("copy = '1'", "keys.copy: '1': that key can't be changed"),
             (
                 "copy = 'super+c'",
                 "keys.copy: 'super+c': only ctrl+, alt+ and shift+ can go before a key",
@@ -382,27 +388,27 @@ mod tests {
             ("copy = 'é'", "keys.copy: 'é': must be a letter from"),
             (
                 "copy = ['f2', 'w']",
-                "keys.copy: 'w': a profile has that letter as its key, under style",
+                "keys.copy: 'w': that letter already picks a profile (its key, under style)",
             ),
             (
                 "copy = 'shift+w'",
-                "keys.copy: 'shift+w': a profile has that letter as its key, under style",
+                "keys.copy: 'shift+w': that letter already picks a profile (its key, under style)",
             ),
             (
                 "open_as_is = 'shift+left'",
-                "keys.open_as_is: 'shift+left': this one needs ctrl+ or alt+, or a function key",
+                "keys.open_as_is: 'shift+left': this needs a key with ctrl+ or alt+, or a function key",
             ),
             (
                 "lift_cover = 'u'",
-                "keys.lift_cover: 'u': this one needs ctrl+ or alt+, or a function key",
+                "keys.lift_cover: 'u': this needs a key with ctrl+ or alt+, or a function key",
             ),
             (
                 "lift_cover = 'f9'\nopen_as_is = 'f9'",
-                "keys.open_as_is: 'f9': keys.lift_cover has that key too",
+                "keys.open_as_is: 'f9': keys.lift_cover uses that key too",
             ),
             (
                 "show_link = 'f2'\ncopy = 'f2'",
-                "keys.copy: 'f2': keys.show_link has that key too",
+                "keys.copy: 'f2': keys.show_link uses that key too",
             ),
         ] {
             let (k, errs) = keys(toml);

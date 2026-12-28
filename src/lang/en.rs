@@ -36,7 +36,7 @@ pub static EN: Text = Text {
     options: "Clean-ups for this link",
     open_as_is: "Open as it is",
     use_clipboard: "Use the clipboard instead",
-    use_primary: "Use the primary selection instead",
+    use_primary: "Use the selected text instead",
     back: "Back to the browsers",
 
     rows_open: "1–9 / letter: open",
@@ -88,17 +88,21 @@ pub static EN: Text = Text {
     copy_instead: "You can still copy it, to open it some other way.",
     fix: |f| match f {
         Fix::Scheme => "Put https:// in front",
-        Fix::EscapeBytes => "Write bad bytes as %XX",
-        Fix::ReplaceBytes => "Replace bad bytes with U+FFFD",
-        Fix::Breaks => "Join up at line breaks and tabs",
+        Fix::EscapeBytes => "Write broken characters as %XX",
+        Fix::ReplaceBytes => "Replace broken characters with U+FFFD",
+        Fix::Breaks => "Remove line breaks and tabs",
         Fix::Controls => "Remove control characters",
         Fix::Invisible => "Remove invisible characters",
-        Fix::Ends => "Trim the ends",
+        Fix::Ends => "Remove spaces at the ends",
         Fix::Tracking => "Remove tracking tags",
     },
     problem: |p, n, places| match p {
         Problem::NoScheme => "no https:// at the start".into(),
-        Problem::BadBytes => format!("malformed UTF-8 in {}", count(n, "place", "places")),
+        Problem::BadBytes => count(
+            n,
+            "broken character (not valid UTF-8)",
+            "broken characters (not valid UTF-8)",
+        ),
         Problem::Wrapped => count(
             n,
             "line break with spaces beside it",
@@ -107,14 +111,16 @@ pub static EN: Text = Text {
         Problem::Breaks => count(n, "line break or tab inside it", "line breaks or tabs inside it"),
         Problem::Controls => count(n, "control character", "control characters"),
         Problem::Invisible => count(n, "invisible character", "invisible characters"),
-        Problem::Ends => format!("spaces or the like at {places}"),
+        Problem::Ends => format!("spaces or similar at {places}"),
         Problem::Tracking => count(n, "tracking tag", "tracking tags"),
     },
     about: |p| match p {
         Problem::NoScheme => "Many programs leave it out, but the link can't be opened without.",
-        Problem::BadBytes => "Browsers may put U+FFFD in place of each, which loses what was there.",
+        Problem::BadBytes => {
+            "Browsers may put U+FFFD, the “unknown character” mark, in place of each, which loses what was there."
+        }
         Problem::Wrapped => {
-            "That comes of wrapping and indenting a link. Browsers keep the spaces, which makes it a different address."
+            "This happens when a link is wrapped and indented. Browsers keep the spaces, which makes it a different address."
         }
         Problem::Breaks => "Browsers skip these.",
         Problem::Controls => "Links shouldn't have any.",
@@ -127,8 +133,8 @@ pub static EN: Text = Text {
         Place::Start => "the start",
         Place::End => "the end",
         Place::Address => "the address",
-        Place::Query => "the query",
-        Place::Fragment => "the fragment",
+        Place::Query => "the query (after “?”)",
+        Place::Fragment => "the fragment (after “#”)",
     },
 
     goes_to: |host| format!("Warning: this link goes to {host}."),
@@ -137,20 +143,26 @@ pub static EN: Text = Text {
         Sign::UserName(Some(name)) => format!("“{name}” is only a user name, not the site."),
         Sign::UserName(None) => "What's in front of the @ is a password, not the site.".into(),
         Sign::Mixed(c, Some(Alphabet::Cyrillic)) => {
-            format!("“{c}” ({u}) is a Cyrillic letter among others.", u = code(*c))
+            format!(
+                "“{c}” ({u}) is a Cyrillic letter mixed in with non-Cyrillic ones.",
+                u = code(*c)
+            )
         }
         Sign::Mixed(c, Some(Alphabet::Greek)) => {
-            format!("“{c}” ({u}) is a Greek letter among others.", u = code(*c))
+            format!(
+                "“{c}” ({u}) is a Greek letter mixed in with non-Greek ones.",
+                u = code(*c)
+            )
         }
         Sign::Mixed(c, None) => format!(
-            "“{c}” ({u}) is from another alphabet than the letters around it.",
+            "“{c}” ({u}) isn't from the same alphabet as the letters around it.",
             u = code(*c)
         ),
         Sign::AllAlike(part, Alphabet::Cyrillic) => {
-            format!("“{part}” is all Cyrillic letters that look like Latin ones.")
+            format!("“{part}” is all Cyrillic letters that look like Latin ones (a–z).")
         }
         Sign::AllAlike(part, Alphabet::Greek) => {
-            format!("“{part}” is all Greek letters that look like Latin ones.")
+            format!("“{part}” is all Greek letters that look like Latin ones (a–z).")
         }
         Sign::Mark(c) => format!(
             "“{c}” ({u}) isn't the punctuation mark it looks like.",
@@ -169,7 +181,7 @@ pub static EN: Text = Text {
     to_shut: "shut the safety cover",
 
     clipboard: "Clipboard",
-    primary: "Primary",
+    primary: "Selected text",
     why: |w| match w {
         Why::Reading => "reading…",
         Why::Unread => "click this window to read it",
@@ -178,10 +190,10 @@ pub static EN: Text = Text {
         Why::Secret => "marked secret, so not read",
         Why::NotText => "not text",
         Why::TooLong => "too long to open",
-        Why::NoAnswer => "no answer from the program it's in",
-        Why::Missing => "not on this desktop",
+        Why::NoAnswer => "no answer from the program it came from",
+        Why::Missing => "not available on this desktop",
     },
-    nothing_here: "There's no link here, but the other has one.",
+    nothing_here: "There's no link here, but the other clipboard has one.",
     nothing_to_open: |key| match key {
         Some(k) => format!("Nothing to open yet. Copy a link, come back here and press {k}."),
         None => "Nothing to open. Copy a link, then start this again.".into(),

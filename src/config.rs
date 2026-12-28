@@ -137,6 +137,9 @@ const RULE_KEYS: &[&str] = &[
 ];
 const STYLE_KEYS: &[&str] = &["bg", "fg", "label", "icon", "key", "browser_icon"];
 
+/// Goes after the name of a target that isn't known.
+pub const SEE_LIST: &str = " (see browser-picker --list)";
+
 /// A string or a list of strings. `None` (with an error) for anything else.
 pub fn strlist(v: Option<&Value>, what: &str, errs: &mut Vec<String>) -> Option<Vec<String>> {
     match v {
@@ -148,7 +151,9 @@ pub fn strlist(v: Option<&Value>, what: &str, errs: &mut Vec<String>) -> Option<
                 .collect(),
         ),
         Some(_) => {
-            errs.push(format!("{what}: expected a string or a list of strings"));
+            errs.push(format!(
+                "{what}: must be \"text\", or a list such as [\"one\", \"two\"]"
+            ));
             None
         }
     }
@@ -239,7 +244,7 @@ fn string(v: Option<&Value>, what: &str, errs: &mut Vec<String>) -> Option<Optio
         None => Some(None),
         Some(Value::String(s)) => Some(Some(s.clone())),
         Some(_) => {
-            errs.push(format!("{what} must be a string"));
+            errs.push(format!("{what} must be text in quotes"));
             None
         }
     }
@@ -295,7 +300,7 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
     let errs = &mut cfg.errors;
 
     for k in unknown_keys(&data, TOP_KEYS) {
-        errs.push(format!("unknown top-level key {}", repr(&k)));
+        errs.push(format!("unknown setting or section {}", repr(&k)));
     }
 
     cfg.fallback = match data.get("fallback") {
@@ -303,7 +308,7 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
         Some(Value::String(s)) if s == "ask" => None,
         Some(Value::String(s)) if targets.contains(s) => Some(s.clone()),
         Some(v) => {
-            errs.push(format!("fallback: unknown target {}", repr_value(v)));
+            errs.push(format!("fallback: unknown target {}{SEE_LIST}", repr_value(v)));
             None
         }
     };
@@ -341,7 +346,7 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
     cfg.order = strlist(data.get("order"), "order", errs).unwrap_or_default();
     for t in &cfg.order {
         if !crate::fnmatch::is_glob(t) && !targets.contains(t) {
-            errs.push(format!("order: unknown target {}", repr(t)));
+            errs.push(format!("order: unknown target {}{SEE_LIST}", repr(t)));
         }
     }
     cfg.hide = strlist(data.get("hide"), "hide", errs).unwrap_or_default();
@@ -356,7 +361,9 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
                 }
             }
         }
-        Some(_) => errs.push("style: expected a table".into()),
+        Some(_) => {
+            errs.push("style: must be in sections, each headed as in [style.\"browser/Profile\"]".into())
+        }
     }
 
     if let Some(v) = data.get("keys") {
@@ -376,7 +383,7 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
                 cfg.rules.extend(parse_rule(i + 1, r, targets, errs));
             }
         }
-        Some(_) => errs.push("rules: expected [[rules]] tables".into()),
+        Some(_) => errs.push("rules: each must be a section, headed [[rules]]".into()),
     }
 }
 
@@ -384,15 +391,15 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
 /// reported.
 fn parse_style(id: &str, v: &Value, targets: &Targets, errs: &mut Vec<String>) -> Option<Table> {
     let Value::Table(st) = v else {
-        errs.push(format!("style.{id}: expected a table"));
+        errs.push(format!("style.{id}: must be a section, headed [style.\"{id}\"]"));
         return None;
     };
     if !BROWSERS.iter().any(|b| b.key == id) && !targets.contains(id) {
-        errs.push(format!("style: unknown target {}", repr(id)));
+        errs.push(format!("style: unknown target {}{SEE_LIST}", repr(id)));
     }
     let where_ = format!("style.{}", repr(id));
     for k in unknown_keys(st, STYLE_KEYS) {
-        errs.push(format!("{where_}: unknown key {}", repr(&k)));
+        errs.push(format!("{where_}: unknown setting {}", repr(&k)));
     }
     let mut kept = Table::new();
     for (k, v) in st {
@@ -400,7 +407,9 @@ fn parse_style(id: &str, v: &Value, targets: &Targets, errs: &mut Vec<String>) -
             ("bg" | "fg", Value::String(s)) => colour::parse(s)
                 .is_none()
                 .then(|| format!("{k}: unknown colour {}", repr(s))),
-            ("bg" | "fg" | "label" | "icon", v) => (!v.is_str()).then(|| format!("{k} must be a string")),
+            ("bg" | "fg" | "label" | "icon", v) => {
+                (!v.is_str()).then(|| format!("{k} must be text in quotes"))
+            }
             ("browser_icon", v) => (!v.is_bool()).then(|| format!("{k} must be true or false")),
             ("key", v) => {
                 let mut cs = v.as_str().unwrap_or_default().chars();
@@ -422,7 +431,7 @@ fn parse_style(id: &str, v: &Value, targets: &Targets, errs: &mut Vec<String>) -
 /// Rule number `n`. `None` (with an error) if there's a mistake in it.
 fn parse_rule(n: usize, v: &Value, targets: &Targets, errs: &mut Vec<String>) -> Option<Rule> {
     let Value::Table(r) = v else {
-        errs.push(format!("rule {n}: expected a table"));
+        errs.push(format!("rule {n}: must be a section, headed [[rules]]"));
         return None;
     };
     let note = r.get("note").map(str_value).unwrap_or_default();
@@ -432,7 +441,7 @@ fn parse_rule(n: usize, v: &Value, targets: &Targets, errs: &mut Vec<String>) ->
         format!("rule {n} ({note})")
     };
     for k in unknown_keys(r, RULE_KEYS) {
-        errs.push(format!("{where_}: unknown key {}", repr(&k)));
+        errs.push(format!("{where_}: unknown setting {}", repr(&k)));
     }
 
     // All three first, to report every one that isn't a list.
@@ -455,7 +464,7 @@ fn parse_rule(n: usize, v: &Value, targets: &Targets, errs: &mut Vec<String>) ->
     }
 
     if r.contains_key("target") == r.contains_key("ask") {
-        errs.push(format!("{where_}: needs exactly one of target or ask"));
+        errs.push(format!("{where_}: needs either target or ask, not both"));
         return None;
     }
     let target = string(r.get("target"), &format!("{where_}: target"), errs)?;
@@ -481,7 +490,7 @@ fn parse_rule(n: usize, v: &Value, targets: &Targets, errs: &mut Vec<String>) ->
     let check = |s: &str| {
         Check::parse(s).ok_or_else(|| {
             let all = CHECKS.map(|(_, name)| name).join(", ");
-            format!("must be from {all}, not {}", repr(s))
+            format!("must be one or more of {all}, not {}", repr(s))
         })
     };
     let safety_bypass = parse_all(&bypass, check, &format!("{where_}: safety_bypass"), errs)?;
@@ -490,7 +499,10 @@ fn parse_rule(n: usize, v: &Value, targets: &Targets, errs: &mut Vec<String>) ->
     let names = target.iter().chain(ask.iter().flatten()).chain(&suggest);
     let bad: Vec<String> = names.filter(|t| !targets.contains(t)).map(|t| repr(t)).collect();
     if !bad.is_empty() {
-        errs.push(format!("{where_}: unknown target(s) {}", bad.join(", ")));
+        errs.push(format!(
+            "{where_}: unknown target(s) {}{SEE_LIST}",
+            bad.join(", ")
+        ));
         return None;
     }
     Some(Rule {

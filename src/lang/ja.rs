@@ -19,10 +19,10 @@ use crate::matching::Reason;
 pub static JA: Text = Text {
     code: "ja",
     letters: "、。「」あいうえおかがきぎくけげこさざしじすせそただちっつてでとどなにのはびほまみめもよらりるれ\
-              わをんァアィイウェエカキギクグコサザシスセタチッテデトドバパピフブプペボマムメャユラリルレロワン\
-              ー一上下不中了付件伝似体作使修個元先全内切列別制前加動取受可右号合名含告問報場多失字安定容密対尾\
-              左常度式形後御必応性情戻所折択押指換改文方既書替末正残法混済無用略異白目直省示秘移種空答終編置能\
-              致行表要見視覧記詳読警貼起跡返追途通違選長閉開限除集項頭題類",
+              わをんァアィイウェエカキギクグコサザシスセタチッテデトドバパピフブプペボムメャユラリルレロワンー\
+              一上下不中了付以件伝似体作使修個元先全内切列別制前加動取受可右号合名含告問報場壊外多失字安定容密\
+              対尾左常度式形後御必応性情戻所折択押指換改文方既明書替末正残法混済無用略異白目直省示秘移種空答終\
+              編置能致行表要見視覧記詳読警貼起跡返追途通違選長閉開降限除集項頭題類",
 
     comma: "、",
     and: "、",
@@ -51,7 +51,7 @@ pub static JA: Text = Text {
     options: "このリンクの修正項目",
     open_as_is: "そのまま開く",
     use_clipboard: "クリップボードを使う",
-    use_primary: "プライマリ選択を使う",
+    use_primary: "選択した文字列を使う",
     back: "ブラウザーの一覧に戻る",
 
     rows_open: "1–9 / 文字キー: 開く",
@@ -102,8 +102,8 @@ pub static JA: Text = Text {
     copy_instead: "リンクをコピーして、別の方法で開くことはできます。",
     fix: |f| match f {
         Fix::Scheme => "先頭にhttps://を付ける",
-        Fix::EscapeBytes => "不正なバイトを%XXの形で書く",
-        Fix::ReplaceBytes => "不正なバイトをU+FFFDに置き換える",
+        Fix::EscapeBytes => "壊れた文字を%XXの形で書く",
+        Fix::ReplaceBytes => "壊れた文字をU+FFFDに置き換える",
         Fix::Breaks => "改行とタブを取り除く",
         Fix::Controls => "制御文字を取り除く",
         Fix::Invisible => "見えない文字を取り除く",
@@ -112,7 +112,7 @@ pub static JA: Text = Text {
     },
     problem: |p, n, places| match p {
         Problem::NoScheme => "先頭にhttps://がない".into(),
-        Problem::BadBytes => format!("不正なUTF-8が{n}か所"),
+        Problem::BadBytes => format!("壊れた文字が{n}個 (不正なUTF-8)"),
         Problem::Wrapped => format!("前後に空白のある改行が{n}か所"),
         Problem::Breaks => format!("途中の改行またはタブが{n}か所"),
         Problem::Controls => format!("制御文字が{n}個"),
@@ -122,7 +122,9 @@ pub static JA: Text = Text {
     },
     about: |p| match p {
         Problem::NoScheme => "省略するプログラムも多いのですが、これがないとリンクを開けません。",
-        Problem::BadBytes => "ブラウザーがU+FFFDに置き換えることがあり、その場合は元の内容が失われます。",
+        Problem::BadBytes => {
+            "ブラウザーがU+FFFD (「不明な文字」の記号) に置き換えることがあり、その場合は元の内容が失われます。"
+        }
         Problem::Wrapped => {
             "リンクが折り返されて字下げされるとこうなります。ブラウザーは空白を残すため、別のアドレスになります。"
         }
@@ -137,8 +139,8 @@ pub static JA: Text = Text {
         Place::Start => "先頭",
         Place::End => "末尾",
         Place::Address => "アドレス",
-        Place::Query => "クエリ",
-        Place::Fragment => "フラグメント",
+        Place::Query => "「?」以降のクエリ",
+        Place::Fragment => "「#」以降のフラグメント",
     },
 
     goes_to: |host| format!("警告: このリンクの行き先は{host}です。"),
@@ -147,11 +149,11 @@ pub static JA: Text = Text {
         Sign::UserName(Some(name)) => format!("「{name}」はただのユーザー名で、サイトの名前ではありません。"),
         Sign::UserName(None) => "@の前にあるのはパスワードで、サイトの名前ではありません。".into(),
         Sign::Mixed(c, Some(Alphabet::Cyrillic)) => format!(
-            "「{c}」({u}) は、ほかの文字に混ざったキリル文字です。",
+            "「{c}」({u}) は、キリル文字以外の文字に混ざったキリル文字です。",
             u = code(*c)
         ),
         Sign::Mixed(c, Some(Alphabet::Greek)) => format!(
-            "「{c}」({u}) は、ほかの文字に混ざったギリシャ文字です。",
+            "「{c}」({u}) は、ギリシャ文字以外の文字に混ざったギリシャ文字です。",
             u = code(*c)
         ),
         Sign::Mixed(c, None) => format!(
@@ -159,10 +161,10 @@ pub static JA: Text = Text {
             u = code(*c)
         ),
         Sign::AllAlike(part, Alphabet::Cyrillic) => {
-            format!("「{part}」は、ラテン文字に似たキリル文字だけでできています。")
+            format!("「{part}」は、ラテン文字 (a–z) に似たキリル文字だけでできています。")
         }
         Sign::AllAlike(part, Alphabet::Greek) => {
-            format!("「{part}」は、ラテン文字に似たギリシャ文字だけでできています。")
+            format!("「{part}」は、ラテン文字 (a–z) に似たギリシャ文字だけでできています。")
         }
         Sign::Mark(c) => format!("「{c}」({u}) は、見かけとは違う記号です。", u = code(*c)),
     },
@@ -178,7 +180,7 @@ pub static JA: Text = Text {
     to_shut: "安全カバーを閉じる",
 
     clipboard: "クリップボード",
-    primary: "プライマリ選択",
+    primary: "選択した文字列",
     why: |w| match w {
         Why::Reading => "読み取り中…",
         Why::Unread => "読み取るにはこのウィンドウをクリックしてください",
