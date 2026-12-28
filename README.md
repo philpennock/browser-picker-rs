@@ -431,6 +431,11 @@ While it's shut, no key or click opens the link: they only select a browser.
 in the selected browser. Both have a button. F8 again, or Escape, shuts the
 cover.
 
+A host in punycode, the `xn--` form that names in other alphabets have
+inside a link, is checked in the same way. The picker and `--explain` show
+how it looks decoded as well, below the form it came in. Go by the `xn--`
+form if in doubt: a fake can look perfect once it's decoded.
+
 It can't spot every trick. `examp1e.com`, or a familiar name at the front of
 somebody else's (`example-corp.com.evil.example`), gets no warning: read the
 host before you sign in anywhere.

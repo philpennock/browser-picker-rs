@@ -132,6 +132,7 @@ pub static ID: Text = Text {
     },
 
     goes_to: |host| format!("Peringatan: tautan ini menuju ke {host}."),
+    decoded: |name| format!("Setelah didekode, nama dengan xn-- terlihat seperti “{name}”."),
     sign: |s| match s {
         Sign::UserName(Some(name)) => format!("“{name}” hanya nama pengguna, bukan situsnya."),
         Sign::UserName(None) => "Yang ada di depan @ adalah kata sandi, bukan situsnya.".into(),

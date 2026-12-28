@@ -23,7 +23,7 @@ use super::text::{
 use crate::asked::Asked;
 use crate::cleanup::Cleaner;
 use crate::clipboard::{self, Held, Selection};
-use crate::deception::{Sign, Trick};
+use crate::deception::{Sign, Trick, decoded, decoded_host, lookalikes};
 use crate::keys::{Command, Keys};
 use crate::lang::{self, Text};
 use crate::launch;
@@ -392,9 +392,23 @@ impl State {
         let mut line = |before: &str, link: &[u8], after: &str, colour| {
             let hidden = hide_secrets(link);
             self.hides |= hidden.is_some();
+            let decoded = decoded_host(&String::from_utf8_lossy(link));
             let link = hidden.filter(|_| !self.revealed).unwrap_or_else(|| link.to_vec());
             let text = short(&format!("{before}{}{after}", shown(&link)), 300);
             c.text(&text, MONO, MONO_SIZE, colour);
+            // A fake looks better decoded, so that only goes with a warning
+            // about it: `compose_cover` has it, if that's shown.
+            if let Some((host, name)) = decoded
+                && self.tricks.iter().all(|t| t.host != host)
+                && lookalikes(&host).is_empty()
+            {
+                c.text(
+                    &(t.decoded)(&shown(name.as_bytes())),
+                    FONT,
+                    FONT_SIZE,
+                    self.pal.text,
+                );
+            }
         };
         let w = &self.words;
         let mut before = String::new();
@@ -602,6 +616,9 @@ impl State {
         for trick in self.tricks.iter().take(MOST_TRICKS) {
             if host.replace(&trick.host) != Some(&trick.host) {
                 c.text(&(t.goes_to)(&trick.host), BOLD, FONT_SIZE, pal.error);
+                if let Some(name) = decoded(&trick.host) {
+                    c.text(&(t.decoded)(&shown(name.as_bytes())), FONT, FONT_SIZE, pal.text);
+                }
             }
             let sign = match &trick.sign {
                 Sign::UserName(Some(n)) => Sign::UserName(Some(short(&shown(n.as_bytes()), 60))),

@@ -182,6 +182,9 @@ pub struct Text {
     // lifted first, with a key or button of its own.
     /// The host a link really goes to.
     pub goes_to: fn(&str) -> String,
+    /// How a host's `xn--` form reads once decoded. It's shown below that form,
+    /// and mustn't sound as if the name could be trusted.
+    pub decoded: fn(&str) -> String,
     /// What makes it look otherwise. A letter comes with its code.
     pub sign: fn(&Sign) -> String,
     pub lift_cover: &'static str,
@@ -518,6 +521,13 @@ mod tests {
         all.push((t.stopped)("BROWSER", "STATUS"));
         all.push((t.more)(3));
         all.push((t.too_long)(30_000, 24_576));
+        let decoded = (t.decoded)("HOST");
+        assert!(
+            decoded.contains("HOST") && decoded.contains("xn--"),
+            "{}: {decoded}",
+            t.code
+        );
+        all.push(decoded);
         for r in [
             Reason::NoLink,
             Reason::Rule {

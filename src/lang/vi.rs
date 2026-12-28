@@ -129,6 +129,7 @@ pub static VI: Text = Text {
     },
 
     goes_to: |host| format!("Cảnh báo: liên kết này dẫn đến {host}."),
+    decoded: |name| format!("Khi giải mã, tên có xn-- trông như sau: “{name}”."),
     sign: |s| match s {
         Sign::UserName(Some(name)) => format!("“{name}” chỉ là tên người dùng, không phải trang web."),
         Sign::UserName(None) => "Phần đứng trước @ là mật khẩu, không phải trang web.".into(),

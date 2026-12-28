@@ -206,6 +206,12 @@ are the other way (next section). An argument that is a file's path, not a link,
   A name counts if it mixes alphabets that aren't written together, or
   if every letter in it is Cyrillic or Greek and looks Latin and the domain's
   ending doesn't suit that alphabet. That's close to what Chromium does.
+- **A punycode host is shown decoded too, never instead**: a fake looks
+  perfect decoded. So the text says only what the name looks like, and one that
+  fails the lookalike check is decoded only beside the warning. If a rule
+  bypasses that check, the picker leaves the name in its `xn--` form.
+  Not every fake fails it: Latin has lookalikes of its own, such as "ɡ"
+  (U+0261) for "g".
 - **Two different keys, and neither is an everyday one.** The first only
   lifts the cover. Everything a hand does from habit, Ctrl+Enter
   included, does nothing until then, and says why. A second click of a double

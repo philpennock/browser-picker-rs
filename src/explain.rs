@@ -5,7 +5,7 @@ use std::ffi::{OsStr, OsString};
 use crate::asked::{self, open_url};
 use crate::clipboard::{Held, Selection};
 use crate::config::Config;
-use crate::deception::{Check, Trick};
+use crate::deception::{Check, Trick, decoded_host};
 use crate::discover::Targets;
 use crate::lang::{EN, Text};
 use crate::matching::{Decision, Received, decide, normalise};
@@ -145,6 +145,9 @@ pub fn cmd_explain(
         }
         if !u.is_empty() {
             println!("normalised: {}", printable(&normalise(&d.match_url).text));
+        }
+        if let Some((_, name)) = decoded_host(&d.match_url) {
+            println!("decoded:    {}", printable(&name));
         }
         println!("decision:   {}", printable(&d.reason.to_string()));
         for t in d.on_wrapper.iter().chain(&d.tricks) {

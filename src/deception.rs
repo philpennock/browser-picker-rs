@@ -100,11 +100,40 @@ pub fn tricks(link: &str) -> Vec<Trick> {
         .collect()
 }
 
+/// How `host`, which is in its ASCII form, reads with its `xn--` parts decoded.
+/// `None` if it has none.
+///
+/// A fake can look perfect like this, so never show it without the ASCII form.
+pub fn decoded(host: &str) -> Option<String> {
+    // Nearly every host ends here.
+    if !host.split('.').any(|part| part.starts_with("xn--")) {
+        return None;
+    }
+    Some(url::quirks::domain_to_unicode(host)).filter(|name| name != host)
+}
+
+/// Returns the host of `link` in its ASCII form, and decoded. `None` if there's
+/// nothing to decode, or if the link has the decoded name in it already.
+pub fn decoded_host(link: &str) -> Option<(String, String)> {
+    let url = Url::parse(link).ok()?;
+    let host = url.host_str()?;
+    let name = decoded(host)?;
+    let written = authority(link.as_bytes()).map(|at| link[at].to_lowercase());
+    (!written.is_some_and(|w| w.contains(&name))).then(|| (host.to_string(), name))
+}
+
 /// Where `user:password` is in an http(s) link, if it has an `@` for it.
+pub fn user_info(link: &[u8]) -> Option<Range<usize>> {
+    let all = authority(link)?;
+    let at = link[all.clone()].iter().rposition(|&b| b == b'@')?;
+    Some(all.start..all.start + at)
+}
+
+/// Where the user information, host and port are in an http(s) link.
 ///
 /// Works on the link as written, but reads it as a browser would: `\` is a
 /// slash, and slashes after the scheme are optional (`https:\\me:pw@host/`).
-pub fn user_info(link: &[u8]) -> Option<Range<usize>> {
+fn authority(link: &[u8]) -> Option<Range<usize>> {
     let find = |r: Range<usize>, set: &[u8]| link[r].iter().position(|b| set.contains(b));
     let colon = find(0..link.len(), b":")?;
     let scheme = &link[link.iter().take_while(|&&b| b <= b' ').count()..colon];
@@ -119,8 +148,7 @@ pub fn user_info(link: &[u8]) -> Option<Range<usize>> {
         .count();
     let start = colon + 1 + slashes;
     let end = find(start..link.len(), b"/\\?#").map_or(link.len(), |i| start + i);
-    let at = link[start..end].iter().rposition(|&b| b == b'@')?;
-    Some(start..start + at)
+    Some(start..end)
 }
 
 /// Letters of ours that pass for Latin ones: Chromium's lists, from its
@@ -160,12 +188,11 @@ fn alphabet(c: char) -> Option<Alphabet> {
 
 /// What's odd about the letters of `host`, which is in its ASCII form: at most
 /// one thing for each part.
-fn lookalikes(host: &str) -> Vec<Sign> {
+pub fn lookalikes(host: &str) -> Vec<Sign> {
     // Nearly every host ends here, and none of the patterns gets built.
-    if !host.split('.').any(|part| part.starts_with("xn--")) {
+    let Some(host) = decoded(host) else {
         return vec![];
-    }
-    let host = url::quirks::domain_to_unicode(host);
+    };
     let ending = host.trim_end_matches('.').rsplit('.').next().unwrap_or_default();
     host.split('.').filter_map(|part| odd(part, ending)).collect()
 }
@@ -305,6 +332,31 @@ mod tests {
     #[test]
     fn the_real_host_is_in_ascii() {
         assert_eq!(tricks("https://еxample.com/")[0].host, "xn--xample-2of.com");
+    }
+
+    #[test]
+    fn a_host_is_decoded_unless_the_link_has_the_name_already() {
+        let bucher = Some(("xn--bcher-kva.example", "bücher.example"));
+        for (link, want) in [
+            ("https://xn--bcher-kva.example/", bucher),
+            ("HTTPS:\\\\me@XN--Bcher-KVA.example:8443?q", bucher),
+            // The name elsewhere in the link doesn't count.
+            ("https://xn--bcher-kva.example/bücher.example", bucher),
+            ("https://b%C3%BCcher.example/", bucher),
+            (
+                "https://www.xn--xample-2of.com/",
+                Some(("www.xn--xample-2of.com", "www.еxample.com")),
+            ),
+            ("https://Bücher.example/", None),
+            ("https://example.com/xn--bcher-kva", None),
+            ("https://[::1]/", None),
+            ("https://xn--a.example/", None),
+            ("not a link", None),
+        ] {
+            let got = decoded_host(link);
+            let got = got.as_ref().map(|(host, name)| (host.as_str(), name.as_str()));
+            assert_eq!(got, want, "{link}");
+        }
     }
 
     #[test]

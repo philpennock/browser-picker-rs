@@ -142,6 +142,7 @@ pub static JA: Text = Text {
     },
 
     goes_to: |host| format!("警告: このリンクの行き先は{host}です。"),
+    decoded: |name| format!("xn--の付いた名前は、デコードすると「{name}」のように見えます。"),
     sign: |s| match s {
         Sign::UserName(Some(name)) => format!("「{name}」はただのユーザー名で、サイトの名前ではありません。"),
         Sign::UserName(None) => "@の前にあるのはパスワードで、サイトの名前ではありません。".into(),

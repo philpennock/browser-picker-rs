@@ -141,6 +141,7 @@ pub static NL: Text = Text {
     },
 
     goes_to: |host| format!("Let op: deze link gaat naar {host}."),
+    decoded: |name| format!("Gedecodeerd ziet de naam met xn-- er zo uit: “{name}”."),
     sign: |s| match s {
         Sign::UserName(Some(name)) => format!("“{name}” is maar een gebruikersnaam, niet de site."),
         Sign::UserName(None) => "Wat voor de @ staat is een wachtwoord, niet de site.".into(),

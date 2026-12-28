@@ -146,6 +146,7 @@ pub static FR: Text = Text {
     },
 
     goes_to: |host| format!("Attention, ce lien mène à {host}."),
+    decoded: |name| format!("Décodé, le nom en xn-- ressemble à ceci\u{a0}: «\u{a0}{name}\u{a0}»."),
     sign: |s| match s {
         Sign::UserName(Some(name)) => {
             format!("«\u{a0}{name}\u{a0}» n'est qu'un nom d'utilisateur, pas le site.")
