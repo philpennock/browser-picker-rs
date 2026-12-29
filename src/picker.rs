@@ -524,6 +524,9 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
     } else {
         while win.shown() && result.borrow().is_none() && app::wait() {}
     }
+    // Or a window that was hidden stays on the screen, as nothing else is sent
+    // to the display while we watch the browser start.
+    app::flush();
     let mut end = result.borrow_mut().take().unwrap_or(End::Cancelled);
     if let End::Picked(p) = &mut end
         && win.shown()

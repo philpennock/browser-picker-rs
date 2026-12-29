@@ -1591,6 +1591,21 @@ fn a_hidden_browser_is_offered_for_a_link_whose_rule_names_it() {
     }
 }
 
+/// The window goes when something's picked, not once the browser has been
+/// watched for ten seconds. (One that starts afresh doesn't end by then.)
+#[test]
+fn the_window_goes_while_the_browser_starts() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    f.set_program("vivaldi", "#!/bin/sh\nexec sleep 3\n");
+    let p = Picker::open(&f, &d, &["--ask", "https://example.org/"]);
+    p.key("Return");
+    std::thread::sleep(Duration::from_millis(700));
+    let seen = xdotool(&d, &["search", "--onlyvisible", PICKER[0], PICKER[1]]);
+    assert_eq!(seen.trim(), "", "the picker's window is still on the screen");
+    assert_eq!(p.wait(), 0);
+}
+
 /// The browser that a rule names is there each time the picker comes back,
 /// though it's hidden and another one was tried since.
 #[test]
