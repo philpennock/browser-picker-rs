@@ -451,9 +451,9 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
     win.show();
     trace::mark("window shown");
     if backend == Backend::X11 {
-        let xid = win.raw_handle() as c_ulong;
-        x11_set_on_top(xid);
-        app::add_timeout3(0.03, move |_| x11_raise_and_focus(xid, FOCUS_TRIES));
+        x11_set_on_top(win.raw_handle() as c_ulong);
+        let win = win.clone();
+        app::add_timeout3(0.03, move |_| x11_raise_and_focus(&win, FOCUS_TRIES));
     }
     win.wait_for_expose();
     app::flush();
@@ -481,7 +481,8 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
         while win.shown() && result.borrow().is_none() {
             // Whether the links to open have changed, or only what's said
             // about the other clipboard.
-            let (mut links, mut news) = (switched.take(), false);
+            let switch = switched.take();
+            let (mut links, mut news) = (switch, false);
             if read.take() || (!reading && has_focus.get()) {
                 reading = true;
                 reader.read();
@@ -504,6 +505,9 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
                 let asked = Asked::new(state.borrow().source_links(), a.cfg);
                 let rows = build_rows(a, &pal, asked.offered(a.cfg, a.targets), icons);
                 state.borrow_mut().load(&asked, rows);
+                if switch {
+                    trace::mark("clipboard switched");
+                }
             } else if news {
                 state.borrow_mut().compose();
             }

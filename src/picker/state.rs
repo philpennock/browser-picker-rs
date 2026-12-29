@@ -144,6 +144,9 @@ pub struct State {
     note: Option<Note>,
     /// Something was picked, and its browser is taking over.
     opening: bool,
+    /// The user has asked for other links than the ones here, and the `load`
+    /// with those is still to come.
+    stale: bool,
 
     // From here on, set by `compose` and `layout`.
     above: Column,
@@ -193,6 +196,7 @@ impl State {
             held_back: false,
             note: None,
             opening: false,
+            stale: false,
             above: Column::default(),
             hides: false,
             empty_note: None,
@@ -228,6 +232,7 @@ impl State {
         self.revealed = false;
         self.held_back = false;
         self.note = None;
+        self.stale = false;
         self.compose();
     }
 
@@ -330,6 +335,13 @@ impl State {
 
     pub fn opening(&self) -> bool {
         self.opening
+    }
+
+    /// Whether only cancelling does anything. On a busy machine several keys
+    /// can come in at once, before the links that the first one asked for are
+    /// loaded: the others mustn't open the old ones.
+    fn only_cancels(&self) -> bool {
+        self.opening || self.stale
     }
 
     /// Says that copying didn't work.
@@ -910,6 +922,7 @@ impl State {
             Action::Switch => match &mut self.sources {
                 Some(s) if s.other_has_links() => {
                     s.using = s.using.other();
+                    self.stale = true;
                     Outcome::Switch
                 }
                 _ => Outcome::Nothing,
@@ -973,7 +986,7 @@ impl State {
             _ => None,
         };
         let command = self.command(p).or_else(fixed);
-        if self.opening {
+        if self.only_cancels() {
             return match command {
                 Some(Command::Cancel) => Outcome::Cancel,
                 _ => Outcome::Nothing,
@@ -1020,7 +1033,10 @@ impl State {
                 Outcome::Resize
             }
             Command::Copy => Outcome::Copy,
-            Command::ReadClipboard if self.sources.is_some() => Outcome::Read,
+            Command::ReadClipboard if self.sources.is_some() => {
+                self.stale = true;
+                Outcome::Read
+            }
             Command::SwitchClipboard => self.act(Action::Switch),
             Command::ShowLink if self.hides => {
                 self.revealed = !self.revealed;
@@ -1050,7 +1066,7 @@ impl State {
     /// `again` if it's the second of a double click, or a later one: those are
     /// for whatever was there before, not for a button that has just come up.
     pub fn click(&mut self, at: (i32, i32), again: bool) -> Outcome {
-        if self.opening {
+        if self.only_cancels() {
             return Outcome::Nothing;
         }
         let button = self.above.buttons.iter().chain(&self.foot).find(|b| b.hit(at));
