@@ -27,6 +27,7 @@ order = [
 
 # Leave out of the picker. A pattern only hides profiles this file doesn't
 # mention anywhere else, so new profiles stay hidden until you use them.
+# A link whose rule names a hidden profile still gets it, at the end.
 hide = ["vivaldi/Guest", "chrome/*"]
 
 # Debugging only: true logs each decision, with every link in full (tokens

@@ -75,7 +75,6 @@ use crate::lang::{EN, Text};
 use crate::launch::{TokenEnv, launch};
 use crate::log::Log;
 use crate::matching::Received;
-use crate::order::picker_order;
 use crate::paths::env_set;
 use crate::picker::{End, Handover, has_display};
 use crate::quote::{lossy, printable, repr, repr_list, shell_join};
@@ -263,8 +262,8 @@ fn run() -> i32 {
                     }
                     Err(e) => {
                         // No display, or the toolkit failed: don't lose the click.
-                        let order = picker_order(&cfg, &targets, asked.dec.choices.as_deref());
-                        let chosen = asked.dec.suggest.clone().or_else(|| order.first().cloned());
+                        let order = asked.offered(&cfg, &targets);
+                        let chosen = asked.selected().or(order.first()).cloned();
                         let shown = chosen.as_deref().map_or("None".to_string(), repr);
                         let how = format!("picker failed ({e}); used {shown}");
                         eprintln!("browser-picker: {how}");
@@ -301,7 +300,7 @@ fn run() -> i32 {
         failed = true;
         asked.errors.insert(0, failure.say(text));
         asked.dec.target = None;
-        asked.dec.suggest = Some(chosen);
+        asked.failed_in = Some(chosen);
     }
 }
 

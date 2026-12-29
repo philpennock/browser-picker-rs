@@ -515,7 +515,9 @@ links, whether a rule or the user chose that browser.
   `--from-clipboard` don't detach, so whatever started those waits as well.
 - **Without a display nothing is watched**: there'd be no window to say it in.
 - **The browser that failed is the one selected**, so that Enter from habit
-  can't open the link in a profile it wasn't meant for.
+  can't open the link in a profile it wasn't meant for. For the same reason
+  the picker always offers the browser that a link's rule names, even one in
+  `hide` (`Asked::offered`).
 - **After a pick, the second window needs nothing new**: `picker::Kept` has
   what the first one loaded. After a rule there was no first window, so the
   picker connects to the display then, after `ready`. That is the one

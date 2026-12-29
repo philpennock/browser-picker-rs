@@ -43,7 +43,7 @@ use crate::holder::{self, Owner};
 use crate::keys::us_letter;
 use crate::lang::{EN, Text};
 use crate::launch::TokenEnv;
-use crate::order::{letters, picker_order, style_for};
+use crate::order::{letters, style_for};
 use crate::trace;
 pub use display::has_display;
 use display::{
@@ -152,11 +152,9 @@ pub struct Kept {
     icons: Icons,
 }
 
-/// One row per target, in order, with the styles from the config: those in
-/// `choices`, or all but the hidden ones.
-fn build_rows(a: &PickerArgs, pal: &Palette, choices: Option<&[String]>, icon_cache: &mut Icons) -> Vec<Row> {
+/// One row per target in `order`, with the styles from the config.
+fn build_rows(a: &PickerArgs, pal: &Palette, order: Vec<String>, icon_cache: &mut Icons) -> Vec<Row> {
     let mut rows = Vec::new();
-    let order = picker_order(a.cfg, a.targets, choices);
     let (letters, _) = letters(a.cfg, a.targets, &order);
     for tid in order {
         let Some(t) = a.targets.get(&tid) else { continue };
@@ -272,10 +270,10 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
     let icons = &mut kept.icons;
     if a.clipboard.is_some() {
         // A rule may yet name any target, and it'll be too late to load.
-        let all: Vec<String> = a.targets.ids().map(String::from).collect();
-        build_rows(a, &pal, Some(&all), icons);
+        let all = a.targets.ids().map(String::from).collect();
+        build_rows(a, &pal, all, icons);
     }
-    let rows = build_rows(a, &pal, a.asked.dec.choices.as_deref(), icons);
+    let rows = build_rows(a, &pal, a.asked.offered(a.cfg, a.targets), icons);
     trace::mark("rows built (icons loaded)");
 
     // Placement: pointer near the top centre, clamped to its screen's work
@@ -504,7 +502,7 @@ pub fn run_picker(a: &PickerArgs, kept: &mut Kept) -> Result<End, String> {
             }
             if links {
                 let asked = Asked::new(state.borrow().source_links(), a.cfg);
-                let rows = build_rows(a, &pal, asked.dec.choices.as_deref(), icons);
+                let rows = build_rows(a, &pal, asked.offered(a.cfg, a.targets), icons);
                 state.borrow_mut().load(&asked, rows);
             } else if news {
                 state.borrow_mut().compose();

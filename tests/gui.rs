@@ -14,7 +14,7 @@ mod common;
 use common::{Fixture, link_of};
 
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::OsStringExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -1531,6 +1531,91 @@ fn the_picker_comes_back_when_the_picked_browser_fails() {
             late.join("\n")
         );
     }
+}
+
+/// Hiding a browser takes it out of the usual list. A rule that names it still
+/// means it: whatever brings up the picker, it's there and selected. Otherwise
+/// Enter would open the link in a profile it wasn't meant for.
+#[test]
+fn a_hidden_browser_is_offered_for_a_link_whose_rule_names_it() {
+    let Some(d) = display() else { return };
+    const LINK: &str = "https://www.reddit.com/r/x";
+    let rules = common::rules_with(&[("hide", "[\"vivaldi/Social\"]")]);
+    let mistaken = format!("bogus = 1\n{rules}");
+    let suggested = "log = true\nhide = ['vivaldi/Social']\n\
+                     [[rules]]\nhost = 'www.reddit.com'\nask = true\nsuggest = 'vivaldi/Social'\n";
+    let limited = suggested.replace("ask = true", "ask = ['vivaldi/Work', 'vivaldi/Personal']");
+    let malformed = [LINK.as_bytes(), b"\xe9"].concat();
+    type Case<'a> = (&'a str, &'a str, &'a [&'a [u8]], &'a [&'a str]);
+    let cases: [Case; 7] = [
+        ("malformed", &rules, &[&malformed], &["ctrl+Return"]),
+        (
+            "deceptive",
+            &rules,
+            &[DECEPTIVE.as_bytes()],
+            &["F8", "ctrl+Return"],
+        ),
+        ("--ask", &rules, &[b"--ask", LINK.as_bytes()], &["Return"]),
+        ("config mistake", &mistaken, &[LINK.as_bytes()], &["Return"]),
+        ("suggested", suggested, &[LINK.as_bytes()], &["Return"]),
+        ("suggested, not in ask", &limited, &[LINK.as_bytes()], &["Return"]),
+        ("copied", &rules, &[b"--from-clipboard"], &["Return"]),
+    ];
+    let _c = Owner::new(&d, "clipboard", &[], LINK.as_bytes());
+    let mut wrong: Vec<String> = Vec::new();
+    for (what, rules, args, keys) in cases {
+        let f = Fixture::with_rules(rules);
+        let args: Vec<&OsStr> = args.iter().map(|a| OsStr::from_bytes(a)).collect();
+        let p = Picker::open(&f, &d, &args);
+        for k in keys {
+            p.key(k);
+        }
+        assert_eq!(p.wait(), 0, "{what}");
+        if !f.log().contains("'vivaldi/Social' (picked") {
+            wrong.push(format!("{what}: {}", f.log()));
+        }
+    }
+    assert!(wrong.is_empty(), "opened elsewhere:\n{}", wrong.join(""));
+
+    // It goes last, so the others keep their usual numbers.
+    for (key, want) in [("5", "vivaldi/Banking"), ("6", "vivaldi/Social")] {
+        let f = Fixture::with_rules(&rules);
+        let p = Picker::open(&f, &d, &["--ask", LINK]);
+        p.key(key);
+        assert_eq!(p.wait(), 0);
+        assert!(
+            f.log().contains(&format!("'{want}' (picked")),
+            "{key}: {}",
+            f.log()
+        );
+    }
+}
+
+/// The browser that a rule names is there each time the picker comes back,
+/// though it's hidden and another one was tried since.
+#[test]
+fn a_hidden_browser_is_still_offered_after_others_fail() {
+    let Some(d) = display() else { return };
+    const LINK: &str = "https://www.reddit.com/r/x";
+    let f = Fixture::with_rules(&common::rules_with(&[("hide", "[\"vivaldi/Social\"]")]));
+    let fails_again = || std::fs::remove_file(f.root().join("failed")).unwrap();
+    f.fail_once("exit 1");
+    // The rule opens it, and that fails.
+    let mut p = Picker::open(&f, &d, &[LINK]);
+    fails_again();
+    p.key("Return");
+    p.comes_back();
+    fails_again();
+    p.key("1");
+    p.comes_back();
+    fails_again();
+    // The one that just failed is selected.
+    p.key("Return");
+    p.comes_back();
+    p.key("6");
+    assert_eq!(p.wait(), 0);
+    let open = |profile| format!("--profile-directory=Profile {profile} -- {LINK}");
+    assert_eq!(f.launched(5), [open(10), open(10), open(1), open(1), open(10)]);
 }
 
 /// The clipboard isn't read again: something else may be there by now.

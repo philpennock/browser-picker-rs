@@ -218,9 +218,7 @@ impl State {
         self.lifted = false;
         self.malformed_is_fine = !asked.malformed;
         self.sel = asked
-            .dec
-            .suggest
-            .as_ref()
+            .selected()
             .and_then(|s| rows.iter().position(|r| r.id == *s))
             .unwrap_or(0);
         self.rows = rows;

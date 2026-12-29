@@ -26,7 +26,7 @@
       "$ref": "#/definitions/targetPatterns"
     },
     "hide": {
-      "description": "Targets to leave out of the picker. A pattern such as \"chrome/*\" hides only the profiles this file mentions nowhere else.",
+      "description": "Targets to leave out of the picker. A pattern such as \"chrome/*\" hides only the profiles this file mentions nowhere else. For a link whose rule names a hidden target, the picker offers it too, at the end.",
       "$ref": "#/definitions/targetPatterns"
     },
     "log": {

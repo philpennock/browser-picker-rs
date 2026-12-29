@@ -152,6 +152,9 @@ pub fn letters<'a>(
 
 /// A mistake for every two styles with the same letter, if some picker shows
 /// both: the usual one, or one that a rule limits to a few targets.
+///
+/// A hidden target that shows only for its own rule's links doesn't count:
+/// that would make hiding it a mistake, and stop every rule.
 pub fn letter_clashes(cfg: &Config, targets: &Targets) -> Vec<String> {
     let limited = cfg.rules.iter().filter_map(|r| r.ask.as_deref());
     let mut seen: Vec<[&str; 2]> = Vec::new();

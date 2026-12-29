@@ -5,8 +5,10 @@ use std::ffi::{OsStr, OsString};
 use crate::cleanup;
 use crate::config::{Config, Unwrap};
 use crate::deception::{Check, Trick};
+use crate::discover::Targets;
 use crate::launch;
 use crate::matching::{Decision, Reason, Received, decide};
+use crate::order::picker_order;
 
 /// Links, and what the rules make of them.
 pub struct Asked {
@@ -22,6 +24,8 @@ pub struct Asked {
     pub tricks: Vec<Trick>,
     /// Whether any is malformed, and no rule bypasses that.
     pub malformed: bool,
+    /// The browser that has just failed to open them, if one has.
+    pub failed_in: Option<String>,
 }
 
 impl Asked {
@@ -60,6 +64,7 @@ impl Asked {
             errors: cfg.errors.clone(),
             tricks,
             malformed,
+            failed_in: None,
         };
         if asked.dec.target.is_some()
             && (asked.unsafe_unasked().is_some() || launch::size(&asked.open) > launch::LONGEST)
@@ -68,6 +73,26 @@ impl Asked {
             asked.dec.suggest = asked.dec.target.take();
         }
         asked
+    }
+
+    /// The target to select in the picker. After a failure it's the one that
+    /// failed, so that Enter tries that again.
+    pub fn selected(&self) -> Option<&String> {
+        self.failed_in.as_ref().or(self.dec.suggest.as_ref())
+    }
+
+    /// The targets to offer in the picker, in order. A hidden one that the
+    /// links' rule names is offered too: if it were left out, another would be
+    /// selected in its place, and Enter would open the links there. It goes
+    /// last, so that the others keep their usual numbers.
+    pub fn offered(&self, cfg: &Config, targets: &Targets) -> Vec<String> {
+        let mut order = picker_order(cfg, targets, self.dec.choices.as_deref());
+        for t in self.dec.suggest.iter().chain(&self.failed_in) {
+            if !order.contains(t) {
+                order.push(t.clone());
+            }
+        }
+        order
     }
 
     /// Why the links aren't to be opened until the user has seen what's wrong,
