@@ -8,7 +8,7 @@
 use std::ffi::OsStr;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_browser-picker");
@@ -24,6 +24,42 @@ cmdline = ['uget-gtk', '--', '{urls}']
 cmdline = ['kget', '--', '{urls}']
 ";
 const LOCAL_STATE: &str = include_str!("../fixtures/Local State");
+
+/// How long to wait for something that has to happen. It's this long because a
+/// busy machine can stall for many seconds, and it costs nothing when all is
+/// well, as nobody waits longer than they need to.
+pub const LIMIT: Duration = Duration::from_secs(30);
+
+/// Calls `look` until it returns something, and returns that, or None if it
+/// hasn't within `LIMIT`.
+pub fn wait_for<T>(mut look: impl FnMut() -> Option<T>) -> Option<T> {
+    let deadline = Instant::now() + LIMIT;
+    loop {
+        // Before looking, so that there's always a look after a long stall.
+        let late = Instant::now() > deadline;
+        let seen = look();
+        if seen.is_some() || late {
+            return seen;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Waits for `cond` to hold, and returns whether it did within `LIMIT`.
+pub fn wait_until(mut cond: impl FnMut() -> bool) -> bool {
+    wait_for(|| cond().then_some(())).is_some()
+}
+
+/// Waits for `child` to exit, and returns its exit code (-1 if a signal ended
+/// it). Kills it and panics if it doesn't exit.
+pub fn exit_code(child: &mut Child) -> i32 {
+    let Some(status) = wait_for(|| child.try_wait().unwrap()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("it didn't exit");
+    };
+    status.code().unwrap_or(-1)
+}
 
 pub struct Fixture {
     pub dir: tempfile::TempDir,
@@ -109,9 +145,9 @@ impl Fixture {
         self.command(BIN).args(args).output().unwrap()
     }
 
-    /// As `run`, but killed after `limit`, and with no more than `memory`
+    /// As `run`, but killed after `LIMIT`, and with no more than `memory`
     /// bytes to use.
-    pub fn run_bounded(&self, args: &[&str], limit: Duration, memory: libc::rlim_t) -> Output {
+    pub fn run_bounded(&self, args: &[&str], memory: libc::rlim_t) -> Output {
         let mut c = self.command(BIN);
         c.args(args)
             .stdin(Stdio::null())
@@ -131,15 +167,7 @@ impl Fixture {
             });
         }
         let mut child = c.spawn().unwrap();
-        let deadline = Instant::now() + limit;
-        while child.try_wait().unwrap().is_none() {
-            if Instant::now() > deadline {
-                child.kill().unwrap();
-                child.wait().unwrap();
-                panic!("still running after {limit:?}: {args:?}");
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        exit_code(&mut child);
         child.wait_with_output().unwrap()
     }
 
@@ -162,21 +190,14 @@ impl Fixture {
         );
     }
 
-    /// What `record_tokens` recorded, waiting briefly for it.
+    /// What `record_tokens` recorded, once it has.
     pub fn tokens(&self) -> Option<(String, String)> {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let t = std::fs::read_to_string(self.root().join("token")).unwrap_or_default();
-            if let Some((a, rest)) = t.split_once('|')
-                && let Some((b, _)) = rest.split_once('|')
-            {
-                return Some((a.to_string(), b.to_string()));
-            }
-            if Instant::now() > deadline {
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        wait_for(|| {
+            let t = std::fs::read_to_string(self.root().join("token")).ok()?;
+            let (a, rest) = t.split_once('|')?;
+            let (b, _) = rest.split_once('|')?;
+            Some((a.to_string(), b.to_string()))
+        })
     }
 
     /// Makes the fake browser record what it's given, then `end` (in shell)
@@ -198,17 +219,12 @@ impl Fixture {
         );
     }
 
-    /// What `record_arg` recorded, waiting briefly for it.
+    /// What `record_arg` recorded, once it has.
     pub fn arg(&self) -> Option<Vec<u8>> {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            let mut got = std::fs::read(self.root().join("arg")).unwrap_or_default();
-            if got.pop() == Some(0) {
-                return Some(got);
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        None
+        wait_for(|| {
+            let mut got = std::fs::read(self.root().join("arg")).ok()?;
+            (got.pop() == Some(0)).then_some(got)
+        })
     }
 
     /// Opens `link` and returns the last argument the browser got, exactly.
@@ -224,20 +240,15 @@ impl Fixture {
         String::from_utf8(self.run(args).stdout).unwrap()
     }
 
-    /// Lines the fake browser recorded, waiting briefly for the detached
-    /// process to write them.
+    /// Lines the fake browser recorded, once there are `expect_lines` whole
+    /// ones, or whatever there is after `LIMIT`.
     pub fn launched(&self, expect_lines: usize) -> Vec<String> {
-        let path = self.root().join("launched");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let raw = std::fs::read(&path).unwrap_or_default();
-            let text = String::from_utf8_lossy(&raw);
-            let lines: Vec<String> = text.lines().map(String::from).collect();
-            if lines.len() >= expect_lines || Instant::now() > deadline {
-                return lines;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        let read = || {
+            let raw = std::fs::read(self.root().join("launched")).unwrap_or_default();
+            String::from_utf8_lossy(&raw).into_owned()
+        };
+        wait_until(|| read().matches('\n').count() >= expect_lines);
+        read().lines().map(String::from).collect()
     }
 
     pub fn log(&self) -> String {
@@ -390,11 +401,8 @@ pub fn descriptors(pid: u32) -> Vec<String> {
 /// clipboard, and checks what it has kept: the connection to the display,
 /// and no link where other users could see one.
 pub fn check_holding(pid: u32) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while command_line(pid) != HOLDING {
-        assert!(Instant::now() < deadline, "not holding: {:?}", command_line(pid));
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let holding = wait_until(|| command_line(pid) == HOLDING);
+    assert!(holding, "not holding: {:?}", command_line(pid));
     // Besides the standard three, which may be the test's own.
     let open = descriptors(pid).split_off(3);
     assert!(

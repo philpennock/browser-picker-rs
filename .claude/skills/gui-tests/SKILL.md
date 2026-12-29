@@ -12,7 +12,7 @@ and pass. Only a run with the variables below proves anything.
 
 X11: `Xvfb`, `openbox`, `xdotool`, `xprop`/`xwininfo` (x11-utils), `xclip`,
 ImageMagick `import`, `strace`.
-Wayland: `sway`, `wtype`, `wl-copy` (wl-clipboard), `strace`, plus the Pango and Wayland dev
+Wayland: `sway`, `wl-copy` (wl-clipboard), `strace`, plus the Pango and Wayland dev
 packages (see `.github/workflows/ci.yml` for the exact apt list).
 
 Check first with `command -v`. If a tool is missing, say so in your
@@ -49,7 +49,7 @@ scratch directory so you stop only your own processes:
 
 ```sh
 S=${SCRATCH:-$(mktemp -d)}
-Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 & echo $! > "$S/xvfb.pid"
+Xvfb :99 -screen 0 1280x800x24 -noreset >/dev/null 2>&1 & echo $! > "$S/xvfb.pid"
 sleep 1
 DISPLAY=:99 openbox >/dev/null 2>&1 & echo $! > "$S/openbox.pid"
 sleep 1
@@ -77,6 +77,30 @@ BROWSER_PICKER_SWAY_TESTS=1 cargo test --locked
 It's fast (about a second a test). It runs on the default build only;
 the X11-only build compiles it out. `activation_probe` is an ignored
 helper that the other tests run; it isn't a failure.
+
+## Tests that fail now and then
+
+Repeating a test, even on a busy processor, seldom shows why. What a busy
+machine does is stop one program for a second while the others carry on, so
+do that on purpose, one name at a time:
+
+```sh
+tools/stall.sh browser-picker tools/with-xvfb.sh cargo test --locked --test gui -- --test-threads=1
+BROWSER_PICKER_SWAY_TESTS=1 tools/stall.sh sway cargo test --locked --test wayland
+```
+
+Try `browser-picker`, `Xvfb`, `openbox`, `xdotool` and `xclip` on X11, and
+`browser-picker`, `sway` and `wl-copy` on Wayland. Run every one after
+changing a window test. So that tests survive it:
+
+- Wait for the thing itself (a trace mark, a pixel, the focus, a window
+  gone), never for a time. The helpers in `tests/common/mod.rs` allow 30 s,
+  which only a failing test uses up.
+- A bound on how quick something is measures the machine too: try again
+  before failing, as `is_quick` in `tests/wayland.rs` does.
+- Don't tell windows apart by id: X reuses them straight away.
+- A failure may be the program's fault. This is how we found that a key
+  pressed just after Ctrl+P could open the link just left behind.
 
 ## strace needs CAP_SYS_PTRACE unless you're root
 

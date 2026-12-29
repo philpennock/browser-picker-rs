@@ -11,11 +11,15 @@
 //! window manager test runs an `Xvfb` of its own.
 
 mod common;
-use common::{Fixture, TOOLS, link_of};
+use common::{Fixture, TOOLS, link_of, wait_for, wait_until};
 
 use std::ffi::{OsStr, OsString};
+use std::io::Read;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::process::{Child, Command, Stdio};
+use std::os::unix::process::CommandExt;
+use std::process::{Child, ChildStderr, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 fn display() -> Option<String> {
@@ -40,23 +44,72 @@ fn xdotool(display: &str, args: &[&str]) -> String {
 /// What xdotool finds the picker by, whatever its language.
 const PICKER: [&str; 2] = ["--class", "^browser-picker"];
 
-/// The window that this search finds, once there's one that isn't `last`.
+/// The window that this search finds, once there's one that isn't `last` and
+/// it has the focus: keys pressed before that go nowhere.
 fn await_window(display: &str, search: [&str; 2], last: &str) -> Option<String> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        let w = xdotool(display, &["search", "--onlyvisible", search[0], search[1]]);
-        if let Some(id) = w.lines().last().filter(|l| !l.is_empty() && *l != last) {
-            return Some(id.to_string());
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    None
+    wait_for(|| {
+        let found = xdotool(display, &["search", "--onlyvisible", search[0], search[1]]);
+        let id = found.lines().last().filter(|l| !l.is_empty() && *l != last)?;
+        (xdotool(display, &["getwindowfocus"]) == id).then(|| id.to_string())
+    })
+}
+
+/// Waits until the window manager, if there is one, has noticed that the
+/// windows of earlier tests are gone. The X server gives their ids to new
+/// windows, and openbox then takes a new one for the old one, and puts it
+/// where that was.
+fn await_no_windows(display: &str) {
+    let gone = wait_until(|| {
+        let out = Command::new("xprop")
+            .env("DISPLAY", display)
+            .args(["-root", "_NET_CLIENT_LIST"])
+            .output()
+            .expect("xprop");
+        !String::from_utf8_lossy(&out.stdout).contains("0x")
+    });
+    assert!(gone, "there's a window on the screen already");
 }
 
 struct Picker {
     child: Child,
     display: String,
     window: String,
+    stderr: Stderr,
+}
+
+/// What a program has said on stderr so far, read as it comes.
+struct Stderr {
+    said: Arc<Mutex<Vec<u8>>>,
+    reader: Option<JoinHandle<()>>,
+}
+
+impl Stderr {
+    fn new(mut from: ChildStderr) -> Stderr {
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let into = said.clone();
+        let reader = std::thread::spawn(move || {
+            let mut buf = [0; 4096];
+            while let Ok(n @ 1..) = from.read(&mut buf) {
+                into.lock().unwrap().extend_from_slice(&buf[..n]);
+            }
+        });
+        Stderr {
+            said,
+            reader: Some(reader),
+        }
+    }
+
+    fn so_far(&self) -> String {
+        String::from_utf8_lossy(&self.said.lock().unwrap()).into_owned()
+    }
+
+    /// All of it. Waits until nobody has it open any more.
+    fn finish(&mut self) -> String {
+        if let Some(r) = self.reader.take() {
+            r.join().unwrap();
+        }
+        self.so_far()
+    }
 }
 
 impl Picker {
@@ -100,6 +153,8 @@ impl Picker {
         mut cmd: Command,
         search: [&str; 2],
     ) -> Picker {
+        await_no_windows(display);
+        xlib::key_repeat(display, false);
         xdotool(
             display,
             &["mousemove", &pointer.0.to_string(), &pointer.1.to_string()],
@@ -121,34 +176,31 @@ impl Picker {
             .args(args)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
+            // So that `drop` can stop the one that goes on in the background.
+            .process_group(0)
             .spawn()
             .unwrap();
-        let window = await_window(display, search, "").unwrap_or_else(|| {
-            // Stop it, or a window that turns up late sits over the
-            // screen and every later test fails with it.
-            let _ = child.kill();
-            let _ = child.wait();
-            let mut err = String::new();
-            if let Some(mut e) = child.stderr.take() {
-                let _ = std::io::Read::read_to_string(&mut e, &mut err);
-            }
-            panic!("picker window never appeared; its stderr: {err:?}");
-        });
-        // Let it take focus (it asks for it 30 ms after mapping).
-        std::thread::sleep(Duration::from_millis(150));
-        Picker {
+        let stderr = Stderr::new(child.stderr.take().unwrap());
+        // Made first, so that it's stopped if there's no window: one that
+        // turns up late would cover the screen for every later test.
+        let mut p = Picker {
             child,
             display: display.to_string(),
-            window,
-        }
+            window: String::new(),
+            stderr,
+        };
+        p.window = await_window(display, search, "").unwrap_or_else(|| {
+            let err = p.stderr.so_far();
+            panic!("no picker window with the focus; its stderr: {err:?}")
+        });
+        p
     }
 
     /// Checks that the window has gone and that `want` is on the clipboard,
     /// and then that copying something else ends the picker.
     fn check_copied(self, want: &[u8]) {
         check_clipboard(&self.display, want);
-        let open = xdotool(&self.display, &["search", "--onlyvisible", PICKER[0], PICKER[1]]);
-        assert_eq!(open, "", "the window is still there");
+        assert!(no_window(&self.display), "the window is still there");
         let _other = Owner::new(&self.display, "clipboard", &[], b"something else");
         assert_eq!(self.wait(), 1);
     }
@@ -161,14 +213,45 @@ impl Picker {
     /// take the focus.
     fn comes_back(&mut self) {
         self.window = await_window(&self.display, PICKER, &self.window).expect("the picker didn't come back");
-        std::thread::sleep(Duration::from_millis(600));
     }
 
-    /// Clicks at `x`, `y` in the client area.
-    fn click(&self, x: i32, y: i32) {
+    /// Waits until its trace says that it has read both clipboards
+    /// `times` times. (Run it with `BROWSER_PICKER_TRACE=1`.)
+    fn has_read_clipboards(&self, times: usize) {
+        let done = wait_until(|| common::clipboards(&self.stderr.so_far()).len() == 2 * times);
+        assert!(done, "it didn't read them: {}", self.stderr.so_far());
+    }
+
+    /// Goes to the other clipboard, and waits for its links. Until they're
+    /// there, no key does anything. (Run it with `BROWSER_PICKER_TRACE=1`.)
+    fn switch_clipboard(&self) {
+        let switches = || self.stderr.so_far().matches("clipboard switched").count();
+        let before = switches();
+        self.key("ctrl+p");
+        let done = wait_until(|| switches() > before);
+        assert!(done, "it didn't switch: {}", self.stderr.so_far());
+    }
+
+    /// Waits until the client area is as `right` wants it, and returns that.
+    fn geometry_when(
+        &self,
+        what: &str,
+        right: impl Fn((i32, i32, i32, i32)) -> bool,
+    ) -> (i32, i32, i32, i32) {
+        wait_for(|| Some(self.geometry()).filter(|g| right(*g)))
+            .unwrap_or_else(|| panic!("{what}: {:?}", self.geometry()))
+    }
+
+    /// Clicks at `x`, `y` in the client area, `times` times in quick
+    /// succession. The window manager sees clicks first, and passes them on.
+    /// So wait for what a click does before pressing a key, which may
+    /// overtake it.
+    fn click(&self, (x, y): (i32, i32), times: u32) {
         let g = self.geometry();
         let (x, y) = ((g.0 + x).to_string(), (g.1 + y).to_string());
-        xdotool(&self.display, &["mousemove", &x, &y, "click", "1"]);
+        let times = times.to_string();
+        let click = ["click", "--repeat", &times, "--delay", "20", "1"];
+        xdotool(&self.display, &[&["mousemove", &x, &y][..], &click].concat());
     }
 
     /// Whether it's still waiting a while after a key or click.
@@ -200,34 +283,33 @@ impl Picker {
         )
     }
 
-    /// Exit code, waiting up to 5 s. Fails on any X error the picker printed.
+    /// Its exit code, once it has exited. Fails on any X error it printed.
     fn wait(mut self) -> i32 {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if let Some(s) = self.child.try_wait().unwrap() {
-                let mut err = String::new();
-                std::io::Read::read_to_string(&mut self.child.stderr.take().unwrap(), &mut err).unwrap();
-                assert!(
-                    !err.lines().any(|l| l.starts_with("X_") || l.contains("BadMatch")),
-                    "X error on stderr:\n{err}"
-                );
-                return s.code().unwrap_or(-1);
-            }
-            if Instant::now() > deadline {
-                let _ = self.child.kill();
-                panic!("picker didn't exit");
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        let code = common::exit_code(&mut self.child);
+        let err = self.stderr.finish();
+        assert!(
+            !err.lines().any(|l| l.starts_with("X_") || l.contains("BadMatch")),
+            "X error on stderr:\n{err}"
+        );
+        code
     }
 }
 
-/// A failed assertion mustn't leave a window open to cover later tests.
+/// A failed assertion mustn't leave a window open to cover later tests. That
+/// may be another process's than the one we started. (A browser is in a session
+/// of its own, and so is a picker that holds the clipboard.)
 impl Drop for Picker {
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        // SAFETY: a signal to processes this test started.
+        unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
         let _ = self.child.wait();
     }
+}
+
+/// Waits until there's no picker window on the screen, and returns whether
+/// that came to be.
+fn no_window(display: &str) -> bool {
+    wait_until(|| xdotool(display, &["search", "--onlyvisible", PICKER[0], PICKER[1]]).is_empty())
 }
 
 const UNMATCHED: &str = "https://example.org/page";
@@ -511,8 +593,7 @@ fn a_link_over_the_limit_can_be_cleaned_up_and_opened() {
     let mut p = Picker::open(&f, &d, &[&link]);
     let small = p.geometry().3;
     p.key("ctrl+k");
-    assert!(p.waiting());
-    assert!(p.geometry().3 > small, "no browsers were shown");
+    p.geometry_when("no browsers were shown", |g| g.3 > small);
     p.key("ctrl+k");
     for k in OPENERS {
         p.key(k);
@@ -602,7 +683,6 @@ fn mouse_motion_selects_and_click_opens() {
     let (cx, ry) = (g.0 + g.2 / 2, row_from_bottom(g, 0));
     xdotool(&d, &["mousemove", &cx.to_string(), &(ry - 3).to_string()]);
     xdotool(&d, &["mousemove", &cx.to_string(), &ry.to_string()]);
-    std::thread::sleep(Duration::from_millis(50));
     p.key("Return");
     assert_eq!(p.wait(), 0);
     assert_eq!(f.launched(1), [format!("--profile-directory=Default -- {DOCS}")]);
@@ -620,25 +700,16 @@ fn mouse_motion_selects_and_click_opens() {
     );
 }
 
-/// What's on the clipboard. Waits a moment for `want`.
+/// Waits until `want` is on the clipboard.
 fn check_clipboard(d: &str, want: &[u8]) {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        let out = Command::new("timeout")
-            .env("DISPLAY", d)
-            .args(["3", "xclip", "-selection", "clipboard", "-o"])
-            .output()
-            .expect("timeout");
-        if out.stdout == want {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "on the clipboard: {:?}",
-            String::from_utf8_lossy(&out.stdout)
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let mut got = Vec::new();
+    let right = wait_until(|| {
+        let mut paste = Command::new("timeout");
+        paste.args(["3", "xclip", "-selection", "clipboard", "-o"]);
+        got = paste.env("DISPLAY", d).output().expect("timeout").stdout;
+        got == want
+    });
+    assert!(right, "on the clipboard: {:?}", String::from_utf8_lossy(&got));
 }
 
 /// Pickers that stay to hold a clipboard, other than those in `not`.
@@ -650,19 +721,15 @@ fn holders(not: &[u32]) -> Vec<u32> {
         .collect()
 }
 
-/// Whether process `pid` ends within a moment. It isn't our child, so it may
-/// be left as a zombie, which has no command line.
+/// Waits for process `pid` to end, and returns whether it did. It isn't our
+/// child, so it may be left as a zombie, which has no command line.
 fn ends(pid: u32) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while !common::command_line(pid).is_empty() {
-        if Instant::now() > deadline {
-            // SAFETY: a signal to a process this test started.
-            unsafe { libc::kill(pid as i32, libc::SIGKILL) };
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(20));
+    let ended = wait_until(|| common::command_line(pid).is_empty());
+    if !ended {
+        // SAFETY: a signal to a process this test started.
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
     }
-    true
+    ended
 }
 
 /// Has a picker copy `link`, and checks that whatever started it is free to
@@ -673,14 +740,11 @@ fn copy_in_background(f: &Fixture, d: &str, link: &OsStr) -> u32 {
     c.env("BROWSER_PICKER_FOREGROUND", "");
     let p = Picker::open_via(f, d, &["--ask".as_ref(), link], (640, 200), c);
     p.key("ctrl+c");
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let pid = loop {
-        if let [pid] = holders(&before)[..] {
-            break pid;
-        }
-        assert!(Instant::now() < deadline, "nothing holds the clipboard");
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let pid = wait_for(|| match holders(&before)[..] {
+        [pid] => Some(pid),
+        _ => None,
+    })
+    .expect("nothing holds the clipboard");
     common::check_holding(pid);
     // Someone may be reading its output to the end.
     assert_eq!(common::descriptors(pid)[..3], ["/dev/null"; 3]);
@@ -707,7 +771,7 @@ fn a_copied_link_outlives_the_picker_until_the_next_copy() {
     let f = Fixture::new();
     let first = copy_in_background(&f, &d, &malformed());
     check_clipboard(&d, MALFORMED);
-    impatient::ask_and_leave(&d);
+    xlib::ask_and_leave(&d);
     check_clipboard(&d, MALFORMED); // more than once
     let second = copy_in_background(&f, &d, UNMATCHED.as_ref());
     assert!(ends(first), "two pickers hold the clipboard");
@@ -802,10 +866,17 @@ fn nothing_is_acquired_after_start_up() {
             &d,
             &["mousemove", &(x + w / 2).to_string(), &(y + h / 2).to_string()],
         );
-        // Slower under strace: give it time to take the focus.
-        std::thread::sleep(Duration::from_millis(600));
+        if args[0] == "--from-clipboard" {
+            p.has_read_clipboards(1);
+        }
         for k in keys {
-            p.key(k);
+            match *k {
+                "ctrl+p" => p.switch_clipboard(),
+                k => p.key(k),
+            }
+            if *k == "ctrl+v" {
+                p.has_read_clipboards(2);
+            }
         }
         match what {
             "copy" => p.check_copied(UNMATCHED.as_bytes()),
@@ -825,8 +896,8 @@ fn nothing_is_acquired_after_start_up() {
     }
 }
 
-/// A program that asks for the clipboard and closes its window at once.
-mod impatient {
+/// What xdotool and xclip can't do.
+mod xlib {
     use std::os::raw::{c_char, c_int, c_uint, c_ulong, c_void};
 
     type D = *mut c_void;
@@ -857,22 +928,60 @@ mod impatient {
             w: c_ulong,
             time: c_ulong,
         ) -> c_int;
+        fn XGetSelectionOwner(d: D, selection: c_ulong) -> c_ulong;
+        fn XAutoRepeatOn(d: D) -> c_int;
+        fn XAutoRepeatOff(d: D) -> c_int;
     }
 
-    pub fn ask_and_leave(display: &str) {
+    /// Runs `f` with a connection of its own. By the time this returns the
+    /// server has done all it was asked.
+    fn connected<T>(display: &str, f: impl FnOnce(D) -> T) -> T {
         let name = std::ffi::CString::new(display).unwrap();
-        // SAFETY: plain Xlib calls on a connection of our own.
+        // SAFETY: plain Xlib calls.
         unsafe {
             let d = XOpenDisplay(name.as_ptr());
-            assert!(!d.is_null());
-            let atom = |name: &std::ffi::CStr| XInternAtom(d, name.as_ptr(), 0);
-            let (selection, target) = (atom(c"CLIPBOARD"), atom(c"UTF8_STRING"));
+            assert!(!d.is_null(), "can't open display {display}");
+            let result = f(d);
+            XCloseDisplay(d);
+            result
+        }
+    }
+
+    fn atom(d: D, name: &std::ffi::CStr) -> c_ulong {
+        // SAFETY: only called with a live connection.
+        unsafe { XInternAtom(d, name.as_ptr(), 0) }
+    }
+
+    /// Asks for the clipboard, and closes the window it's for at once.
+    pub fn ask_and_leave(display: &str) {
+        // SAFETY: plain Xlib calls on a live connection.
+        connected(display, |d| unsafe {
+            let (selection, target) = (atom(d, c"CLIPBOARD"), atom(d, c"UTF8_STRING"));
             let w = XCreateSimpleWindow(d, XDefaultRootWindow(d), 0, 0, 1, 1, 0, 0, 0);
             // Sent together, so the window has gone before any answer.
             XConvertSelection(d, selection, target, target, w, 0);
             XDestroyWindow(d, w);
-            XCloseDisplay(d);
-        }
+        })
+    }
+
+    /// The window that owns the clipboard, or the primary selection, or 0.
+    pub fn selection_owner(display: &str, selection: &str) -> c_ulong {
+        let name = match selection {
+            "clipboard" => c"CLIPBOARD",
+            "primary" => c"PRIMARY",
+            s => panic!("no selection {s}"),
+        };
+        // SAFETY: a plain Xlib call on a live connection.
+        connected(display, |d| unsafe { XGetSelectionOwner(d, atom(d, name)) })
+    }
+
+    /// Whether a key that's held down repeats. The tests leave that off, or
+    /// a key would be pressed twice if xdotool stalled before letting it go.
+    pub fn key_repeat(display: &str, on: bool) {
+        // SAFETY: a plain Xlib call on a live connection.
+        connected(display, |d| unsafe {
+            if on { XAutoRepeatOn(d) } else { XAutoRepeatOff(d) }
+        });
     }
 }
 
@@ -881,7 +990,9 @@ mod impatient {
 struct Owner(Child);
 
 impl Owner {
+    /// Returns once it holds it.
     fn new(d: &str, selection: &str, options: &[&str], text: &[u8]) -> Owner {
+        let before = xlib::selection_owner(d, selection);
         let mut child = Command::new("xclip")
             .env("DISPLAY", d)
             .args(["-quiet", "-selection", selection])
@@ -892,8 +1003,10 @@ impl Owner {
             .spawn()
             .expect("xclip");
         std::io::Write::write_all(&mut child.stdin.take().unwrap(), text).unwrap();
-        std::thread::sleep(Duration::from_millis(100));
-        Owner(child)
+        let owner = Owner(child);
+        let taken = wait_until(|| ![0, before].contains(&xlib::selection_owner(d, selection)));
+        assert!(taken, "xclip never took the {selection}");
+        owner
     }
 
     fn signal(&self, sig: i32) {
@@ -909,11 +1022,13 @@ impl Drop for Owner {
     }
 }
 
-/// A picker that reads the clipboard and says what it found.
+/// A picker that says what it finds in the clipboards, and has read them.
 fn open_clipboard(f: &Fixture, d: &str, option: &str) -> Picker {
     let mut c = Command::new("/usr/bin/env");
     c.args(["BROWSER_PICKER_TRACE=1", common::BIN]);
-    Picker::open_via(f, d, &[option], (640, 200), c)
+    let p = Picker::open_via(f, d, &[option], (640, 200), c);
+    p.has_read_clipboards(1);
+    p
 }
 
 /// Matched by a rule that opens it in Work.
@@ -953,7 +1068,7 @@ fn the_user_goes_from_one_clipboard_to_the_other() {
     p.key("ctrl+Return");
     p.key("ctrl+c");
     assert!(p.waiting(), "opened or copied something");
-    p.key("ctrl+p");
+    p.switch_clipboard();
     // The scheme put in can be taken out, but then there's no link to open.
     p.key("ctrl+k");
     p.key("1");
@@ -980,7 +1095,33 @@ fn the_user_goes_from_one_clipboard_to_the_other() {
     let p = open_clipboard(&f, &d, "--from-clipboard");
     let _c = Owner::new(&d, "clipboard", &[], b"https://example.org/new");
     p.key("ctrl+v");
-    std::thread::sleep(Duration::from_millis(200));
+    p.has_read_clipboards(2);
+    p.key("1");
+    assert_eq!(p.wait(), 0);
+    assert_eq!(f.arg().as_deref(), Some(&b"https://example.org/new"[..]));
+}
+
+/// On a busy machine keys can wait to be read until several have come. One
+/// that's behind Ctrl+P is meant for the other clipboard's link, so it mustn't
+/// open this one's.
+#[test]
+fn a_quick_key_does_not_open_the_clipboard_just_left() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    f.record_arg();
+    let _c = Owner::new(&d, "clipboard", &[], b"https://example.org/old");
+    let _p = Owner::new(&d, "primary", &[], b"https://example.org/new");
+    let mut p = open_clipboard(&f, &d, "--from-clipboard");
+    let signal = |s| {
+        // SAFETY: a signal to a process this test started.
+        unsafe { libc::kill(p.child.id() as i32, s) };
+    };
+    signal(libc::SIGSTOP);
+    xdotool(&d, &["key", "ctrl+p", "key", "1"]);
+    signal(libc::SIGCONT);
+    let switched = wait_until(|| p.stderr.so_far().contains("clipboard switched"));
+    assert!(switched, "it didn't switch: {}", p.stderr.so_far());
+    assert!(p.waiting(), "opened the old link");
     p.key("1");
     assert_eq!(p.wait(), 0);
     assert_eq!(f.arg().as_deref(), Some(&b"https://example.org/new"[..]));
@@ -997,6 +1138,7 @@ fn a_held_key_opens_nothing() {
         let f = Fixture::new();
         let _c = Owner::new(&d, "clipboard", &[], b"https://example.org/page");
         let mut p = open_clipboard(&f, &d, "--from-clipboard");
+        xlib::key_repeat(&d, true);
         xdotool(&d, keys);
         std::thread::sleep(Duration::from_millis(1200));
         let waiting = p.waiting();
@@ -1104,7 +1246,6 @@ fn the_longest_copied_link_there_can_be_is_opened() {
     let link = link_of(24_576);
     let _c = Owner::new(&d, "clipboard", &[], &link);
     let p = open_clipboard(&f, &d, "--from-clipboard");
-    std::thread::sleep(Duration::from_millis(200));
     p.key("Return");
     assert_eq!(p.wait(), 0);
     assert!(f.arg().as_deref() == Some(&link[..]), "not opened whole");
@@ -1180,7 +1321,6 @@ fn a_link_that_a_clean_up_makes_too_long_is_not_opened() {
     let link = &link_of(24_576 + 8)[8..];
     let _c = Owner::new(&d, "clipboard", &[], link);
     let mut p = open_clipboard(&f, &d, "--from-clipboard");
-    std::thread::sleep(Duration::from_millis(200));
     for k in OPENERS {
         p.key(k);
     }
@@ -1225,17 +1365,10 @@ fn clipboards_that_hold_no_link() {
         if stop {
             c.signal(19); // SIGSTOP
         }
-        let mut p = open_clipboard(&f, &d, "--from-clipboard");
-        let mut err = p.child.stderr.take().unwrap();
-        std::thread::sleep(Duration::from_millis(if stop { 2300 } else { 300 }));
+        let p = open_clipboard(&f, &d, "--from-clipboard");
+        let said = p.stderr.so_far();
         p.key("Escape");
-        let mut said = String::new();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while p.child.try_wait().unwrap().is_none() {
-            assert!(Instant::now() < deadline, "{want}: didn't close");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        std::io::Read::read_to_string(&mut err, &mut said).unwrap();
+        assert_eq!(p.wait(), 1, "{want}");
         assert_eq!(
             common::clipboards(&said),
             [format!("Clipboard: {want}"), "Primary: a link".into()],
@@ -1277,43 +1410,17 @@ fn the_link_is_off_the_process_list_while_the_picker_waits() {
         c.env("BROWSER_PICKER_FOREGROUND", "");
         c
     });
-    let deadline = Instant::now() + Duration::from_secs(1);
-    let status = loop {
-        if let Some(s) = p.child.try_wait().unwrap() {
-            break s;
-        }
-        assert!(Instant::now() < deadline, "the launcher was kept waiting");
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    assert_eq!(status.code(), Some(0));
+    // The picker is still waiting for a key.
+    assert_eq!(common::exit_code(&mut p.child), 0);
     let pid: u32 = xdotool(&d, &["getwindowpid", &p.window]).trim().parse().unwrap();
     assert_ne!(pid, p.child.id(), "the picker should be a detached child");
-    let shown = cmdline(pid);
-    // Kill the picker if the checks fail, so its window doesn't linger.
-    let kill = kill_when_dropped(pid);
-    assert_eq!(shown, [common::BIN]);
+    assert_eq!(cmdline(pid), [common::BIN]);
     p.key("2");
     assert_eq!(
         f.launched(1),
         [format!("--profile-directory=Profile 2 -- {secret}")]
     );
-    assert!(
-        gone_within(pid, Duration::from_secs(5)),
-        "detached picker didn't exit"
-    );
-    drop(kill);
-}
-
-/// Kills `pid` when dropped.
-fn kill_when_dropped(pid: u32) -> impl Drop {
-    struct Kill(u32);
-    impl Drop for Kill {
-        fn drop(&mut self) {
-            // SAFETY: a signal to a process this test started.
-            unsafe { libc::kill(self.0 as i32, libc::SIGKILL) };
-        }
-    }
-    Kill(pid)
+    assert!(ends(pid), "detached picker didn't exit");
 }
 
 /// The colour of one pixel of the picker's client area, as `#rrggbb`.
@@ -1352,13 +1459,12 @@ fn appearance_picks_the_palette() {
         let f = Fixture::with_rules(&rules);
         let p = Picker::open(&f, &d, &[UNMATCHED]);
         // Polled: a capture can land before the first paint.
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let mut seen = pixel(&p, 2, 2);
-        while seen != bg && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(50));
+        let mut seen = String::new();
+        let right = wait_until(|| {
             seen = pixel(&p, 2, 2);
-        }
-        assert_eq!(seen, bg, "window background for {appearance}");
+            seen == bg
+        });
+        assert!(right, "window background for {appearance}: {seen}");
         p.key("Escape");
         assert_eq!(p.wait(), 1);
     }
@@ -1376,8 +1482,11 @@ fn browser_gets_no_stray_descriptors() {
     let picker_pid = p.child.id();
     p.key("1");
     assert_eq!(p.wait(), 0);
-    f.launched(1);
-    std::thread::sleep(Duration::from_millis(100));
+    let sid: u32 = wait_for(|| {
+        let sid = std::fs::read_to_string(f.root().join("sid")).ok()?;
+        sid.strip_suffix('\n')?.trim().parse().ok()
+    })
+    .expect("the browser never ran");
     // Inherited descriptors would show up as sockets (the X connection) or
     // pipes; ls's own are 0-2 and the directory it's reading.
     let fds = std::fs::read_to_string(f.root().join("fds")).unwrap();
@@ -1386,11 +1495,6 @@ fn browser_gets_no_stray_descriptors() {
         fds.contains("0 -> /dev/null") && fds.contains("2 -> /dev/null"),
         "{fds}"
     );
-    let sid: u32 = std::fs::read_to_string(f.root().join("sid"))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
     assert_ne!(sid, picker_pid, "should be in a session of its own");
 }
 
@@ -1398,25 +1502,15 @@ fn browser_gets_no_stray_descriptors() {
 
 const RULED_WORK: &str = "https://github.com/example-oss/x?token=s3cret";
 
-/// Whether process `pid` goes within `limit`.
-fn gone_within(pid: u32, limit: Duration) -> bool {
-    let deadline = Instant::now() + limit;
-    while std::path::Path::new(&format!("/proc/{pid}")).exists() {
-        if Instant::now() > deadline {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    true
-}
-
 /// A rule opens a link without a window. If the browser then fails, there
 /// has to be one, or the link would be lost without a word.
 #[test]
 fn the_picker_shows_when_a_rules_browser_fails() {
     let Some(d) = display() else { return };
-    // A bad exit, a crash, and one that can't be run at all.
-    for end in ["sleep 0.5; exit 127", "kill -SEGV $$", "unrunnable"] {
+    // A bad exit, a signal, and one that can't be run at all. (A crash would
+    // do for the second, but the system's crash reporter can take a while over
+    // it, and the browser is still there until that's done.)
+    for end in ["sleep 0.5; exit 127", "kill -KILL $$", "unrunnable"] {
         let f = Fixture::new();
         let given_up = if end == "unrunnable" {
             f.set_program("vivaldi", "#!/nonexistent/interpreter\n");
@@ -1431,8 +1525,7 @@ fn the_picker_shows_when_a_rules_browser_fails() {
             c
         });
         let pid: u32 = xdotool(&d, &["getwindowpid", &p.window]).parse().unwrap();
-        let _kill = kill_when_dropped(pid);
-        assert_eq!(p.child.try_wait().unwrap().unwrap().code(), Some(0), "{end}");
+        assert_eq!(common::exit_code(&mut p.child), 0, "{end}");
         assert_eq!(cmdline(pid), [common::BIN], "{end}");
         let mut want = vec![format!("--profile-directory=Profile 1 -- {RULED_WORK}"); given_up];
         assert_eq!(f.launched(given_up), want, "{end}");
@@ -1443,7 +1536,7 @@ fn the_picker_shows_when_a_rules_browser_fails() {
         p.key("2");
         want.push(format!("--profile-directory=Profile 2 -- {RULED_WORK}"));
         assert_eq!(f.launched(given_up + 1), want, "{end}");
-        assert!(gone_within(pid, Duration::from_secs(5)), "{end}: still there");
+        assert!(ends(pid), "{end}: still there");
     }
 }
 
@@ -1454,7 +1547,7 @@ fn watching_a_browser_start_keeps_nobody_waiting() {
     let Some(d) = display() else { return };
     let f = Fixture::new();
     // The browser's parent is what watches it.
-    f.fail_once("echo $PPID >$TESTDIR/watcher; exec sleep 14");
+    f.fail_once("echo $PPID $$ >$TESTDIR/pids; exec sleep 60");
     let started = Instant::now();
     // Reads stdout and stderr to their ends, as a script might.
     let out = Command::new(common::BIN)
@@ -1466,34 +1559,31 @@ fn watching_a_browser_start_keeps_nobody_waiting() {
         .arg(RULED_WORK)
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(0));
-    assert_eq!(f.launched(1).len(), 1);
     let took = started.elapsed();
-    assert!(took < Duration::from_secs(1), "kept waiting: {took:?}");
+    assert_eq!(out.status.code(), Some(0));
+    // It watches for ten seconds.
+    assert!(took < Duration::from_secs(9), "kept waiting: {took:?}");
 
+    let pids = wait_for(|| {
+        let pids = std::fs::read_to_string(f.root().join("pids")).ok()?;
+        pids.strip_suffix('\n').map(String::from)
+    });
+    let pids = pids.expect("the browser never ran");
+    let (watcher, browser) = pids.split_once(' ').unwrap();
     // Its name and state only: without root, little else can be read.
-    let watcher = loop {
-        let pid = std::fs::read_to_string(f.root().join("watcher")).unwrap_or_default();
-        if pid.ends_with('\n') {
-            break pid;
-        }
-        assert!(started.elapsed() < Duration::from_secs(5), "no watcher");
-        std::thread::sleep(Duration::from_millis(5));
+    let runs = |pid: &str, name: &str| {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        stat.contains(&format!(" ({name}) ")) && !stat.contains(") Z ")
     };
-    let watching = || {
-        let stat = std::fs::read_to_string(format!("/proc/{}/stat", watcher.trim())).unwrap_or_default();
-        stat.contains(" (browser-picker) ") && !stat.contains(") Z ")
-    };
-    assert!(watching(), "not watching");
-    while watching() {
-        assert!(started.elapsed() < Duration::from_secs(12), "still watching");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(started.elapsed() > Duration::from_secs(9), "gave up early");
-    assert_eq!(
-        xdotool(&d, &["search", "--onlyvisible", PICKER[0], PICKER[1]]),
-        ""
-    );
+    assert!(runs(watcher, "browser-picker"), "not watching");
+    let done = wait_until(|| !runs(watcher, "browser-picker"));
+    let waited = started.elapsed();
+    let still_up = runs(browser, "sleep");
+    // SAFETY: a signal to a process this test started.
+    unsafe { libc::kill(browser.parse().unwrap(), libc::SIGKILL) };
+    assert!(done && still_up, "watched until the browser ended");
+    assert!(waited > Duration::from_secs(9), "gave up early");
+    assert!(no_window(&d));
 }
 
 /// The picker comes back too, with the browser that failed selected and
@@ -1514,7 +1604,6 @@ fn the_picker_comes_back_when_the_picked_browser_fails() {
         cmd.args(["-E", "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/bus"])
             .arg(common::BIN);
         let mut p = Picker::open_via(&f, &d, &["--ask", UNMATCHED], (640, 200), cmd);
-        std::thread::sleep(Duration::from_millis(600));
         p.key("2");
         p.comes_back();
         std::fs::remove_file(f.root().join("failed")).unwrap();
@@ -1559,14 +1648,18 @@ fn a_hidden_browser_is_offered_for_a_link_whose_rule_names_it() {
         ("config mistake", &mistaken, &[LINK.as_bytes()], &["Return"]),
         ("suggested", suggested, &[LINK.as_bytes()], &["Return"]),
         ("suggested, not in ask", &limited, &[LINK.as_bytes()], &["Return"]),
-        ("copied", &rules, &[b"--from-clipboard"], &["Return"]),
+        ("copied", &rules, &[], &["Return"]),
     ];
     let _c = Owner::new(&d, "clipboard", &[], LINK.as_bytes());
     let mut wrong: Vec<String> = Vec::new();
     for (what, rules, args, keys) in cases {
         let f = Fixture::with_rules(rules);
-        let args: Vec<&OsStr> = args.iter().map(|a| OsStr::from_bytes(a)).collect();
-        let p = Picker::open(&f, &d, &args);
+        let p = if what == "copied" {
+            open_clipboard(&f, &d, "--from-clipboard")
+        } else {
+            let args: Vec<&OsStr> = args.iter().map(|a| OsStr::from_bytes(a)).collect();
+            Picker::open(&f, &d, &args)
+        };
         for k in keys {
             p.key(k);
         }
@@ -1597,13 +1690,18 @@ fn a_hidden_browser_is_offered_for_a_link_whose_rule_names_it() {
 fn the_window_goes_while_the_browser_starts() {
     let Some(d) = display() else { return };
     let f = Fixture::new();
-    f.set_program("vivaldi", "#!/bin/sh\nexec sleep 3\n");
-    let p = Picker::open(&f, &d, &["--ask", "https://example.org/"]);
+    f.set_program(
+        "vivaldi",
+        "#!/bin/sh\necho $$ > \"$TESTDIR/launched\"\nexec sleep 60\n",
+    );
+    let mut p = Picker::open(&f, &d, &["--ask", "https://example.org/"]);
     p.key("Return");
-    std::thread::sleep(Duration::from_millis(700));
-    let seen = xdotool(&d, &["search", "--onlyvisible", PICKER[0], PICKER[1]]);
-    assert_eq!(seen.trim(), "", "the picker's window is still on the screen");
-    assert_eq!(p.wait(), 0);
+    let browser: i32 = f.launched(1)[0].parse().unwrap();
+    let gone = no_window(&d);
+    let watching = p.child.try_wait().unwrap().is_none();
+    // SAFETY: a signal to a process this test started.
+    unsafe { libc::kill(browser, libc::SIGKILL) };
+    assert!(gone && watching, "the picker's window stayed while it watched");
 }
 
 /// A download tool shows for the links whose rule unhides it, in its place in
@@ -1865,9 +1963,23 @@ struct Shot {
 }
 
 impl Shot {
+    /// Waits until the window looks as it should: until `find` finds what it
+    /// looks for. Returns that.
+    fn find<T>(p: &Picker, what: &str, find: impl Fn(&Shot) -> Option<T>) -> T {
+        let mut last = Vec::new();
+        wait_for(|| {
+            let shot = Shot::take(p);
+            // Twice the same, or it may be half drawn.
+            let settled = shot.pixels == last;
+            let whole = shot.pixels.len() == shot.width * p.geometry().3 as usize;
+            let found = (settled && whole).then(|| find(&shot)).flatten();
+            last = shot.pixels;
+            found
+        })
+        .unwrap_or_else(|| panic!("{what}"))
+    }
+
     fn take(p: &Picker) -> Shot {
-        // Let the last key or click be drawn.
-        std::thread::sleep(Duration::from_millis(200));
         let out = Command::new("import")
             .env("DISPLAY", &p.display)
             .args(["-window", &p.window, "-depth", "8", "rgb:-"])
@@ -1906,10 +2018,15 @@ impl Shot {
     }
 
     /// The middle of the selected row, from its frame.
-    fn selected_row(&self) -> (i32, i32) {
+    fn selected_row(&self) -> Option<(i32, i32)> {
         let frame = self.lines([0x20, 0x20, 0x20], 200);
-        let (first, last) = (frame.first().unwrap(), frame.last().unwrap());
-        (first.0 + first.2 / 2, (first.1 + last.1) / 2)
+        let (first, last) = (frame.first()?, frame.last()?);
+        Some((first.0 + first.2 / 2, (first.1 + last.1) / 2))
+    }
+
+    /// The buttons, if there are `N`.
+    fn just<const N: usize>(&self) -> Option<[(i32, i32); N]> {
+        self.buttons().try_into().ok()
     }
 }
 
@@ -1923,30 +2040,37 @@ fn clean_up_buttons_work_with_the_mouse() {
         (f, p)
     };
     let (f, mut p) = open();
-    let row = Shot::take(&p).selected_row();
-    p.click(row.0, row.1);
-    assert!(p.waiting(), "a click opened a malformed link");
+    let row = Shot::find(&p, "no selected row", Shot::selected_row);
+    p.click(row, 1);
     // The warning has grown by a line that says so.
-    let shot = Shot::take(&p);
-    assert!(shot.selected_row().1 > row.1, "it didn't say why");
-    let buttons = shot.buttons();
-    assert_eq!(buttons.len(), 3, "clean up, look closer, open: {buttons:?}");
-    p.click(buttons[0].0, buttons[0].1);
-    let row = Shot::take(&p).selected_row();
-    p.click(row.0, row.1);
+    let buttons = Shot::find(&p, "it didn't say why, over three buttons", |s| {
+        s.just::<3>()
+            .filter(|_| s.selected_row().is_some_and(|r| r.1 > row.1))
+    });
+    assert!(p.waiting(), "a click opened a malformed link");
+    let [clean_up, _look_closer, _open] = buttons;
+    p.click(clean_up, 1);
+    // Its warning goes.
+    let row = Shot::find(&p, "it wasn't cleaned up", |s| {
+        s.selected_row().filter(|_| s.just::<3>().is_none())
+    });
+    p.click(row, 1);
     assert_eq!(p.wait(), 0);
     assert_eq!(f.arg().unwrap(), b"https://example.org/caf%E9?q=%FF&utm_source=x");
 
     let (f, p) = open();
-    let open_as_it_is = Shot::take(&p).buttons()[2];
-    p.click(open_as_it_is.0, open_as_it_is.1);
+    let [_, _, open_as_it_is] = Shot::find(&p, "no three buttons", Shot::just);
+    p.click(open_as_it_is, 1);
     assert_eq!(p.wait(), 0);
     assert_eq!(f.arg().as_deref(), Some(MALFORMED));
 
     // A click on the warning's text opens the list; Escape only closes that.
     let (_f, mut p) = open();
-    let (x, top, _) = Shot::take(&p).lines([0xa0, 0x00, 0x1c], 200)[0];
-    p.click(x + 30, top + 12);
+    let warning = |s: &Shot| s.lines([0xa0, 0x00, 0x1c], 200).first().copied();
+    let (x, top, _) = Shot::find(&p, "no warning", warning);
+    let before = p.geometry();
+    p.click((x + 30, top + 12), 1);
+    p.geometry_when("the list of clean-ups didn't open", |g| g != before);
     p.key("Escape");
     assert!(p.waiting(), "the list of clean-ups wasn't open");
     p.key("Escape");
@@ -1977,9 +2101,7 @@ fn the_window_stays_on_the_screen_as_it_grows() {
     let p = Picker::open_with_pointer(&f, &d, &[malformed()], (640, sh - 5));
     let before = p.geometry();
     p.key("ctrl+i");
-    std::thread::sleep(Duration::from_millis(300));
-    let after = p.geometry();
-    assert!(after.3 > before.3 + 50, "it grew: {before:?} {after:?}");
+    let after = p.geometry_when("it didn't grow", |g| g.3 > before.3 + 50);
     assert!(after.1 + after.3 <= sh, "off the bottom: {after:?} on {sh}");
     p.key("Escape");
     p.key("Escape");
@@ -2096,37 +2218,31 @@ fn a_deceptive_link_opens_only_from_under_the_cover() {
     }
 }
 
+/// Long enough that the next click isn't taken for the second of a double one.
+const NOT_DOUBLE: Duration = Duration::from_millis(600);
+
 #[test]
 fn the_cover_works_with_the_mouse() {
     let Some(d) = display() else { return };
     let f = Fixture::new();
     f.record_arg();
     let mut p = Picker::open(&f, &d, &[DECEPTIVE]);
-    let double = |p: &Picker, at: (i32, i32)| {
-        p.click(at.0, at.1);
-        xdotool(&d, &["click", "1"]);
-    };
-    let row = Shot::take(&p).selected_row();
-    double(&p, row);
+    let row = Shot::find(&p, "no selected row", Shot::selected_row);
+    p.click(row, 2);
+    let [lift] = Shot::find(&p, "it didn't say why, over just the cover's button", |s| {
+        s.just().filter(|_| s.selected_row().is_some_and(|r| r.1 > row.1))
+    });
     assert!(p.waiting(), "a double click on its row opened it");
-    let shot = Shot::take(&p);
-    assert!(shot.selected_row().1 > row.1, "it didn't say why");
-    let [lift] = shot.buttons()[..] else {
-        panic!("only the cover's button: {:?}", shot.buttons());
-    };
     // The second click mustn't open it, or shut the cover again.
-    double(&p, lift);
+    p.click(lift, 2);
+    let [shut, _] = Shot::find(&p, "no buttons to shut it and to open", Shot::just);
     assert!(p.waiting(), "a double click on the cover opened it");
-    let [shut, open] = Shot::take(&p).buttons()[..] else {
-        panic!("shut and open: {:?}", Shot::take(&p).buttons());
-    };
-    std::thread::sleep(Duration::from_millis(600)); // not a double click
-    p.click(shut.0, shut.1);
-    let [lift] = Shot::take(&p).buttons()[..] else {
-        panic!("it didn't shut");
-    };
-    std::thread::sleep(Duration::from_millis(600));
-    p.click(lift.0, lift.1);
+    std::thread::sleep(NOT_DOUBLE);
+    p.click(shut, 1);
+    let [lift] = Shot::find(&p, "it didn't shut", Shot::just);
+    std::thread::sleep(NOT_DOUBLE);
+    p.click(lift, 1);
+    let [_, open] = Shot::find(&p, "it didn't lift again", Shot::just);
     // Crossing the rows on the way to the button leaves the browser alone.
     let g = p.geometry();
     for up in [30, 90, 150] {
@@ -2134,7 +2250,8 @@ fn the_cover_works_with_the_mouse() {
         xdotool(&d, &["mousemove", &x, &y]);
     }
     assert!(p.waiting());
-    p.click(open.0, open.1);
+    std::thread::sleep(NOT_DOUBLE);
+    p.click(open, 1);
     assert_eq!(p.wait(), 0);
     assert_eq!(f.arg().unwrap(), DECEPTIVE.as_bytes());
     assert!(f.log().contains("'vivaldi/Social' (picked"), "{}", f.log());
@@ -2342,12 +2459,7 @@ fn focus_waits_for_a_slow_window_manager() {
     let x = Xvfb::start();
     let _wm = slow_wm::SlowWm::start(&x.display, Duration::from_millis(200));
     let f = Fixture::new();
-    let p = Picker::open(&f, &x.display, &[UNMATCHED]);
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while xdotool(&x.display, &["getwindowfocus"]) != p.window {
-        assert!(Instant::now() < deadline, "picker never got the focus");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let p = Picker::open(&f, &x.display, &[UNMATCHED]); // waits for the focus
     p.key("Escape");
     assert_eq!(p.wait(), 1);
 }
@@ -2359,19 +2471,11 @@ fn ctrl_l_shows_the_hidden_query() {
     // Long enough to wrap over several lines when shown whole.
     let url = format!("https://unmatched.example.net/sign-in?token={}", "x".repeat(200));
     let p = Picker::open(&f, &d, &[&url]);
-    let height = || {
-        std::thread::sleep(Duration::from_millis(300));
-        p.geometry().3
-    };
-    let hidden = height();
-    xdotool(&d, &["key", "ctrl+l"]);
-    let whole = height();
-    assert!(
-        whole > hidden + 20,
-        "the whole link should wrap: {hidden} → {whole} px"
-    );
-    xdotool(&d, &["key", "ctrl+l"]);
-    assert_eq!(height(), hidden, "a second Ctrl+L hides it again");
+    let hidden = p.geometry().3;
+    p.key("ctrl+l");
+    p.geometry_when("the whole link should wrap", |g| g.3 > hidden + 20);
+    p.key("ctrl+l");
+    p.geometry_when("a second Ctrl+L hides it again", |g| g.3 == hidden);
     p.key("Escape");
     assert_eq!(p.wait(), 1);
 }
