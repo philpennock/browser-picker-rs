@@ -662,7 +662,8 @@ questions without a log.
 ## Troubleshooting
 
 - **Why did it open there?** `browser-picker --explain URL` shows the rule
-  that matched, the unwrapped link, and the target.
+  that matched, the unwrapped link, and the target. Where it would ask, it
+  shows what the picker would offer, and which of them Enter would open.
 - **A profile is missing.** `browser-picker --list` shows what was found,
   and which browsers were skipped as not installed.
 - **No display** (from a terminal over SSH, say): the picker can't open, so

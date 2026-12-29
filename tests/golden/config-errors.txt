@@ -28,6 +28,8 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
@@ -73,6 +75,8 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
@@ -118,6 +122,8 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
@@ -163,6 +169,8 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
@@ -208,6 +216,8 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
@@ -253,6 +263,8 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
@@ -298,6 +310,8 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
@@ -345,6 +359,8 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
@@ -384,16 +400,22 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://k.example/
 normalised: https://k.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 ### bad config 10
 $ browser-picker --list
@@ -419,16 +441,22 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://k.example/
 normalised: https://k.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 ### bad config 11
 $ browser-picker --list
@@ -456,16 +484,22 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://k.example/
 normalised: https://k.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 ### bad config 12
 $ browser-picker --list
@@ -526,11 +560,15 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
 decision:   rule 12: 7
 action:     ask limited to ['vivaldi/Personal']
+offered:    ['vivaldi/Personal']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://k.example/
 normalised: https://k.example/
@@ -569,11 +607,15 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://k.example/
 normalised: https://k.example/
@@ -622,11 +664,15 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://k.example/
 normalised: https://k.example/
@@ -670,16 +716,22 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://k.example/
 normalised: https://k.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 ### bad config 16
 $ browser-picker --list
@@ -707,11 +759,15 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://k.example/
 normalised: https://k.example/
@@ -753,16 +809,22 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   rule 3
 action:     ask limited to ['vivaldi/Old Test']
+offered:    ['vivaldi/Old Test']
+selected:   'vivaldi/Old Test', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
 decision:   rule 1
 action:     ask limited to ['vivaldi/Banking', 'vivaldi/Personal']
+offered:    ['vivaldi/Banking', 'vivaldi/Personal']
+selected:   'vivaldi/Banking', the first: Enter opens it
 
 url:        https://k.example/
 normalised: https://k.example/
 decision:   rule 2
 action:     ask limited to ['vivaldi/Personal', 'vivaldi/Banking']
+offered:    ['vivaldi/Personal', 'vivaldi/Banking']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 ### bad config 18
 $ browser-picker --list
@@ -837,17 +899,23 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://k.example/
 normalised: https://k.example/
 continued:  rule 11
-decision:   rule 11
+decision:   no later rule matched, and there's no fallback
 action:     ask, unhiding ['vivaldi/Work', 'vivaldi/Personal', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 ### bad config 19
 $ browser-picker --list
@@ -875,16 +943,22 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://k.example/
 normalised: https://k.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 ### bad config 20
 $ browser-picker --list
@@ -954,16 +1028,22 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://k.example/
 normalised: https://k.example/
 decision:   rule 1
 action:     ask, unhiding ['vivaldi/Work']
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 ### bad config 21
 $ browser-picker --list
@@ -1004,16 +1084,22 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['one', 'two', 'three', 'vivaldi/Work', 'four', 'vivaldi/Personal', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'one', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
 decision:   no rule matched
 action:     ask
+offered:    ['one', 'two', 'three', 'vivaldi/Work', 'four', 'vivaldi/Personal', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'one', the first: Enter opens it
 
 url:        https://k.example/
 normalised: https://k.example/
 decision:   no rule matched
 action:     ask
+offered:    ['one', 'two', 'three', 'vivaldi/Work', 'four', 'vivaldi/Personal', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'one', the first: Enter opens it
 
 ### bad config 22
 $ browser-picker --list
@@ -1043,14 +1129,20 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://j.example/
 normalised: https://j.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://k.example/
 normalised: https://k.example/
 decision:   rule 1
 action:     ask, unhiding ['vivaldi/Old Test']
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 

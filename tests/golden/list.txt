@@ -215,4 +215,6 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 

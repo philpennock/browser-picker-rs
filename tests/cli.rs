@@ -300,6 +300,61 @@ fn unhide_adds_to_whatever_the_later_rules_say() {
     }
 }
 
+/// If every rule that matches says to continue, `--explain` says what happened
+/// after the last. It also says what Enter would open.
+#[test]
+fn explain_says_what_happens_when_the_rules_run_out() {
+    let run = |rules: &str, url: &str| {
+        let f = with_downloaders(rules);
+        f.add_browser("uget-gtk");
+        let out = f.stdout(&["--explain", url]);
+        let after = out.split_once("decision:   ").unwrap().1;
+        let lines = after.lines().filter(|l| !l.starts_with("offered: "));
+        lines.map(String::from).collect::<Vec<_>>()
+    };
+    let suggest = "[[rules]]\nhost = 'other.example'\nunhide = 'uget'\nsuggest = 'uget'\ncontinue = true";
+    let url = "https://other.example/x.pdf";
+    assert_eq!(
+        run("order = ['uget']", url),
+        [
+            "no later rule matched, and there's no fallback",
+            "action:     ask, unhiding ['uget']",
+            "selected:   'uget', the first: Enter opens it",
+        ]
+    );
+    assert_eq!(
+        run("fallback = 'vivaldi/Social'", url),
+        [
+            "no later rule matched (fallback)",
+            "action:     ask, unhiding ['uget'], 'vivaldi/Social' preselected",
+            "selected:   'vivaldi/Social': Enter opens it",
+        ]
+    );
+    assert_eq!(
+        run(&format!("fallback = 'vivaldi/Social'\n{suggest}"), url),
+        [
+            "no later rule matched",
+            "action:     ask, unhiding ['uget'], 'uget' preselected",
+            "selected:   'uget': Enter opens it",
+        ]
+    );
+    // One that ends the search is named as before.
+    assert_eq!(run("", "https://unhide.example/x.pdf")[0], "rule 2");
+    // Without uGet, the rule changes nothing, but it did match.
+    let f = with_downloaders("order = ['vivaldi/Social', 'vivaldi/Work']\nhide = 'vivaldi/[!SW]*'");
+    let out = f.stdout(&["--explain", url]);
+    let end = "decision:   no later rule matched, and there's no fallback\naction:     ask\n\
+               offered:    ['vivaldi/Social', 'vivaldi/Work']\n\
+               selected:   'vivaldi/Social', the first: Enter opens it\n";
+    assert!(out.ends_with(end), "{out}");
+    // Enter doesn't open a link that has a warning.
+    let out = f.stdout(&["--explain", "https://name@other.example/"]);
+    assert!(
+        out.contains("\nselected:   'vivaldi/Social', the first\n"),
+        "{out}"
+    );
+}
+
 /// The first `suggest` or `target` met, going down the rules, is preselected.
 #[test]
 fn the_first_suggestion_wins() {

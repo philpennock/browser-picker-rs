@@ -2,13 +2,13 @@
 
 use std::ffi::{OsStr, OsString};
 
-use crate::asked::{self, open_url};
+use crate::asked::{self, Asked, open_url};
 use crate::clipboard::{Held, Selection};
 use crate::config::Config;
 use crate::deception::{Check, Trick, decoded_host};
 use crate::discover::{Takes, Targets};
 use crate::lang::{EN, Text};
-use crate::matching::{Decision, Received, decide, normalise};
+use crate::matching::{Decision, Reason, Received, decide, normalise};
 use crate::order::{picker_order, style_for};
 use crate::quote::{lossy, printable, repr, repr_list, shell_join, str_value};
 use crate::{cleanup, launch, picker};
@@ -57,6 +57,53 @@ pub fn cmd_list(targets: &Targets, skipped: &[String], cfg: &Config) -> i32 {
         }
     }
     0
+}
+
+/// What settled `d`. If every rule that matched said to continue, that's the
+/// end of the rules, not the last of those.
+fn explain_reason(d: &Decision, cfg: &Config) -> String {
+    let ran_out = match (&d.reason, d.continued.last()) {
+        (Reason::Rule { n, .. }, Some((last, _))) => n == last,
+        (_, last) => last.is_some(),
+    };
+    if !ran_out {
+        return d.reason.to_string();
+    }
+    let then = match &cfg.fallback {
+        None => ", and there's no fallback",
+        Some(_) if d.suggest == cfg.fallback => " (fallback)",
+        // The suggest of a rule that matched comes before it.
+        Some(_) => "",
+    };
+    format!("no later rule matched{then}")
+}
+
+/// What the picker would offer for `link`, in order, and which one it would
+/// select. This asks the code that the picker does.
+fn explain_picker(link: &Received, targets: &Targets, cfg: &Config) {
+    let links = if link.text.is_empty() {
+        vec![]
+    } else {
+        vec![link.clone()]
+    };
+    let asked = Asked::new(links, cfg);
+    let offered = asked.offered(cfg, targets);
+    println!("offered:    {}", repr_list(&offered));
+    let Some(selected) = asked.selected().or(offered.first()) else {
+        return;
+    };
+    let first = if asked.selected().is_none() {
+        ", the first"
+    } else {
+        ""
+    };
+    let stops = asked.unsafe_unasked().is_some()
+        || launch::size(&asked.open) > launch::LONGEST
+        || targets
+            .get(selected)
+            .is_some_and(|t| t.unfit(&asked.open).is_some());
+    let enter = if stops { "" } else { ": Enter opens it" };
+    println!("selected:   {}{first}{enter}", repr(selected));
 }
 
 /// The safety checks that `link` fails, in the note about it: what happens
@@ -173,7 +220,7 @@ pub fn cmd_explain(
             };
             println!("continued:  {}", printable(&format!("rule {n}{note}")));
         }
-        println!("decision:   {}", printable(&d.reason.to_string()));
+        println!("decision:   {}", printable(&explain_reason(&d, cfg)));
         for t in d.on_wrapper.iter().chain(&d.tricks) {
             println!("deceptive:  {}", printable(&(EN.sign)(&t.sign)));
         }
@@ -227,6 +274,7 @@ pub fn cmd_explain(
                 format!(", unhiding {}", repr_list(&d.unhidden))
             };
             println!("action:     ask{limit}{also}{sugg}");
+            explain_picker(link, targets, cfg);
             explain_unsafe(&d, link, &opens, "the picker would warn about it");
         }
     }
