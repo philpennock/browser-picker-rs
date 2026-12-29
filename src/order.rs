@@ -198,9 +198,13 @@ pub fn letter_clashes(cfg: &Config, targets: &Targets) -> Vec<String> {
                 continue;
             }
             seen.push([lost.style, winner]);
+            let place = if cfg.tool_letters.iter().any(|t| t == lost.style) {
+                format!("tools.{}", lost.style)
+            } else {
+                format!("style.{}", repr(lost.style))
+            };
             errors.push(format!(
-                "style.{}: key: {} has the letter {} too",
-                repr(lost.style),
+                "{place}: key: {} has the letter {} too",
                 repr(winner),
                 repr(&lost.letter)
             ));

@@ -1614,7 +1614,7 @@ fn a_download_tool_is_offered_where_a_rule_unhides_it() {
     let f = Fixture::with_rules(&format!(
         "order = ['tools', 'vivaldi/Personal', 'vivaldi/Work']\nhide = 'tools'\n{TOOLS}\n\
          [groups]\ntools = ['uget', 'kget']\n\
-         [style.'vivaldi/Work']\nkey = 'w'\n[style.uget]\nkey = 'u'\n\
+         [style.'vivaldi/Work']\nkey = 'w'\n[style.kget]\nkey = 'k'\n\
          [[rules]]\nurl = '*://*/*.pdf'\nunhide = 'tools'\ncontinue = true\n\
          [[rules]]\nhost = 'work.example'\ntarget = 'vivaldi/Work'\n"
     ));
@@ -1631,6 +1631,7 @@ fn a_download_tool_is_offered_where_a_rule_unhides_it() {
         (work, "2", "kget: --"),
         (work, "3", "--profile-directory=Default --"),
         (work, "u", "uget-gtk: --"),
+        (work, "k", "kget: --"),
         // Nothing else is suggested, so the top one is selected.
         (other, "Return", "uget-gtk: --"),
         (other, "w", "--profile-directory=Profile 1 --"),

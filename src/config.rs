@@ -80,8 +80,12 @@ pub struct Config {
     /// With one for each tool that it defines but that isn't here.
     pub groups: Vec<Group>,
     pub order: Vec<String>,
-    /// Style tables by target id or browser key, in file order.
+    /// Style tables by target id or browser key. A tool's includes the colours
+    /// and letter from its own section.
     pub style: Vec<(String, Table)>,
+    /// The tools whose letter is from their own section, not a style. Messages
+    /// name the place.
+    pub tool_letters: Vec<String>,
     pub keys: Keys,
     pub rules: Vec<Rule>,
     pub log: bool,
@@ -103,6 +107,7 @@ impl Config {
             groups: vec![],
             order: vec![],
             style: vec![],
+            tool_letters: vec![],
             keys: Keys::default(),
             rules: vec![],
             log: false,
@@ -322,7 +327,9 @@ fn parse_config(cfg: &mut Config, targets: &mut Targets, skipped: &mut Vec<Strin
     }
 
     // First, as the rest may name them.
-    let absent = tools::parse(data.get("tools"), targets, skipped, errs);
+    let absent = tools::parse(data.get("tools"), targets, &mut cfg.style, skipped, errs);
+    let with_letter = cfg.style.iter().filter(|(_, st)| st.contains_key("key"));
+    cfg.tool_letters = with_letter.map(|(id, _)| id.clone()).collect();
     let targets = &*targets;
     cfg.groups = groups::parse(data.get("groups"), absent, targets, errs);
 
@@ -379,8 +386,16 @@ fn parse_config(cfg: &mut Config, targets: &mut Targets, skipped: &mut Vec<Strin
         None => {}
         Some(Value::Table(styles)) => {
             for (id, st) in styles {
-                if let Some(st) = parse_style(id, st, targets, &cfg.groups, errs) {
-                    cfg.style.push((id.clone(), st));
+                let Some(st) = parse_style(id, st, targets, &cfg.groups, errs) else {
+                    continue;
+                };
+                if st.contains_key("key") {
+                    cfg.tool_letters.retain(|tool| tool != id);
+                }
+                // It wins over what the tool's own section says.
+                match cfg.style.iter_mut().find(|(tool, _)| tool == id) {
+                    Some((_, own)) => own.extend(st),
+                    None => cfg.style.push((id.clone(), st)),
                 }
             }
         }
@@ -431,6 +446,12 @@ fn parse_style(
     for k in unknown_keys(st, STYLE_KEYS) {
         errs.push(format!("{where_}: unknown setting {}", repr(&k)));
     }
+    Some(looks(st, &where_, errs))
+}
+
+/// The values in `st` that a style can have, in file order. Those that won't do
+/// are reported.
+pub fn looks(st: &Table, where_: &str, errs: &mut Vec<String>) -> Table {
     let mut kept = Table::new();
     for (k, v) in st {
         let wrong = match (k.as_str(), v) {
@@ -455,7 +476,7 @@ fn parse_style(
             }
         }
     }
-    Some(kept)
+    kept
 }
 
 /// Rule number `n`. `None` (with an error) if there's a mistake in it.
@@ -644,6 +665,7 @@ mod tests {
             ("", TOP_KEYS),
             ("/definitions/rule", RULE_KEYS),
             ("/definitions/style", STYLE_KEYS),
+            ("/definitions/tool", tools::TOOL_KEYS),
         ] {
             assert_eq!(
                 properties(at),

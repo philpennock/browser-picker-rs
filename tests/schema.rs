@@ -144,7 +144,8 @@ fn both_accept() {
         asks("ask = 'vivaldi/Work'"),
         asks("ask = ['vivaldi/Work', 'vivaldi/Personal']\nsuggest = 'vivaldi/Work'"),
         "[tools]\n[groups]".into(),
-        "[tools.uget]\ncmdline = ['vivaldi', '--', '{urls}']\nlabel = 'uGet'\nicon = 'uget-icon'".into(),
+        "[tools.uget]\ncmdline = ['vivaldi', '--', '{urls}']\nlabel = 'uGet'\nicon = 'uget-icon'\n\
+         bg = 'red'\nfg = '#fff'\nkey = 'u'".into(),
         "[tools.1-a_B]\ncmdline = ['vivaldi']\nurls_on_stdin = true".into(),
         "order = ['tools', 'vivaldi/*', 'kget']\nhide = 'tools'\n[groups]\ntools = ['kget', 'chrome/Work']\n\
          [tools.kget]\ncmdline = ['kget', '{url}']".into(),
@@ -194,6 +195,9 @@ fn both_reject() {
         "[tools.mine]\ncmdline = ['x', '{url}']\nurls_on_stdin = 'no'".into(),
         "[tools.mine]\ncmdline = ['x', '{url}']\nlabel = 5".into(),
         "[tools.mine]\ncmdline = ['x', '{url}']\nexec = 'x'".into(),
+        "[tools.mine]\ncmdline = ['x', '{url}']\nbg = '#12345'".into(),
+        "[tools.mine]\ncmdline = ['x', '{url}']\nkey = 'ab'".into(),
+        "[tools.mine]\ncmdline = ['x', '{url}']\nbrowser_icon = false".into(),
         "style = 'x'".into(),
         "[style]\nvivaldi = 'x'".into(),
         "[style.'vivldi/Work']\nbg = 'red'".into(),

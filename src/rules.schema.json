@@ -160,8 +160,21 @@
         { "type": "array", "items": { "$ref": "#/definitions/targetPattern" } }
       ]
     },
+    "bg": {
+      "description": "Button colour: \"#rrggbb\" or an X11 colour name such as \"firebrick\".",
+      "$ref": "#/definitions/colour"
+    },
+    "fg": {
+      "description": "Text colour. Gives way to black or white where it wouldn't read on bg.",
+      "$ref": "#/definitions/colour"
+    },
+    "letter": {
+      "description": "A single letter that picks this button. No two buttons can have the same. A browser's goes to the first of its profiles.",
+      "type": "string",
+      "pattern": "^\\p{Alphabetic}$"
+    },
     "tool": {
-      "description": "A program other than a browser that can be given a link. Hidden in the picker unless order names it or a rule unhides it, and skipped if it isn't installed.",
+      "description": "A program other than a browser that can be given a link. Hidden in the picker unless order names it or a rule unhides it, and skipped if it isn't installed. A style for it overrides its label, bg, fg and key.",
       "type": "object",
       "additionalProperties": false,
       "required": ["cmdline"],
@@ -184,7 +197,10 @@
         "icon": {
           "description": "A theme name or an image's path.",
           "type": "string"
-        }
+        },
+        "bg": { "$ref": "#/definitions/bg" },
+        "fg": { "$ref": "#/definitions/fg" },
+        "key": { "$ref": "#/definitions/letter" }
       }
     },
     "urlPattern": {
@@ -222,14 +238,8 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "bg": {
-          "description": "Button colour: \"#rrggbb\" or an X11 colour name such as \"firebrick\".",
-          "$ref": "#/definitions/colour"
-        },
-        "fg": {
-          "description": "Text colour. Gives way to black or white where it wouldn't read on bg.",
-          "$ref": "#/definitions/colour"
-        },
+        "bg": { "$ref": "#/definitions/bg" },
+        "fg": { "$ref": "#/definitions/fg" },
         "label": {
           "description": "Replaces the button's usual text, \"Vivaldi — Work\".",
           "type": "string"
@@ -238,11 +248,7 @@
           "description": "An extra icon: a theme name or an image's path.",
           "type": "string"
         },
-        "key": {
-          "description": "A single letter that picks this button. No two buttons can have the same. A browser's goes to the first of its profiles.",
-          "type": "string",
-          "pattern": "^\\p{Alphabetic}$"
-        },
+        "key": { "$ref": "#/definitions/letter" },
         "browser_icon": {
           "description": "false hides the browser's icon.",
           "type": "boolean",

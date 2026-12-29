@@ -63,11 +63,14 @@ language = "auto"
 #                  a command line, but not that.
 #   label          what the picker calls it (its name, if there's none)
 #   icon           theme name or image path
+#   bg, fg, key    as for the picker buttons below. No separate style is needed,
+#                  but one ([style.uget]) works too, and wins over these.
 
 [tools.uget]
 cmdline = ["uget-gtk", "--", "{urls}"]
 label = "uGet"
 icon = "uget-icon"
+key = "u"
 
 [tools.kget]
 cmdline = ["kget", "--", "{urls}"]

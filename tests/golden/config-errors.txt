@@ -640,7 +640,7 @@ $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
   config error: keys: unknown action 'cpoy'
   config error: keys.copy: 'ctrl+space': that key can't be changed
-  config error: keys.down: 'W': that letter already picks a profile (its key, under style)
+  config error: keys.down: 'W': that letter already picks a profile (its key, under style or tools)
   config error: keys.look_closer: 'f2': keys.show_link uses that key too
   config error: keys.open_as_is: 'o': this needs a key with ctrl+ or alt+, or a function key
   config error: keys.lift_cover: 'shift+l': this needs a key with ctrl+ or alt+, or a function key
@@ -661,7 +661,7 @@ targets:
 $ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
 config error: keys: unknown action 'cpoy'
 config error: keys.copy: 'ctrl+space': that key can't be changed
-config error: keys.down: 'W': that letter already picks a profile (its key, under style)
+config error: keys.down: 'W': that letter already picks a profile (its key, under style or tools)
 config error: keys.look_closer: 'f2': keys.show_link uses that key too
 config error: keys.open_as_is: 'o': this needs a key with ctrl+ or alt+, or a function key
 config error: keys.lift_cover: 'shift+l': this needs a key with ctrl+ or alt+, or a function key
@@ -903,7 +903,11 @@ config: $ROOT/home/.config/browser-picker/rules.toml
   config error: tools.toggle urls_on_stdin: must be true or false, not 'yes'
   config error: tools.words: label must be text in quotes
   config error: tools.icon: icon must be text in quotes
+  config error: tools.right: unknown setting 'browser_icon'
   config error: tools.right: unknown setting 'exec'
+  config error: tools.right: bg: unknown colour 'nosuch'
+  config error: tools.right: fg must be text in quotes
+  config error: tools.right: key must be a single letter
   config error: groups.right: that's a browser's or tool's own name
   config error: groups.text: that's a browser's or tool's own name
 targets:
@@ -938,7 +942,11 @@ config error: tools.stdin: urls_on_stdin sends the links another way, so {url} a
 config error: tools.toggle urls_on_stdin: must be true or false, not 'yes'
 config error: tools.words: label must be text in quotes
 config error: tools.icon: icon must be text in quotes
+config error: tools.right: unknown setting 'browser_icon'
 config error: tools.right: unknown setting 'exec'
+config error: tools.right: bg: unknown colour 'nosuch'
+config error: tools.right: fg must be text in quotes
+config error: tools.right: key must be a single letter
 config error: groups.right: that's a browser's or tool's own name
 config error: groups.text: that's a browser's or tool's own name
 
@@ -958,6 +966,56 @@ decision:   rule 1
 action:     ask, unhiding ['vivaldi/Work']
 
 ### bad config 21
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: keys.up: 'x': that letter already picks a profile (its key, under style or tools)
+  config error: style.'two': key: 'one' has the letter 'w' too
+  config error: style.'vivaldi/Work': key: 'three' has the letter 'x' too
+  config error: tools.four: key: 'one' has the letter 'w' too
+targets:
+  'one'                            vivaldi '{url}'
+                                   key=W
+  'two'                            vivaldi '{url}'
+                                   key=w
+  'three'                          vivaldi '{url}'
+                                   key=x
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   key=x
+  'four'                           vivaldi '{url}'
+                                   key=w
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+  skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: keys.up: 'x': that letter already picks a profile (its key, under style or tools)
+config error: style.'two': key: 'one' has the letter 'w' too
+config error: style.'vivaldi/Work': key: 'three' has the letter 'x' too
+config error: tools.four: key: 'one' has the letter 'w' too
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   no rule matched
+action:     ask
+
+### bad config 22
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
   config error: style.'vivaldi/Old Test': key: 'vivaldi/Work' has the letter 'w' too

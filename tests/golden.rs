@@ -542,12 +542,41 @@ icon = true
 [tools.right]
 cmdline = ["vivaldi", "--a={url}", "{url}"]
 exec = "x"
+bg = "nosuch"
+fg = 5
+key = "ab"
+browser_icon = false
 [groups]
 right = "vivaldi/Work"
 text = "vivaldi/Work"
 [[rules]]
 host = "k.example"
 unhide = ["nowhere", "nothing", "right"]
+"#
+        .into(),
+        // A tool's letter clashes like any other, and is reported where it is:
+        // the second's in its style, the fourth's in its own section.
+        r#"
+order = ["one", "two", "three", "vivaldi/Work", "four"]
+[tools.one]
+cmdline = ["vivaldi", "{url}"]
+key = "W"
+[tools.two]
+cmdline = ["vivaldi", "{url}"]
+key = "z"
+[tools.three]
+cmdline = ["vivaldi", "{url}"]
+key = "x"
+[tools.four]
+cmdline = ["vivaldi", "{url}"]
+key = "w"
+[style.two]
+key = "w"
+[style."vivaldi/Work"]
+key = "x"
+[keys]
+down = "z"
+up = "x"
 "#
         .into(),
         // A hidden target's letter clashes if a rule unhides it.

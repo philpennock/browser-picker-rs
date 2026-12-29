@@ -443,11 +443,15 @@ target = "vivaldi/Work"
 
 A tool's settings:
 
-| Setting         | What it is                                                       |
-| --------------- | ---------------------------------------------------------------- |
-| `cmdline`       | the program and its arguments, as a list; no shell is involved   |
-| `urls_on_stdin` | `true` sends the links to its standard input, one on each line   |
-| `label`, `icon` | how the picker shows it; `[style.NAME]` adds colours and a `key` |
+| Setting           | What it is                                                     |
+| ----------------- | -------------------------------------------------------------- |
+| `cmdline`         | the program and its arguments, as a list; no shell is involved |
+| `urls_on_stdin`   | `true` sends the links to its standard input, one on each line |
+| `label`, `icon`   | what the picker shows for it                                   |
+| `bg`, `fg`, `key` | its colours and its letter, as in a style                      |
+
+It needs no style of its own. But `[style.NAME]` works for a tool too, and
+what's set there wins.
 
 In `cmdline`, `"{urls}"` becomes an argument for each link. For a tool that
 takes only one at a time, write `{url}`, which can be part of an argument

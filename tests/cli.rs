@@ -424,6 +424,26 @@ fn explain_a_tool_that_reads_stdin() {
     assert!(out.contains("note:       'mine' can't take a link"), "{out}");
 }
 
+/// A tool's colours and letter can be in its own section. A style overrides
+/// them, one by one, and its label too.
+#[test]
+fn a_tool_is_styled_in_its_own_section() {
+    let tool = "[tools.mine]\ncmdline = ['vivaldi', '{url}']\nlabel = 'Mine'\n\
+                bg = 'red'\nfg = 'white'\nkey = 'm'\n";
+    let look = |rules: &str| {
+        let f = Fixture::with_rules(rules);
+        assert_eq!(errors(&f), [""; 0], "{rules}");
+        let out = f.stdout(&["--list"]);
+        let mut lines = out.lines().skip_while(|l| !l.starts_with("  'mine'"));
+        lines.nth(1).unwrap_or_default().trim().to_string()
+    };
+    assert_eq!(look(tool), "bg=red fg=white key=m");
+    assert_eq!(
+        look(&format!("{tool}[style.mine]\nbg = 'blue'\nlabel = 'Other'\n")),
+        "bg=blue fg=white key=m label=Other"
+    );
+}
+
 /// Nobody should find a new row in the picker because they have uGet: it
 /// takes `order` or a rule to show it.
 #[test]

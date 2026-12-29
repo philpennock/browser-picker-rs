@@ -261,7 +261,7 @@ fn check(
     if let (Base::Letter(l), false) = (c.base, modified)
         && letters.contains(&l.to_string())
     {
-        return Err("that letter already picks a profile (its key, under style)".into());
+        return Err("that letter already picks a profile (its key, under style or tools)".into());
     }
     if let Some((other, _)) = set.iter().find(|(_, chords)| chords.contains(&c)) {
         return Err(format!("keys.{} uses that key too", COMMANDS[*other as usize].1));
@@ -388,11 +388,11 @@ mod tests {
             ("copy = 'é'", "keys.copy: 'é': must be a letter from"),
             (
                 "copy = ['f2', 'w']",
-                "keys.copy: 'w': that letter already picks a profile (its key, under style)",
+                "keys.copy: 'w': that letter already picks a profile (its key, under style or tools)",
             ),
             (
                 "copy = 'shift+w'",
-                "keys.copy: 'shift+w': that letter already picks a profile (its key, under style)",
+                "keys.copy: 'shift+w': that letter already picks a profile (its key, under style or tools)",
             ),
             (
                 "open_as_is = 'shift+left'",

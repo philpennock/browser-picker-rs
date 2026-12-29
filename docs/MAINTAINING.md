@@ -539,6 +539,11 @@ We never do that ourselves.
 - **What isn't installed is skipped, and only that.** A config may serve several
   machines, so a tool that's defined but absent is no mistake in a list or a
   style. A misspelt name is, and so is an absent tool as a rule's one `target`.
+- **A tool's section has its colours and letter**, as a second section only for
+  those would be ceremony. A style still overrides them. Reading the config
+  turns them into a style, so nothing else knows where they came from, except
+  messages about a letter. `browser_icon` isn't there, as a tool has no
+  browser, and `icon` isn't a style's: that one is shown as well as the tool's.
 - **`{url}` and `{urls}` differ** as `%u` and `%U` do in desktop entries. A tool
   that takes one link might ignore a second without a word, so we don't try: the
   picker says it can't have both (`Target::unfit`).

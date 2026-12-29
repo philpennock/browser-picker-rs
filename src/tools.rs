@@ -6,7 +6,7 @@ use std::path::Path;
 use toml::{Table, Value};
 
 use crate::browsers::BROWSERS;
-use crate::config::{boolean, string, unknown_keys};
+use crate::config::{boolean, looks, string, unknown_keys};
 use crate::discover::{Takes, Target, Targets, would_loop};
 use crate::groups::{Group, fits_as_name};
 use crate::paths::{expand_user, which};
@@ -18,9 +18,13 @@ pub const URL: &str = "{url}";
 /// Where any number of links go, each as an argument.
 pub const URLS: &str = "{urls}";
 
-const TOOL_KEYS: &[&str] = &["cmdline", "urls_on_stdin", "label", "icon"];
+/// The settings that are the same as a style's. `label` and `icon` aren't here:
+/// they're what a browser's own would be, and a style can add to them.
+const LOOK_KEYS: &[&str] = &["bg", "fg", "key"];
+pub const TOOL_KEYS: &[&str] = &["cmdline", "urls_on_stdin", "label", "icon", "bg", "fg", "key"];
 
-/// Adds the tools in the `[tools]` section to `targets`. Those that aren't
+/// Adds the tools in the `[tools]` section to `targets`, and their colours and
+/// letters to `styles`, whether or not they're installed. Those that aren't
 /// installed go in `skipped`, with the reason.
 ///
 /// Returns a group for each that couldn't be added, with the tool's name and
@@ -30,6 +34,7 @@ const TOOL_KEYS: &[&str] = &["cmdline", "urls_on_stdin", "label", "icon"];
 pub fn parse(
     v: Option<&Value>,
     targets: &mut Targets,
+    styles: &mut Vec<(String, Table)>,
     skipped: &mut Vec<String>,
     errs: &mut Vec<String>,
 ) -> Vec<Group> {
@@ -43,7 +48,7 @@ pub fn parse(
     };
     let mut absent = Vec::new();
     for (name, v) in table {
-        match parse_tool(name, v, skipped, errs) {
+        match parse_tool(name, v, styles, skipped, errs) {
             Some(t) => targets.0.push(t),
             None => absent.push(Group::absent_tool(name)),
         }
@@ -52,7 +57,13 @@ pub fn parse(
 }
 
 /// `None` if there's a mistake in it (with an error) or it isn't installed.
-fn parse_tool(name: &str, v: &Value, skipped: &mut Vec<String>, errs: &mut Vec<String>) -> Option<Target> {
+fn parse_tool(
+    name: &str,
+    v: &Value,
+    styles: &mut Vec<(String, Table)>,
+    skipped: &mut Vec<String>,
+    errs: &mut Vec<String>,
+) -> Option<Target> {
     if !fits_as_name(name) {
         errs.push(format!(
             "tools: the name {} may only have the letters a to z, digits, - and _",
@@ -71,6 +82,11 @@ fn parse_tool(name: &str, v: &Value, skipped: &mut Vec<String>, errs: &mut Vec<S
     };
     for k in unknown_keys(t, TOOL_KEYS) {
         errs.push(format!("{what}: unknown setting {}", repr(&k)));
+    }
+    let mut look = t.clone();
+    look.retain(|k, _| LOOK_KEYS.contains(&k));
+    if !look.is_empty() {
+        styles.push((name.to_string(), looks(&look, &what, errs)));
     }
     let label = string(t.get("label"), &format!("{what}: label"), errs)?;
     let icon = string(t.get("icon"), &format!("{what}: icon"), errs)?;

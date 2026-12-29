@@ -18,6 +18,7 @@ pub const TOOLS: &str = "
 [tools.uget]
 label = 'uGet'
 icon = 'uget-icon'
+key = 'u'
 cmdline = ['uget-gtk', '--', '{urls}']
 [tools.kget]
 cmdline = ['kget', '--', '{urls}']
