@@ -1,12 +1,13 @@
 //! Starting the browser, and detaching from whatever started us.
 
 use std::ffi::OsString;
+use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::discover::Target;
+use crate::discover::{Takes, Target};
 use crate::lang;
 
 /// Our two desktop entries, by the name that windows carry too: that is how
@@ -93,8 +94,25 @@ pub fn size(links: &[OsString]) -> usize {
     links.iter().map(|l| l.len()).sum()
 }
 
+/// A pipe with `urls` in it, one on each line, and nothing after them.
+fn lines(urls: &[OsString]) -> std::io::Result<Stdio> {
+    use std::os::fd::AsRawFd;
+    let (reader, mut writer) = std::io::pipe()?;
+    // A pipe holds 64 KiB, so `LONGEST` fits. But the kernel makes them
+    // smaller for a user with very many, and then writing would wait for a
+    // reader that hasn't been started: better an error.
+    // SAFETY: a plain system call on our own descriptor.
+    unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+    for u in urls {
+        writer.write_all(u.as_bytes())?;
+        writer.write_all(b"\n")?;
+    }
+    Ok(reader.into())
+}
+
 /// Starts the browser detached: its own session, no inherited descriptors,
-/// stdio on /dev/null, never through a shell. Spawn failures (such as a
+/// stdio on /dev/null (but for a tool that reads its links from stdin), never
+/// through a shell. Spawn failures (such as a
 /// missing executable) are returned.
 pub fn launch(t: &Target, urls: &[OsString], token: &TokenEnv) -> std::io::Result<Child> {
     // Every link starts with its scheme (or a space or control character),
@@ -114,7 +132,11 @@ pub fn launch(t: &Target, urls: &[OsString], token: &TokenEnv) -> std::io::Resul
     let mut cmd = Command::new(&t.exe);
     cmd.arg0(&argv[0])
         .args(&argv[1..])
-        .stdin(null())
+        .stdin(if t.takes == Takes::Stdin {
+            lines(urls)?
+        } else {
+            null()
+        })
         .stdout(null())
         .stderr(null());
     const TOKEN_VARS: [&str; 2] = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"];

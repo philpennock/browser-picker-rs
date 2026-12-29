@@ -132,6 +132,51 @@ targets:
   skipped opera: opera not on $PATH
   skipped firefox: firefox not on $PATH
 
+### groups, in order and hide
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+targets:
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'  [hidden]
+  skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
+  skipped firefox: firefox not on $PATH
+  skipped uget: uget-gtk not on $PATH
+  skipped kget: kget not on $PATH
+groups:
+  'tools'                          []
+                                   not installed: ['uget', 'kget']
+  'mine'                           ['vivaldi/Work', 'vivaldi/Personal']
+  'spare'                          ['vivaldi/Old Test']
+  'none'                           []
+
+### tools
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+targets:
+  'asks'                           vivaldi '--get={url}'
+  'reads'                          vivaldi -  [links on stdin]
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+  'hides'                          vivaldi -- '{urls}'  [hidden]
+  skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
+  skipped firefox: firefox not on $PATH
+  skipped absent: /no/such/program is not a program here
+  skipped loops: xdg-open not on $PATH
+
 ### empty file
 $ browser-picker --list
 config: $ROOT/home/.config/browser-picker/rules.toml
@@ -170,4 +215,6 @@ url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Personal', the first: Enter opens it
 

@@ -2,12 +2,14 @@
 //! `Local State`, Firefox's `profiles.ini` and `$PATH`.
 
 use std::collections::{BTreeMap, HashSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use crate::browsers::{BROWSERS, Kind};
 use crate::files::{OTHERS_MAX, read_regular, text};
 use crate::paths::{expand_user, self_exe, which};
+use crate::tools;
 
 #[derive(Debug, Clone)]
 pub struct Target {
@@ -17,21 +19,69 @@ pub struct Target {
     pub browser: String,
     /// `"Vivaldi — Work"`
     pub label: String,
-    /// Command, up to but not including the URLs.
+    /// The command. `takes` says where the links go.
     pub argv: Vec<String>,
     /// `argv[0]` as found on `$PATH` at start-up: what's run, so launching
     /// doesn't search `$PATH` again.
     pub exe: PathBuf,
-    /// Goes between argv and the URLs, if there are any.
-    pub url_prefix: Vec<String>,
+    pub takes: Takes,
     /// The browser's icon spec; empty for none.
     pub icon: String,
     /// Opened when there's no link.
     pub new_tab_url: Option<String>,
 }
 
+/// How a program gets its links.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Takes {
+    /// A browser: after its command and, if there are any links, these.
+    After(Vec<String>),
+    /// A tool: one, in place of `{url}`.
+    One,
+    /// A tool: each as an argument, in place of `{urls}`.
+    Several,
+    /// A tool: one on each line of its standard input.
+    Stdin,
+}
+
+/// Why a tool can't be given some links.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unfit {
+    /// It takes one at a time.
+    Several,
+    /// It reads one on each line, and there's one that wouldn't arrive as it
+    /// is.
+    NotOneLine,
+}
+
 impl Target {
+    /// Not a browser, so hidden unless the config's `order` names it.
+    pub fn is_tool(&self) -> bool {
+        !matches!(self.takes, Takes::After(_))
+    }
+
+    /// What's wrong with giving it `urls`, if anything is.
+    pub fn unfit(&self, urls: &[OsString]) -> Option<Unfit> {
+        // A control character can end a line, or part one into two links. A
+        // space at the start of one makes it an option, to aria2.
+        let breaks = |u: &OsString| {
+            let b = u.as_bytes();
+            b.iter().any(u8::is_ascii_control) || b.starts_with(b" ") || b.ends_with(b" ")
+        };
+        match self.takes {
+            Takes::One if urls.len() > 1 => Some(Unfit::Several),
+            Takes::Stdin if urls.iter().any(breaks) => Some(Unfit::NotOneLine),
+            _ => None,
+        }
+    }
+
+    /// The command that opens `urls`. The links that go to standard input
+    /// aren't in it.
     pub fn command(&self, urls: &[OsString]) -> Vec<OsString> {
+        let prefix = match &self.takes {
+            Takes::After(prefix) => prefix,
+            _ => return self.tool_command(urls),
+        };
         let mut out: Vec<OsString> = self.argv.iter().map(OsString::from).collect();
         let fallback;
         let urls = match (&self.new_tab_url, urls.is_empty()) {
@@ -42,8 +92,27 @@ impl Target {
             _ => urls,
         };
         if !urls.is_empty() {
-            out.extend(self.url_prefix.iter().map(OsString::from));
+            out.extend(prefix.iter().map(OsString::from));
             out.extend(urls.iter().cloned());
+        }
+        out
+    }
+
+    /// `argv` with the links in their places. With no link, the arguments they
+    /// would be in are left out.
+    fn tool_command(&self, urls: &[OsString]) -> Vec<OsString> {
+        let mut out = Vec::new();
+        for arg in &self.argv {
+            if arg == tools::URLS {
+                out.extend(urls.iter().cloned());
+            } else if arg.contains(tools::URL) {
+                out.extend(urls.first().map(|u| {
+                    let parts: Vec<&OsStr> = arg.split(tools::URL).map(OsStr::new).collect();
+                    parts.join(u)
+                }));
+            } else {
+                out.push(arg.into());
+            }
         }
         out
     }
@@ -230,12 +299,20 @@ const LOOPY: &[&str] = &[
     "kde-open5",
 ];
 
+/// True if running `cmd`, found at `exe`, would bring the link back to us.
+pub fn would_loop(cmd: &Path, exe: &Path) -> bool {
+    let me = self_exe();
+    cmd.file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|name| LOOPY.contains(&name))
+        || (me.is_some() && exe.canonicalize().ok() == me)
+}
+
 /// Returns (targets in discovery order, notes about browsers that were
 /// skipped).
 pub fn discover_targets() -> (Targets, Vec<String>) {
     let mut targets = Vec::new();
     let mut skipped = Vec::new();
-    let me = self_exe();
     for b in BROWSERS {
         let key = b.key;
         let cmd0 = b.cmd[0];
@@ -243,11 +320,7 @@ pub fn discover_targets() -> (Targets, Vec<String>) {
             skipped.push(format!("{key}: {cmd0} not on $PATH"));
             continue;
         };
-        let base = Path::new(cmd0)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(cmd0);
-        if LOOPY.contains(&base) || (me.is_some() && exe.canonicalize().ok() == me) {
+        if would_loop(Path::new(cmd0), &exe) {
             skipped.push(format!("{key}: {cmd0} would loop back to browser-picker"));
             continue;
         }
@@ -259,7 +332,7 @@ pub fn discover_targets() -> (Targets, Vec<String>) {
             label,
             argv,
             exe: exe.clone(),
-            url_prefix: prefix.iter().map(|s| s.to_string()).collect(),
+            takes: Takes::After(prefix.iter().map(|s| s.to_string()).collect()),
             icon: b.icon.to_string(),
             new_tab_url: b.new_tab_url.map(str::to_string),
         };
@@ -354,7 +427,7 @@ mod tests {
             label: "V — P".into(),
             argv: vec!["v".into(), "--profile-directory=Default".into()],
             exe: "/usr/bin/v".into(),
-            url_prefix: vec!["--".into()],
+            takes: Takes::After(vec!["--".into()]),
             icon: String::new(),
             new_tab_url: Some("v://start".into()),
         };
@@ -371,5 +444,54 @@ mod tests {
             ..t
         };
         assert_eq!(t.command(&[]), ["v", "--profile-directory=Default"]);
+    }
+
+    #[test]
+    fn a_tools_command() {
+        let tool = |argv: &[&str], takes| Target {
+            id: "t".into(),
+            browser: "t".into(),
+            label: "T".into(),
+            argv: argv.iter().map(|s| s.to_string()).collect(),
+            exe: "/usr/bin/t".into(),
+            takes,
+            icon: String::new(),
+            new_tab_url: None,
+        };
+        // A link with a placeholder in it is still only a link.
+        let odd = OsString::from("https://x/{url}?{urls}");
+        let two = [odd.clone(), "https://y/".into()];
+
+        let t = tool(&["t", "--", "{urls}", "end"], Takes::Several);
+        assert_eq!(
+            t.command(&two),
+            ["t", "--", "https://x/{url}?{urls}", "https://y/", "end"]
+        );
+        assert_eq!(t.command(&[]), ["t", "--", "end"]);
+        assert_eq!(t.unfit(&two), None);
+
+        let t = tool(&["t", "--get=<{url}>"], Takes::One);
+        assert_eq!(t.command(&two[..1]), ["t", "--get=<https://x/{url}?{urls}>"]);
+        assert_eq!(t.command(&[]), ["t"]);
+        assert_eq!(t.unfit(&two[..1]), None);
+        assert_eq!(t.unfit(&two), Some(Unfit::Several));
+
+        let t = tool(&["t", "-i", "-"], Takes::Stdin);
+        assert_eq!(t.command(&two), ["t", "-i", "-"]);
+        assert_eq!(t.unfit(&two), None);
+        for bad in [
+            "https://x/\ny",
+            "https://x/\ty",
+            " https://x/",
+            "https://x/ ",
+            "https://x/\r",
+        ] {
+            assert_eq!(
+                t.unfit(&[odd.clone(), bad.into()]),
+                Some(Unfit::NotOneLine),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(t.unfit(&["https://x/a b".into()]), None);
     }
 }

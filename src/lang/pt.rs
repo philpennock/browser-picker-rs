@@ -207,6 +207,12 @@ pub static PT: Text = Text {
 
     not_web_link: "Não é um link da web, por isso não será aberto.",
     ignored: "ignorado (não é um link da web): ",
+    one_at_a_time: |tool| format!("{tool} aceita apenas um link por vez."),
+    one_line_only: |tool| {
+        format!(
+            "{tool} não aceita links que contenham uma quebra de linha ou um caractere de controle, nem que comecem ou terminem com um espaço."
+        )
+    },
     could_not_start: |command, error| format!("Não foi possível iniciar {command}: {error}"),
     stopped: |browser, status| {
         format!("{browser} fechou logo depois de iniciar ({status}). Talvez nada tenha sido aberto.")

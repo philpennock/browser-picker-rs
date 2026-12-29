@@ -1,7 +1,8 @@
 # browser-picker rules: copy to ~/.config/browser-picker/rules.toml
 # (browser-picker --edit opens it).
 #
-# Targets are "<browser>/<profile name>", e.g. "vivaldi/Work".
+# Targets are "<browser>/<profile name>", e.g. "vivaldi/Work", or the name of
+# a tool defined below, e.g. "uget".
 #   browser-picker --list          shows the targets it found
 #   browser-picker --explain URL   shows which rule matches, and why
 # Any mistake in this file makes every link show the picker, with the
@@ -19,6 +20,7 @@ unwrap = "match"
 # Picker order (number keys follow it). "vivaldi/*" places the rest of
 # Vivaldi's profiles there; anything unlisted goes at the end.
 order = [
+  "downloaders", # a group: see below
   "vivaldi/Work",
   "vivaldi/Personal",
   "vivaldi/*",
@@ -28,7 +30,8 @@ order = [
 # Leave out of the picker. A pattern only hides profiles this file doesn't
 # mention anywhere else, so new profiles stay hidden until you use them.
 # A link whose rule names a hidden profile still gets it, at the end.
-hide = ["vivaldi/Guest", "chrome/*"]
+# (The download tools below only show for links whose rule says so.)
+hide = ["vivaldi/Guest", "chrome/*", "downloaders"]
 
 # Debugging only: true logs each decision, with every link in full (tokens
 # and all), to ~/.local/state/browser-picker/log. Don't leave it on.
@@ -42,6 +45,50 @@ appearance = "auto"
 # "fr", "id", "ja", "nl", "pt", "ru", "uk", "vi",
 # "zh_CN" or "zh_TW".
 language = "auto"
+
+# ---- Tools -------------------------------------------------------------------------
+# Programs other than browsers that can be given a link. A tool that isn't
+# installed is skipped. One that is stays out of the picker unless "order" above
+# names it (and "hide" doesn't) or a rule unhides it.
+#   cmdline        the program and its arguments, as a list. No shell runs it, so
+#                  don't quote anything twice. The link goes in place of:
+#                    "{urls}"  an argument for each link, if there are several
+#                    "{url}"   for a tool that takes only one at a time. This
+#                              can be part of an argument: "--get={url}"
+#                  Put "--" before them if the tool knows it: what follows
+#                  can't be taken for an option.
+#   urls_on_stdin  true sends the links to the tool's standard input, one on
+#                  each line, and cmdline has neither of those. Prefer this
+#                  if the tool can do it: other users on this machine can see
+#                  a command line, but not that.
+#   label          what the picker calls it (its name, if there's none)
+#   icon           theme name or image path
+#   bg, fg, key    as for the picker buttons below. No separate style is needed,
+#                  but one ([style.uget]) works too, and wins over these.
+
+[tools.uget]
+cmdline = ["uget-gtk", "--", "{urls}"]
+label = "uGet"
+icon = "uget-icon"
+key = "u"
+
+[tools.kget]
+cmdline = ["kget", "--", "{urls}"]
+label = "KGet"
+icon = "kget"
+
+# One that reads its links from standard input. It has no window: it saves the
+# file where you say, and you don't hear how that went.
+#
+# [tools.aria2]
+# cmdline = ["aria2c", "--dir=/home/me/Downloads", "--input-file=-"]
+# urls_on_stdin = true
+
+# ---- Groups --------------------------------------------------------------------
+# Names for several targets, to use in order, hide, ask and unhide. Whatever
+# isn't installed is skipped, so this file can serve several machines.
+[groups]
+downloaders = ["uget", "kget"]
 
 # ---- Picker buttons ----------------------------------------------------------
 # By target, or by browser for all its profiles.
@@ -85,7 +132,7 @@ key = "s"
 #   open, cancel, up, down     for example down = "j"
 # A letter can't be both here and a button's key above.
 
-# ---- Rules: the first match wins -----------------------------------------------
+# ---- Rules: the first match wins, unless it says continue ------------------------
 # Match on any of these (a string or a list; give several kinds and all must
 # match):
 #   url    "https://github.com/my-org/*": scheme://host/path, ignoring case
@@ -112,7 +159,17 @@ key = "s"
 # As well as what to match, a rule has exactly one of:
 #   target = "id"          open there
 #   ask = ["id", "id"]     ask, offering only these (ask = true: everything)
-# With ask, suggest = "id" preselects one, so Enter opens it.
+#   unhide = ["id", "id"]  ask, offering these as well as the usual ones
+# With ask or unhide, suggest = "id" preselects one, so Enter opens it.
+#
+# A rule with unhide can also say continue = true: go on to the rules below,
+# until one that matches doesn't say it. That turns a later rule's target into a
+# suggest: the picker opens with it preselected, instead of it opening without
+# asking. The same goes for the fallback, if no later rule matches.
+#   - The first suggest or target met, going down the rules, is the one
+#     preselected. So a suggest beside the continue beats a later target.
+#   - If nothing was unhidden, as none of those tools is installed, a later
+#     target is still a target, and opens without asking.
 #
 # Links that look deceptive or damaged stop at the picker, whatever the rule
 # says. For a site that really does use such links, a rule can switch those
@@ -121,6 +178,25 @@ key = "s"
 #   safety_bypass = "lookalikes"   letters or marks that look like others
 #   safety_bypass = "malformed"    bad bytes, invisible characters
 # or a list of them. Keep such a rule's host or url as narrow as you can.
+
+# A download tool can suit a large PDF better than a browser does. The second
+# pattern is for links with "?query" or "#fragment" at the end. Without the
+# continue, work PDFs would never reach the work rules below. With it, they
+# show the picker with vivaldi/Work preselected.
+[[rules]]
+note = "PDFs"
+url = ["*://*/*.pdf", "*://*/*.pdf[?#]*"]
+unhide = "downloaders"
+continue = true
+
+# These are PDFs too, but their links don't end in .pdf. Leave out the continue
+# where the rules below shouldn't have a say. Then the picker doesn't preselect
+# a later rule's target either, nor the fallback.
+[[rules]]
+note = "Papers"
+url = "https://arxiv.org/pdf/*"
+unhide = "downloaders"
+continue = true
 
 [[rules]]
 note = "Work code"

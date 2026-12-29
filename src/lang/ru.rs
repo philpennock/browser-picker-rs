@@ -222,6 +222,12 @@ pub static RU: Text = Text {
 
     not_web_link: "Это не веб-ссылка, поэтому она не будет открыта.",
     ignored: "пропущено (не веб-ссылка): ",
+    one_at_a_time: |tool| format!("{tool} принимает только одну ссылку за раз."),
+    one_line_only: |tool| {
+        format!(
+            "{tool} не принимает ссылки, в которых есть разрыв строки или управляющий символ либо пробел в начале или в конце."
+        )
+    },
     could_not_start: |command, error| format!("Не удалось запустить {command}: {error}"),
     stopped: |browser, status| {
         format!("Работа {browser} завершилась сразу после запуска ({status}). Возможно, ничего не открылось.")

@@ -11,6 +11,8 @@ and answers to one key press.
 
 - **Rules** by URL pattern, host or regex: open in a given profile, or ask
   with a short list and a suggested default.
+- **Offers a [download tool](#download-tools)** too, if you like, for PDFs
+  and other links you choose.
 - **Fast:** the window is drawn under 20 ms after the program starts; a
   link that matches a rule is handed to the browser in about 5 ms, with no
   window at all.
@@ -48,6 +50,9 @@ A few limits:
   that keeps its one profile directly in `~/.config/opera` shows as
   `opera/Default`. Opera GX's "side profiles" aren't supported. The Opera
   snap works, icon included.
+
+Other programs, such as a download manager, need no code: you
+[define them in the config](#download-tools).
 
 ## Install
 
@@ -167,6 +172,9 @@ Two buttons can't share a `key`: if a picker would show both, that's a
 mistake, and until you fix it only one of them has the letter. A `key` for a
 whole browser, under `[style.firefox]` say, goes to the first of its profiles
 in the picker that has none of its own.
+
+The first rule that matches decides, unless it says
+[`continue`](#download-tools).
 
 A `url` pattern is `scheme://host/path`, and `*` never crosses from one of
 those parts into the next: `https://*.example.com/*` can't match
@@ -384,6 +392,90 @@ If your keyboard types another alphabet, keys go by their place on a US
 keyboard: on a Russian one, Ctrl and the C key copy. Number keys that need
 Shift, as on a French keyboard, work without it too.
 
+### Download tools
+
+A browser can make heavy weather of a large PDF. The picker can offer a
+download manager beside your browsers, for the links you choose. You say how
+to run it:
+
+```toml
+order = ["downloaders", "vivaldi/Work", "vivaldi/*"]
+hide = ["downloaders"]
+
+[tools.uget]
+cmdline = ["uget-gtk", "--", "{urls}"]
+label = "uGet"
+icon = "uget-icon"
+
+[tools.kget]
+cmdline = ["kget", "--", "{urls}"]
+label = "KGet"
+icon = "kget"
+
+[groups]
+downloaders = ["uget", "kget"]
+
+[[rules]]
+url = ["*://*/*.pdf", "*://*/*.pdf[?#]*"]
+unhide = "downloaders"
+continue = true
+
+[[rules]]
+host = ".example-corp.com"
+target = "vivaldi/Work"
+```
+
+- **`[tools.NAME]`** defines a program that isn't a browser. Order, styles and
+  rules use it by that name. It stays out of the picker unless a rule unhides
+  it, or `order` names it and `hide` doesn't. If it isn't installed it's
+  skipped, so the same file can serve several machines.
+- **`unhide`**, on a rule, shows the picker with these as well as what it usually
+  offers.
+- **`continue = true`** goes on to the rules below, for what else they say
+  about the link. Without it the search ends there, as for any other rule. It
+  turns a later rule's `target`, or the `fallback`, into a `suggest`: here a PDF
+  from `example-corp.com` doesn't open in `vivaldi/Work` unasked, but shows the
+  picker with that selected and the tools at the top. The first `suggest` or
+  `target` met going down the rules is the one selected.
+- **`[groups]`** names several targets at once, for `order`, `hide`, `ask`
+  and `unhide`. With none of its tools installed, the PDF rule changes
+  nothing, and that PDF opens in `vivaldi/Work` without asking.
+
+A tool's settings:
+
+| Setting           | What it is                                                     |
+| ----------------- | -------------------------------------------------------------- |
+| `cmdline`         | the program and its arguments, as a list; no shell is involved |
+| `urls_on_stdin`   | `true` sends the links to its standard input, one on each line |
+| `label`, `icon`   | what the picker shows for it                                   |
+| `bg`, `fg`, `key` | its colours and its letter, as in a style                      |
+
+It needs no style of its own. But `[style.NAME]` works for a tool too, and
+what's set there wins.
+
+In `cmdline`, `"{urls}"` becomes an argument for each link. For a tool that
+takes only one at a time, write `{url}`, which can be part of an argument
+(`"--get={url}"`). Put `"--"` before either if the tool understands it, so that
+nothing after it can be taken for an option. With `urls_on_stdin` there's no
+placeholder. Prefer that where a tool can do it, as other users can see a command
+line. We know of no download manager with a window that can: uGet's
+`--input-file` spoils a link that comes that way. `aria2c --input-file=-` can,
+but it has no window.
+
+If a tool can't be given a link as it is (one with a line break, on standard
+input) or takes one at a time and there are two, the picker says so, and you
+can choose something else.
+
+What to know before you use one:
+
+- Tools at the top take the first number keys for those links, so the browsers'
+  numbers move down. Letters stay the same.
+- A tool isn't signed in as your browser is: for a link that needs that, it may
+  save the sign-in page instead.
+- What it does with the link is its own affair. uGet, for one, keeps every
+  link in its history, in full.
+- KGet asks a question about Konqueror the first time it runs.
+
 ### Cleaning up a link
 
 Links reach the browser exactly as they arrived, unless you say otherwise.
@@ -570,7 +662,8 @@ questions without a log.
 ## Troubleshooting
 
 - **Why did it open there?** `browser-picker --explain URL` shows the rule
-  that matched, the unwrapped link, and the target.
+  that matched, the unwrapped link, and the target. Where it would ask, it
+  shows what the picker would offer, and which of them Enter would open.
 - **A profile is missing.** `browser-picker --list` shows what was found,
   and which browsers were skipped as not installed.
 - **No display** (from a terminal over SSH, say): the picker can't open, so

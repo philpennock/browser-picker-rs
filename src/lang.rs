@@ -210,6 +210,9 @@ pub struct Text {
     pub not_web_link: &'static str,
     /// Before an argument that isn't a web link.
     pub ignored: &'static str,
+    /// A tool that can't be given the links.
+    pub one_at_a_time: fn(&str) -> String,
+    pub one_line_only: fn(&str) -> String,
     /// The command, and what went wrong.
     pub could_not_start: fn(&str, &str) -> String,
     /// The browser, and how it ended. There may have been no link to open.
@@ -517,6 +520,8 @@ mod tests {
             assert!(s.contains("THIS"), "{}: {s}", t.code);
             all.push(s);
         }
+        all.push((t.one_at_a_time)("TOOL"));
+        all.push((t.one_line_only)("TOOL"));
         all.push((t.could_not_start)("CMD", "ERR"));
         all.push((t.stopped)("BROWSER", "STATUS"));
         all.push((t.more)(3));

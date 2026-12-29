@@ -21,12 +21,16 @@ url:        https://github.com/ExampleCorpElse/x
 normalised: https://github.com/ExampleCorpElse/x
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://github.com@evil.example/ExampleCorp/x
 normalised: https://evil.example/ExampleCorp/x
 decision:   no rule matched
 deceptive:  “github.com” is only a user name, not the site.
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first
 note:       the link may be deceptive, so the picker would warn about it
             safety_bypass = ["user-name"] on a rule for it would allow it
 
@@ -34,16 +38,22 @@ url:        https://www.google.com/url?q=https%3A%2F%2Fold.reddit.com%2Fr%2Frust
 normalised: https://www.google.com/url?q=https%3A%2F%2Fold.reddit.com%2Fr%2Frust&sa=D
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://docs.google.com/document/d/1
 normalised: https://docs.google.com/document/d/1
 decision:   rule 6: Google Docs: could be either account
 action:     ask limited to ['vivaldi/Work', 'vivaldi/Personal'], 'vivaldi/Work' preselected
+offered:    ['vivaldi/Work', 'vivaldi/Personal']
+selected:   'vivaldi/Work': Enter opens it
 
 url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://WWW.Example-Corp.COM:443/
 normalised: https://www.example-corp.com/
@@ -55,11 +65,15 @@ url:        https://example-corp.com.evil.example/
 normalised: https://example-corp.com.evil.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://bücher.example/
 normalised: https://xn--bcher-kva.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://m.youtube.com/watch?v=1
 normalised: https://m.youtube.com/watch?v=1
@@ -71,6 +85,8 @@ url:        https://youtube.com/watch?v=1
 normalised: https://youtube.com/watch?v=1
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://example.net/ABC
 normalised: https://example.net/ABC
@@ -82,6 +98,8 @@ url:        https://example.net/abc
 normalised: https://example.net/abc
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        HTTPS://user:pw@Linear.App:8443/x?y#z
 normalised: https://linear.app:8443/x?y#z
@@ -102,26 +120,36 @@ url:        https://[::1]:443/x
 normalised: https://[::1]/x
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fgithub.com%2Fexample-oss%2Fx&data=1
 normalised: https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fgithub.com%2Fexample-oss%2Fx&data=1
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2Fx.com%2F
 normalised: https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2Fx.com%2F
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://www.google.com/url?q=&url=https%3A%2F%2Fx.com%2Fa
 normalised: https://www.google.com/url?q=&url=https%3A%2F%2Fx.com%2Fa
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://slack-redir.net/link?url=https%3A%2F%2Fwww.google.com%2Furl%3Fq%3Dhttps%253A%252F%252Fbsky.app%252Fx
 normalised: https://slack-redir.net/link?url=https%3A%2F%2Fwww.google.com%2Furl%3Fq%3Dhttps%253A%252F%252Fbsky.app%252Fx
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://l.facebook.com/l.php?u=https%3A%2F%2Fgithub.com%2FConsultCo%2Fx
 normalised: https://l.facebook.com/l.php?u=https%3A%2F%2Fgithub.com%2FConsultCo%2Fx
@@ -145,6 +173,8 @@ url:        https://github.com/mynamex
 normalised: https://github.com/mynamex
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://GitHub.com/EXAMPLE-OSS/widget.go?tab=readme#install
 normalised: https://github.com/EXAMPLE-OSS/widget.go?tab=readme#install
@@ -156,16 +186,22 @@ url:        https://intranet.example/admin/users
 normalised: https://intranet.example/admin/users
 decision:   rule 8
 action:     ask, 'vivaldi/Consulting' preselected
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Consulting': Enter opens it
 
 url:        https://intranet.example/home
 normalised: https://intranet.example/home
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://other.example/admin/users
 normalised: https://other.example/admin/users
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://BANK.example/login
 normalised: https://bank.example/login
@@ -183,16 +219,22 @@ url:        https://bank.example.evil.example/
 normalised: https://bank.example.evil.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://shop.example/order/123
 normalised: https://shop.example/order/123
 decision:   rule 10: Shop orders: either account, no suggestion
 action:     ask limited to ['vivaldi/Personal', 'vivaldi/Banking']
+offered:    ['vivaldi/Personal', 'vivaldi/Banking']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://shop.example/order/abc
 normalised: https://shop.example/order/abc
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://a.example/x
 normalised: https://a.example/x
@@ -210,26 +252,36 @@ url:        https://ab.example/x
 normalised: https://ab.example/x
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        file:///etc/hosts
 normalised: file:///etc/hosts
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://example.org/a/../b
 normalised: https://example.org/b
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://example.org/ü
 normalised: https://example.org/%C3%BC
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://evil.example\@github.com/example-oss/x
 normalised: https://evil.example/@github.com/example-oss/x
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 ### unwrap = "match"
 $ browser-picker --explain https://github.com/examplecorp/widget-server/pull/12 https://github.com/ExampleCorp https://github.com/ExampleCorpElse/x https://github.com@evil.example/ExampleCorp/x https://www.google.com/url?q=https%3A%2F%2Fold.reddit.com%2Fr%2Frust&sa=D https://docs.google.com/document/d/1 https://example.org/ ftp://x/ mailto:someone@example.org https://WWW.Example-Corp.COM:443/ https://example-corp.com.evil.example/ https://bücher.example/ https://m.youtube.com/watch?v=1 https://youtube.com/watch?v=1 https://example.net/ABC https://example.net/abc HTTPS://user:pw@Linear.App:8443/x?y#z http://linear.app:80 https://[::1]:443/x https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fgithub.com%2Fexample-oss%2Fx&data=1 https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2Fx.com%2F https://www.google.com/url?q=&url=https%3A%2F%2Fx.com%2Fa https://slack-redir.net/link?url=https%3A%2F%2Fwww.google.com%2Furl%3Fq%3Dhttps%253A%252F%252Fbsky.app%252Fx https://l.facebook.com/l.php?u=https%3A%2F%2Fgithub.com%2FConsultCo%2Fx https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.org%2F https://github.com/myname https://github.com/mynamex https://GitHub.com/EXAMPLE-OSS/widget.go?tab=readme#install https://intranet.example/admin/users https://intranet.example/home https://other.example/admin/users https://BANK.example/login https://www.bank.example/ https://bank.example.evil.example/ https://shop.example/order/123 https://shop.example/order/abc https://a.example/x https://A.example/x https://ab.example/x file:///etc/hosts nonexistent-thing https://example.org/a/../b https://example.org/ü https://evil.example\@github.com/example-oss/x http://
@@ -254,12 +306,16 @@ url:        https://github.com/ExampleCorpElse/x
 normalised: https://github.com/ExampleCorpElse/x
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://github.com@evil.example/ExampleCorp/x
 normalised: https://evil.example/ExampleCorp/x
 decision:   no rule matched
 deceptive:  “github.com” is only a user name, not the site.
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first
 note:       the link may be deceptive, so the picker would warn about it
             safety_bypass = ["user-name"] on a rule for it would allow it
 
@@ -274,11 +330,15 @@ url:        https://docs.google.com/document/d/1
 normalised: https://docs.google.com/document/d/1
 decision:   rule 6: Google Docs: could be either account
 action:     ask limited to ['vivaldi/Work', 'vivaldi/Personal'], 'vivaldi/Work' preselected
+offered:    ['vivaldi/Work', 'vivaldi/Personal']
+selected:   'vivaldi/Work': Enter opens it
 
 url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://WWW.Example-Corp.COM:443/
 normalised: https://www.example-corp.com/
@@ -290,11 +350,15 @@ url:        https://example-corp.com.evil.example/
 normalised: https://example-corp.com.evil.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://bücher.example/
 normalised: https://xn--bcher-kva.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://m.youtube.com/watch?v=1
 normalised: https://m.youtube.com/watch?v=1
@@ -306,6 +370,8 @@ url:        https://youtube.com/watch?v=1
 normalised: https://youtube.com/watch?v=1
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://example.net/ABC
 normalised: https://example.net/ABC
@@ -317,6 +383,8 @@ url:        https://example.net/abc
 normalised: https://example.net/abc
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        HTTPS://user:pw@Linear.App:8443/x?y#z
 normalised: https://linear.app:8443/x?y#z
@@ -337,6 +405,8 @@ url:        https://[::1]:443/x
 normalised: https://[::1]/x
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fgithub.com%2Fexample-oss%2Fx&data=1
 unwrapped:  https://github.com/example-oss/x
@@ -349,6 +419,8 @@ url:        https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2
 normalised: https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2Fx.com%2F
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://www.google.com/url?q=&url=https%3A%2F%2Fx.com%2Fa
 unwrapped:  https://x.com/a
@@ -376,6 +448,8 @@ unwrapped:  https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://github.com/myname
 normalised: https://github.com/myname
@@ -387,6 +461,8 @@ url:        https://github.com/mynamex
 normalised: https://github.com/mynamex
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://GitHub.com/EXAMPLE-OSS/widget.go?tab=readme#install
 normalised: https://github.com/EXAMPLE-OSS/widget.go?tab=readme#install
@@ -398,16 +474,22 @@ url:        https://intranet.example/admin/users
 normalised: https://intranet.example/admin/users
 decision:   rule 8
 action:     ask, 'vivaldi/Consulting' preselected
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Consulting': Enter opens it
 
 url:        https://intranet.example/home
 normalised: https://intranet.example/home
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://other.example/admin/users
 normalised: https://other.example/admin/users
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://BANK.example/login
 normalised: https://bank.example/login
@@ -425,16 +507,22 @@ url:        https://bank.example.evil.example/
 normalised: https://bank.example.evil.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://shop.example/order/123
 normalised: https://shop.example/order/123
 decision:   rule 10: Shop orders: either account, no suggestion
 action:     ask limited to ['vivaldi/Personal', 'vivaldi/Banking']
+offered:    ['vivaldi/Personal', 'vivaldi/Banking']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://shop.example/order/abc
 normalised: https://shop.example/order/abc
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://a.example/x
 normalised: https://a.example/x
@@ -452,26 +540,36 @@ url:        https://ab.example/x
 normalised: https://ab.example/x
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        file:///etc/hosts
 normalised: file:///etc/hosts
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://example.org/a/../b
 normalised: https://example.org/b
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://example.org/ü
 normalised: https://example.org/%C3%BC
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://evil.example\@github.com/example-oss/x
 normalised: https://evil.example/@github.com/example-oss/x
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 ### unwrap = "open"
 $ browser-picker --explain https://github.com/examplecorp/widget-server/pull/12 https://github.com/ExampleCorp https://github.com/ExampleCorpElse/x https://github.com@evil.example/ExampleCorp/x https://www.google.com/url?q=https%3A%2F%2Fold.reddit.com%2Fr%2Frust&sa=D https://docs.google.com/document/d/1 https://example.org/ ftp://x/ mailto:someone@example.org https://WWW.Example-Corp.COM:443/ https://example-corp.com.evil.example/ https://bücher.example/ https://m.youtube.com/watch?v=1 https://youtube.com/watch?v=1 https://example.net/ABC https://example.net/abc HTTPS://user:pw@Linear.App:8443/x?y#z http://linear.app:80 https://[::1]:443/x https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fgithub.com%2Fexample-oss%2Fx&data=1 https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2Fx.com%2F https://www.google.com/url?q=&url=https%3A%2F%2Fx.com%2Fa https://slack-redir.net/link?url=https%3A%2F%2Fwww.google.com%2Furl%3Fq%3Dhttps%253A%252F%252Fbsky.app%252Fx https://l.facebook.com/l.php?u=https%3A%2F%2Fgithub.com%2FConsultCo%2Fx https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.org%2F https://github.com/myname https://github.com/mynamex https://GitHub.com/EXAMPLE-OSS/widget.go?tab=readme#install https://intranet.example/admin/users https://intranet.example/home https://other.example/admin/users https://BANK.example/login https://www.bank.example/ https://bank.example.evil.example/ https://shop.example/order/123 https://shop.example/order/abc https://a.example/x https://A.example/x https://ab.example/x file:///etc/hosts nonexistent-thing https://example.org/a/../b https://example.org/ü https://evil.example\@github.com/example-oss/x http://
@@ -496,12 +594,16 @@ url:        https://github.com/ExampleCorpElse/x
 normalised: https://github.com/ExampleCorpElse/x
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://github.com@evil.example/ExampleCorp/x
 normalised: https://evil.example/ExampleCorp/x
 decision:   no rule matched
 deceptive:  “github.com” is only a user name, not the site.
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first
 note:       the link may be deceptive, so the picker would warn about it
             safety_bypass = ["user-name"] on a rule for it would allow it
 
@@ -516,11 +618,15 @@ url:        https://docs.google.com/document/d/1
 normalised: https://docs.google.com/document/d/1
 decision:   rule 6: Google Docs: could be either account
 action:     ask limited to ['vivaldi/Work', 'vivaldi/Personal'], 'vivaldi/Work' preselected
+offered:    ['vivaldi/Work', 'vivaldi/Personal']
+selected:   'vivaldi/Work': Enter opens it
 
 url:        https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://WWW.Example-Corp.COM:443/
 normalised: https://www.example-corp.com/
@@ -532,11 +638,15 @@ url:        https://example-corp.com.evil.example/
 normalised: https://example-corp.com.evil.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://bücher.example/
 normalised: https://xn--bcher-kva.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://m.youtube.com/watch?v=1
 normalised: https://m.youtube.com/watch?v=1
@@ -548,6 +658,8 @@ url:        https://youtube.com/watch?v=1
 normalised: https://youtube.com/watch?v=1
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://example.net/ABC
 normalised: https://example.net/ABC
@@ -559,6 +671,8 @@ url:        https://example.net/abc
 normalised: https://example.net/abc
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        HTTPS://user:pw@Linear.App:8443/x?y#z
 normalised: https://linear.app:8443/x?y#z
@@ -579,6 +693,8 @@ url:        https://[::1]:443/x
 normalised: https://[::1]/x
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fgithub.com%2Fexample-oss%2Fx&data=1
 unwrapped:  https://github.com/example-oss/x
@@ -591,6 +707,8 @@ url:        https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2
 normalised: https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2Fx.com%2F
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://www.google.com/url?q=&url=https%3A%2F%2Fx.com%2Fa
 unwrapped:  https://x.com/a
@@ -618,6 +736,8 @@ unwrapped:  https://example.org/
 normalised: https://example.org/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://github.com/myname
 normalised: https://github.com/myname
@@ -629,6 +749,8 @@ url:        https://github.com/mynamex
 normalised: https://github.com/mynamex
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://GitHub.com/EXAMPLE-OSS/widget.go?tab=readme#install
 normalised: https://github.com/EXAMPLE-OSS/widget.go?tab=readme#install
@@ -640,16 +762,22 @@ url:        https://intranet.example/admin/users
 normalised: https://intranet.example/admin/users
 decision:   rule 8
 action:     ask, 'vivaldi/Consulting' preselected
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Consulting': Enter opens it
 
 url:        https://intranet.example/home
 normalised: https://intranet.example/home
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://other.example/admin/users
 normalised: https://other.example/admin/users
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://BANK.example/login
 normalised: https://bank.example/login
@@ -667,16 +795,22 @@ url:        https://bank.example.evil.example/
 normalised: https://bank.example.evil.example/
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://shop.example/order/123
 normalised: https://shop.example/order/123
 decision:   rule 10: Shop orders: either account, no suggestion
 action:     ask limited to ['vivaldi/Personal', 'vivaldi/Banking']
+offered:    ['vivaldi/Personal', 'vivaldi/Banking']
+selected:   'vivaldi/Personal', the first: Enter opens it
 
 url:        https://shop.example/order/abc
 normalised: https://shop.example/order/abc
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://a.example/x
 normalised: https://a.example/x
@@ -694,24 +828,34 @@ url:        https://ab.example/x
 normalised: https://ab.example/x
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        file:///etc/hosts
 normalised: file:///etc/hosts
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://example.org/a/../b
 normalised: https://example.org/b
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://example.org/ü
 normalised: https://example.org/%C3%BC
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 url:        https://evil.example\@github.com/example-oss/x
 normalised: https://evil.example/@github.com/example-oss/x
 decision:   no rule matched
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 

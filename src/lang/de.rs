@@ -207,6 +207,12 @@ pub static DE: Text = Text {
 
     not_web_link: "Das ist kein Weblink und wird deshalb nicht geöffnet.",
     ignored: "ignoriert (kein Weblink): ",
+    one_at_a_time: |tool| format!("{tool} nimmt nur einen Link auf einmal an."),
+    one_line_only: |tool| {
+        format!(
+            "{tool} kann keinen Link annehmen, der einen Zeilenumbruch oder ein Steuerzeichen enthält oder mit einem Leerzeichen beginnt oder endet."
+        )
+    },
     could_not_start: |command, error| format!("{command} konnte nicht gestartet werden: {error}"),
     stopped: |browser, status| {
         format!(

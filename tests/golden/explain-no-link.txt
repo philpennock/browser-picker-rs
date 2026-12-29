@@ -3,6 +3,8 @@ $ browser-picker --explain
 url:        (none)
 decision:   no URL given
 action:     ask
+offered:    ['vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Personal', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+selected:   'vivaldi/Work', the first: Enter opens it
 
 $ browser-picker --explain https://example.org/
 

@@ -21,12 +21,30 @@
       "enum": ["match", "open", "off"],
       "default": "match"
     },
+    "tools": {
+      "description": "Programs other than browsers that can be given a link, such as a download manager. Rules, order and the rest use each by its name.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {},
+      "patternProperties": {
+        "^[0-9A-Za-z_-]+$": { "$ref": "#/definitions/tool" }
+      }
+    },
+    "groups": {
+      "description": "Names for several targets at once, to use in order, hide, ask and unhide. A member that isn't installed is skipped.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {},
+      "patternProperties": {
+        "^[0-9A-Za-z_-]+$": { "$ref": "#/definitions/targetPatterns" }
+      }
+    },
     "order": {
-      "description": "Picker order; the number keys follow it. A pattern such as \"vivaldi/*\" places the rest of a browser's profiles there. Anything unlisted goes at the end.",
+      "description": "Picker order; the number keys follow it. A pattern such as \"vivaldi/*\" places the rest of a browser's profiles there, and a group its members. Anything unlisted goes at the end. A tool is hidden unless it's here.",
       "$ref": "#/definitions/targetPatterns"
     },
     "hide": {
-      "description": "Targets to leave out of the picker. A pattern such as \"chrome/*\" hides only the profiles this file mentions nowhere else. For a link whose rule names a hidden target, the picker offers it too, at the end.",
+      "description": "Targets to leave out of the picker. A pattern such as \"chrome/*\" hides only the profiles this file mentions nowhere else. For a link whose rule names a hidden target, the picker offers it too, at the end. A rule's unhide shows it as well.",
       "$ref": "#/definitions/targetPatterns"
     },
     "log": {
@@ -47,7 +65,7 @@
       "default": "auto"
     },
     "style": {
-      "description": "How picker buttons look, by target (\"vivaldi/Work\"), or by browser (\"vivaldi\") for all its profiles.",
+      "description": "How picker buttons look, by target (\"vivaldi/Work\"), by browser (\"vivaldi\") for all its profiles, or by tool.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -59,7 +77,8 @@
         "firefox": { "$ref": "#/definitions/style" }
       },
       "patternProperties": {
-        "^(vivaldi|chrome|chromium|brave|opera|firefox)/": { "$ref": "#/definitions/style" }
+        "^(vivaldi|chrome|chromium|brave|opera|firefox)/": { "$ref": "#/definitions/style" },
+        "^[0-9A-Za-z_-]+$": { "$ref": "#/definitions/style" }
       }
     },
     "keys": {
@@ -118,7 +137,7 @@
       }
     },
     "rules": {
-      "description": "The first rule that matches a link wins.",
+      "description": "The first rule that matches a link wins, unless it says continue.",
       "type": "array",
       "items": { "$ref": "#/definitions/rule" }
     }
@@ -126,20 +145,63 @@
   "definitions": {
     "safetyCheck": { "type": "string", "enum": ["user-name", "lookalikes", "malformed"] },
     "target": {
-      "description": "A target: \"<browser>/<profile name>\", such as \"vivaldi/Work\". `browser-picker --list` shows yours.",
+      "description": "A target: \"<browser>/<profile name>\", such as \"vivaldi/Work\", or a tool by its name. `browser-picker --list` shows yours.",
       "type": "string",
-      "pattern": "^(vivaldi|chrome|chromium|brave|opera|firefox)/"
+      "pattern": "^(vivaldi|chrome|chromium|brave|opera|firefox)/|^[0-9A-Za-z_-]+$"
     },
     "targetPattern": {
-      "description": "A target such as \"vivaldi/Work\", or a pattern such as \"vivaldi/*\".",
+      "description": "A target such as \"vivaldi/Work\", a pattern such as \"vivaldi/*\", or the name of a tool or a group.",
       "type": "string",
-      "pattern": "^(vivaldi|chrome|chromium|brave|opera|firefox)/|[*?\\[]"
+      "pattern": "^(vivaldi|chrome|chromium|brave|opera|firefox)/|^[0-9A-Za-z_-]+$|[*?\\[]"
     },
     "targetPatterns": {
       "anyOf": [
         { "$ref": "#/definitions/targetPattern" },
         { "type": "array", "items": { "$ref": "#/definitions/targetPattern" } }
       ]
+    },
+    "bg": {
+      "description": "Button colour: \"#rrggbb\" or an X11 colour name such as \"firebrick\".",
+      "$ref": "#/definitions/colour"
+    },
+    "fg": {
+      "description": "Text colour. Gives way to black or white where it wouldn't read on bg.",
+      "$ref": "#/definitions/colour"
+    },
+    "letter": {
+      "description": "A single letter that picks this button. No two buttons can have the same. A browser's goes to the first of its profiles.",
+      "type": "string",
+      "pattern": "^\\p{Alphabetic}$"
+    },
+    "tool": {
+      "description": "A program other than a browser that can be given a link. Hidden in the picker unless order names it or a rule unhides it, and skipped if it isn't installed. A style for it overrides its label, bg, fg and key.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cmdline"],
+      "properties": {
+        "cmdline": {
+          "description": "The program and its arguments, run without a shell. \"{urls}\" is an argument for each link. \"{url}\" is the one link, for a tool that takes only one at a time, and may be part of an argument.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        },
+        "urls_on_stdin": {
+          "description": "Send the links to the tool's standard input, one on each line, instead of its command line.",
+          "type": "boolean",
+          "default": false
+        },
+        "label": {
+          "description": "What the picker calls it. Its name, if there's none.",
+          "type": "string"
+        },
+        "icon": {
+          "description": "A theme name or an image's path.",
+          "type": "string"
+        },
+        "bg": { "$ref": "#/definitions/bg" },
+        "fg": { "$ref": "#/definitions/fg" },
+        "key": { "$ref": "#/definitions/letter" }
+      }
     },
     "urlPattern": {
       "description": "scheme://host/path, such as \"https://*.example.com/*\". Each * stays within its own part, and the path includes any query and fragment.",
@@ -176,14 +238,8 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "bg": {
-          "description": "Button colour: \"#rrggbb\" or an X11 colour name such as \"firebrick\".",
-          "$ref": "#/definitions/colour"
-        },
-        "fg": {
-          "description": "Text colour. Gives way to black or white where it wouldn't read on bg.",
-          "$ref": "#/definitions/colour"
-        },
+        "bg": { "$ref": "#/definitions/bg" },
+        "fg": { "$ref": "#/definitions/fg" },
         "label": {
           "description": "Replaces the button's usual text, \"Vivaldi — Work\".",
           "type": "string"
@@ -192,11 +248,7 @@
           "description": "An extra icon: a theme name or an image's path.",
           "type": "string"
         },
-        "key": {
-          "description": "A single letter that picks this button. No two buttons can have the same. A browser's goes to the first of its profiles.",
-          "type": "string",
-          "pattern": "^\\p{Alphabetic}$"
-        },
+        "key": { "$ref": "#/definitions/letter" },
         "browser_icon": {
           "description": "false hides the browser's icon.",
           "type": "boolean",
@@ -205,7 +257,7 @@
       }
     },
     "rule": {
-      "description": "Needs something to match (url, host or regex; give several kinds and all must match) and exactly one of target or ask.",
+      "description": "Needs something to match (url, host or regex; give several kinds and all must match) and exactly one of target, ask or unhide.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -251,8 +303,20 @@
             { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/target" } }
           ]
         },
+        "unhide": {
+          "description": "Show the picker with these as well as what it usually offers: hidden targets, patterns or groups.",
+          "anyOf": [
+            { "$ref": "#/definitions/targetPattern" },
+            { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/targetPattern" } }
+          ]
+        },
+        "continue": {
+          "description": "With unhide: go on to the rules below. If this rule unhid anything, a later rule's target then acts as a suggest: the picker shows with it preselected.",
+          "type": "boolean",
+          "default": false
+        },
         "suggest": {
-          "description": "With ask: the target to preselect, so that Enter opens it.",
+          "description": "With ask or unhide: the target to preselect, so that Enter opens it.",
           "$ref": "#/definitions/target"
         },
         "safety_bypass": {
@@ -263,6 +327,7 @@
           ]
         }
       },
+      "dependencies": { "continue": ["unhide"] },
       "allOf": [
         {
           "anyOf": [
@@ -274,7 +339,8 @@
         {
           "oneOf": [
             { "required": ["target"] },
-            { "required": ["ask"] }
+            { "required": ["ask"] },
+            { "required": ["unhide"] }
           ]
         }
       ]

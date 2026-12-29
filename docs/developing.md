@@ -135,6 +135,8 @@ src/holder.rs      keeping a copied link on the clipboard after the window
 src/keys.rs        the picker's keys, from the config
 src/lang.rs        which language to use, and what each has to say;
                    src/lang/ has one file for each
+src/groups.rs      names for several targets, from the config
+src/tools.rs       other programs to give a link to, from the config
 src/order.rs       picker order, hiding, styles
 src/picker.rs      the window (with src/picker/, the only code that uses FLTK)
 src/picker/        its parts: state (what's shown, keys and clicks), says

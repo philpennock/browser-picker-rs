@@ -11,7 +11,7 @@
 //! window manager test runs an `Xvfb` of its own.
 
 mod common;
-use common::{Fixture, link_of};
+use common::{Fixture, TOOLS, link_of};
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -1589,6 +1589,94 @@ fn a_hidden_browser_is_offered_for_a_link_whose_rule_names_it() {
             f.log()
         );
     }
+}
+
+/// The window goes when something's picked, not once the browser has been
+/// watched for ten seconds. (One that starts afresh doesn't end by then.)
+#[test]
+fn the_window_goes_while_the_browser_starts() {
+    let Some(d) = display() else { return };
+    let f = Fixture::new();
+    f.set_program("vivaldi", "#!/bin/sh\nexec sleep 3\n");
+    let p = Picker::open(&f, &d, &["--ask", "https://example.org/"]);
+    p.key("Return");
+    std::thread::sleep(Duration::from_millis(700));
+    let seen = xdotool(&d, &["search", "--onlyvisible", PICKER[0], PICKER[1]]);
+    assert_eq!(seen.trim(), "", "the picker's window is still on the screen");
+    assert_eq!(p.wait(), 0);
+}
+
+/// A download tool shows for the links whose rule unhides it, in its place in
+/// `order`. The browser that a later rule names is still the one selected.
+#[test]
+fn a_download_tool_is_offered_where_a_rule_unhides_it() {
+    let Some(d) = display() else { return };
+    let f = Fixture::with_rules(&format!(
+        "order = ['tools', 'vivaldi/Personal', 'vivaldi/Work']\nhide = 'tools'\n{TOOLS}\n\
+         [groups]\ntools = ['uget', 'kget']\n\
+         [style.'vivaldi/Work']\nkey = 'w'\n[style.kget]\nkey = 'k'\n\
+         [[rules]]\nurl = '*://*/*.pdf'\nunhide = 'tools'\ncontinue = true\n\
+         [[rules]]\nhost = 'work.example'\ntarget = 'vivaldi/Work'\n"
+    ));
+    // Both, as the picker also finds what's really installed here.
+    f.add_browser("uget-gtk");
+    f.add_browser("kget");
+    let work = "https://Work.Example/a%2Fb.pdf";
+    let other = "https://other.example/a.pdf";
+    let page = "https://other.example/a";
+    let mut want = Vec::new();
+    for (link, key, opens) in [
+        (work, "Return", "--profile-directory=Profile 1 --"),
+        (work, "1", "uget-gtk: --"),
+        (work, "2", "kget: --"),
+        (work, "3", "--profile-directory=Default --"),
+        (work, "u", "uget-gtk: --"),
+        (work, "k", "kget: --"),
+        // Nothing else is suggested, so the top one is selected.
+        (other, "Return", "uget-gtk: --"),
+        (other, "w", "--profile-directory=Profile 1 --"),
+        // Not a PDF: the tools aren't there, and the numbers are the usual ones.
+        (page, "1", "--profile-directory=Default --"),
+    ] {
+        let p = Picker::open(&f, &d, &[link]);
+        p.key(key);
+        assert_eq!(p.wait(), 0, "{key} for {link}");
+        want.push(format!("{opens} {link}"));
+        assert_eq!(f.launched(want.len()), want, "{key} for {link}");
+    }
+}
+
+/// A link that a tool can't take as it is: the picker says so and offers the
+/// rest, and once it's cleaned up the tool gets it.
+#[test]
+fn a_tool_that_cannot_take_a_link_brings_the_picker_back() {
+    let Some(d) = display() else { return };
+    let rules = "order = ['mine', 'vivaldi/Personal']\n[tools.mine]\ncmdline = ['mine', '-']\n\
+                 urls_on_stdin = true\n[[rules]]\nhost = 'a.example'\ntarget = 'mine'\n";
+    let link = "https://a.example/x\ny";
+    let start = || {
+        let f = Fixture::with_rules(rules);
+        f.set_program(
+            "mine",
+            "#!/bin/sh\nwhile read -r l; do printf 'mine: %s\\n' \"$l\" >> \"$TESTDIR/launched\"; done\n",
+        );
+        // The rule names the tool, but it can't have this one.
+        let p = Picker::open(&f, &d, &[link]);
+        (f, p)
+    };
+    let (f, p) = start();
+    p.key("ctrl+k");
+    p.key("Return");
+    assert_eq!(p.wait(), 0);
+    assert_eq!(f.launched(1), ["mine: https://a.example/xy"]);
+
+    let (f, mut p) = start();
+    p.key("Return");
+    p.comes_back();
+    p.key("2");
+    assert_eq!(p.wait(), 0);
+    let got = f.launched(2).join("\n");
+    assert_eq!(got, format!("--profile-directory=Default -- {link}"));
 }
 
 /// The browser that a rule names is there each time the picker comes back,
