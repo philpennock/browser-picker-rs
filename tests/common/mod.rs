@@ -13,6 +13,15 @@ use std::time::{Duration, Instant};
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_browser-picker");
 pub const FIXTURE_RULES: &str = include_str!("../fixtures/rules.toml");
+/// Two download tools as the config defines them, neither installed.
+pub const TOOLS: &str = "
+[tools.uget]
+label = 'uGet'
+icon = 'uget-icon'
+cmdline = ['uget-gtk', '--', '{urls}']
+[tools.kget]
+cmdline = ['kget', '--', '{urls}']
+";
 const LOCAL_STATE: &str = include_str!("../fixtures/Local State");
 
 pub struct Fixture {

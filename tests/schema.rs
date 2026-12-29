@@ -59,6 +59,16 @@ fn fits(root: &Value, schema: &Value, v: &Value) -> bool {
                 let keys = arg.as_array().unwrap();
                 keys.iter().all(|k| o.contains_key(k.as_str().unwrap()))
             }),
+            "dependencies" => v.as_object().is_none_or(|o| {
+                let needs = arg
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .filter(|(k, _)| o.contains_key(*k));
+                needs
+                    .flat_map(|(_, keys)| keys.as_array().unwrap())
+                    .all(|k| o.contains_key(k.as_str().unwrap()))
+            }),
             "properties" => v.as_object().is_none_or(|o| {
                 let props = arg.as_object().unwrap();
                 o.iter()
@@ -133,6 +143,17 @@ fn both_accept() {
         asks("ask = true"),
         asks("ask = 'vivaldi/Work'"),
         asks("ask = ['vivaldi/Work', 'vivaldi/Personal']\nsuggest = 'vivaldi/Work'"),
+        "[tools]\n[groups]".into(),
+        "[tools.uget]\ncmdline = ['vivaldi', '--', '{urls}']\nlabel = 'uGet'\nicon = 'uget-icon'".into(),
+        "[tools.1-a_B]\ncmdline = ['vivaldi']\nurls_on_stdin = true".into(),
+        "order = ['tools', 'vivaldi/*', 'kget']\nhide = 'tools'\n[groups]\ntools = ['kget', 'chrome/Work']\n\
+         [tools.kget]\ncmdline = ['kget', '{url}']".into(),
+        "[groups]\n1-a_B = 'vivaldi/*'\nnone = []".into(),
+        "[style.kget]\nbg = 'red'\n[tools.kget]\ncmdline = ['kget', '{url}']".into(),
+        format!("{}[groups]\nmine = 'vivaldi/Work'", asks("ask = ['mine', 'vivaldi/Personal']")),
+        format!("{}[groups]\nmine = 'chrome/Work'", asks("ask = 'mine'")),
+        format!("{}[groups]\nmine = 'chrome/Work'", asks("unhide = 'mine'\ncontinue = true")),
+        asks("unhide = ['vivaldi/Work', 'chrome/*']\nsuggest = 'vivaldi/Work'\ncontinue = false"),
     ] {
         assert_eq!(
             verdicts(&schema, &rules),
@@ -151,20 +172,30 @@ fn both_reject() {
     for rules in [
         "fallbak = 'ask'".into(),
         "fallback = true".into(),
-        "fallback = 'Ask'".into(),
         "fallback = 'vivldi/Work'".into(),
-        "fallback = 'vivaldi'".into(),
         "unwrap = 'sometimes'".into(),
         "appearance = 'Dark'".into(),
         "language = 'tlh'".into(),
         "language = ['en']".into(),
         "log = 'false'".into(),
         "order = 5".into(),
-        "order = ['vivaldi/*', 'Work']".into(),
-        "hide = ['vivaldi']".into(),
+        "order = ['vivaldi/*', 'Old Test']".into(),
+        "groups = 'x'".into(),
+        "[groups]\ntools = 5".into(),
+        "[groups]\n'my tools' = 'vivaldi/Work'".into(),
+        "[groups]\n'' = 'vivaldi/Work'".into(),
+        "tools = 'x'".into(),
+        "[tools]\nmine = ['x', '{url}']".into(),
+        "[tools.'my tool']\ncmdline = ['x', '{url}']".into(),
+        "[tools.mine]".into(),
+        "[tools.mine]\ncmdline = []".into(),
+        "[tools.mine]\ncmdline = 'x {url}'".into(),
+        "[tools.mine]\ncmdline = ['x', 5, '{url}']".into(),
+        "[tools.mine]\ncmdline = ['x', '{url}']\nurls_on_stdin = 'no'".into(),
+        "[tools.mine]\ncmdline = ['x', '{url}']\nlabel = 5".into(),
+        "[tools.mine]\ncmdline = ['x', '{url}']\nexec = 'x'".into(),
         "style = 'x'".into(),
         "[style]\nvivaldi = 'x'".into(),
-        "[style.vivldi]\nbg = 'red'".into(),
         "[style.'vivldi/Work']\nbg = 'red'".into(),
         "[style.vivaldi]\ncolour = 'red'".into(),
         "[style.vivaldi]\nbg = '#12345'".into(),
@@ -206,13 +237,54 @@ fn both_reject() {
         asks("target = ['vivaldi/Work']"),
         asks("ask = false"),
         asks("ask = []"),
-        asks("ask = ['Work']"),
-        asks("ask = true\nsuggest = 'Work'"),
+        asks("ask = ['Old Test']"),
+        asks("ask = 'vivaldi/Work'\ncontinue = true"),
+        asks("target = 'vivaldi/Work'\ncontinue = false"),
+        asks("ask = true\nunhide = 'vivaldi/Work'"),
+        asks("target = 'vivaldi/Work'\nunhide = 'vivaldi/Work'"),
+        asks("continue = true"),
+        asks("unhide = 'vivaldi/Work'\ncontinue = 'yes'"),
+        asks("unhide = []"),
+        asks("unhide = true"),
+        asks("ask = true\nsuggest = 'Old Test'"),
     ] {
         let rules: String = rules;
         assert_eq!(
             verdicts(&schema, &rules),
             (false, false),
+            "(program, schema) on:\n{rules}"
+        );
+    }
+}
+
+/// What takes knowing the groups, or what's installed.
+#[test]
+fn only_the_program_rejects() {
+    let schema = schema();
+    for rules in [
+        "fallback = 'Ask'",
+        "fallback = 'vivaldi'",
+        "order = 'Work'",
+        "hide = ['vivaldi']",
+        "hide = 'uget'",
+        "[style.uget]\nbg = 'red'",
+        "[style.vivldi]\nbg = 'red'",
+        "[groups]\none = 'vivaldi/Work'\ntwo = 'one'",
+        "[groups]\ntools = ['vivaldi/*', 'wget']",
+        "[groups]\ntools = 'vivaldi'",
+        "[tools.vivaldi]\ncmdline = ['x', '{url}']",
+        "[tools.mine]\ncmdline = ['x']",
+        "[tools.mine]\ncmdline = ['x', '{url}']\nurls_on_stdin = true",
+        "[tools.mine]\ncmdline = ['x', '{url}']\n[groups]\nmine = 'vivaldi/Work'",
+        "[groups]\nvivaldi = 'vivaldi/*'",
+        "[groups]\nx = 'vivaldi/Nope'",
+        "[[rules]]\nhost = 'example.com'\nask = 'tools'",
+        "[[rules]]\nhost = 'example.com'\nunhide = 'tools'",
+        "[[rules]]\nhost = 'example.com'\nunhide = 'uget'",
+    ] {
+        assert_eq!(
+            verdicts(&schema, rules),
+            (false, true),
             "(program, schema) on:\n{rules}"
         );
     }

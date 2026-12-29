@@ -195,6 +195,12 @@ pub static VI: Text = Text {
 
     not_web_link: "Đây không phải liên kết web nên sẽ không được mở.",
     ignored: "đã bỏ qua (không phải liên kết web): ",
+    one_at_a_time: |tool| format!("{tool} chỉ nhận mỗi lần một liên kết."),
+    one_line_only: |tool| {
+        format!(
+            "{tool} không nhận liên kết có dấu xuống dòng hoặc ký tự điều khiển, hoặc có dấu cách ở đầu hay cuối."
+        )
+    },
     could_not_start: |command, error| format!("Không thể khởi chạy {command}: {error}"),
     stopped: |browser, status| {
         format!("{browser} đã dừng ngay sau khi khởi chạy ({status}), nên có thể chưa mở được gì.")

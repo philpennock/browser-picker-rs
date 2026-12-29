@@ -1,0 +1,123 @@
+### nothing installed
+$ browser-picker --explain https://work.example/report.pdf https://work.example/report.pdf?signature=a%2Fb#page=2 https://work.example/report https://papers.example/1234 https://papers.example/1234.pdf https://limited.example/a.pdf https://suggests.example/a.pdf https://other.example/a.pdf https://user:pw@work.example/a.pdf
+
+url:        https://work.example/report.pdf
+normalised: https://work.example/report.pdf
+continued:  rule 1: PDFs
+decision:   rule 4: Work
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- https://work.example/report.pdf
+
+url:        https://work.example/report.pdf?signature=a%2Fb#page=2
+normalised: https://work.example/report.pdf?signature=a%2Fb#page=2
+continued:  rule 1: PDFs
+decision:   rule 4: Work
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- 'https://work.example/report.pdf?signature=a%2Fb#page=2'
+
+url:        https://work.example/report
+normalised: https://work.example/report
+decision:   rule 4: Work
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- https://work.example/report
+
+url:        https://papers.example/1234
+normalised: https://papers.example/1234
+decision:   rule 3: Papers
+action:     ask
+
+url:        https://papers.example/1234.pdf
+normalised: https://papers.example/1234.pdf
+continued:  rule 1: PDFs
+decision:   rule 3: Papers
+action:     ask
+
+url:        https://limited.example/a.pdf
+normalised: https://limited.example/a.pdf
+continued:  rule 1: PDFs
+decision:   rule 5
+action:     ask limited to ['vivaldi/Personal', 'vivaldi/Social']
+
+url:        https://suggests.example/a.pdf
+normalised: https://suggests.example/a.pdf
+continued:  rule 1: PDFs
+continued:  rule 2
+decision:   no rule matched
+action:     ask
+
+url:        https://other.example/a.pdf
+normalised: https://other.example/a.pdf
+continued:  rule 1: PDFs
+decision:   no rule matched
+action:     ask
+
+url:        https://user:pw@work.example/a.pdf
+normalised: https://work.example/a.pdf
+continued:  rule 1: PDFs
+decision:   rule 4: Work
+deceptive:  “user” is only a user name, not the site.
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- https://user:pw@work.example/a.pdf
+note:       the link may be deceptive, so the picker would be shown instead
+            safety_bypass = ["user-name"] on a rule for it would allow it
+
+### uGet installed
+$ browser-picker --explain https://work.example/report.pdf https://work.example/report.pdf?signature=a%2Fb#page=2 https://work.example/report https://papers.example/1234 https://papers.example/1234.pdf https://limited.example/a.pdf https://suggests.example/a.pdf https://other.example/a.pdf https://user:pw@work.example/a.pdf
+
+url:        https://work.example/report.pdf
+normalised: https://work.example/report.pdf
+continued:  rule 1: PDFs
+decision:   rule 4: Work
+action:     ask, unhiding ['uget'], 'vivaldi/Work' preselected
+
+url:        https://work.example/report.pdf?signature=a%2Fb#page=2
+normalised: https://work.example/report.pdf?signature=a%2Fb#page=2
+continued:  rule 1: PDFs
+decision:   rule 4: Work
+action:     ask, unhiding ['uget'], 'vivaldi/Work' preselected
+
+url:        https://work.example/report
+normalised: https://work.example/report
+decision:   rule 4: Work
+action:     open in 'vivaldi/Work'
+command:    vivaldi '--profile-directory=Profile 1' -- https://work.example/report
+
+url:        https://papers.example/1234
+normalised: https://papers.example/1234
+decision:   rule 3: Papers
+action:     ask, unhiding ['uget']
+
+url:        https://papers.example/1234.pdf
+normalised: https://papers.example/1234.pdf
+continued:  rule 1: PDFs
+decision:   rule 3: Papers
+action:     ask, unhiding ['uget']
+
+url:        https://limited.example/a.pdf
+normalised: https://limited.example/a.pdf
+continued:  rule 1: PDFs
+decision:   rule 5
+action:     ask limited to ['vivaldi/Personal', 'vivaldi/Social'], unhiding ['uget']
+
+url:        https://suggests.example/a.pdf
+normalised: https://suggests.example/a.pdf
+continued:  rule 1: PDFs
+continued:  rule 2
+decision:   rule 2
+action:     ask, unhiding ['uget'], 'vivaldi/Social' preselected
+
+url:        https://other.example/a.pdf
+normalised: https://other.example/a.pdf
+continued:  rule 1: PDFs
+decision:   rule 1: PDFs
+action:     ask, unhiding ['uget']
+
+url:        https://user:pw@work.example/a.pdf
+normalised: https://work.example/a.pdf
+continued:  rule 1: PDFs
+decision:   rule 4: Work
+deceptive:  “user” is only a user name, not the site.
+action:     ask, unhiding ['uget'], 'vivaldi/Work' preselected
+note:       the link may be deceptive, so the picker would warn about it
+            safety_bypass = ["user-name"] on a rule for it would allow it
+

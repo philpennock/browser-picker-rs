@@ -16,11 +16,14 @@ use crate::colour;
 use crate::deception::{CHECKS, Check};
 use crate::discover::Targets;
 use crate::files::{read_any, read_regular, text};
+use crate::fnmatch::is_glob;
+use crate::groups::{self, Group, add_new, matching, members};
 use crate::keys::Keys;
 use crate::lang::{self, Text};
 use crate::order::{letter_clashes, resolve_hidden};
 use crate::paths::config_path;
 use crate::quote::{repr, repr_value, str_value};
+use crate::tools;
 use crate::urlpattern::{UrlPattern, parse_host};
 
 /// The most of rules.toml that's read: room for thousands of rules, but not
@@ -39,6 +42,11 @@ pub struct Rule {
     pub target: Option<String>,
     /// Picker limited to these (`None`: everything).
     pub ask: Option<Vec<String>>,
+    /// Shown in the picker as well, even if hidden. `None` if the rule has a
+    /// `target` or `ask` instead.
+    pub unhide: Option<Vec<String>>,
+    /// Whether to go on to the rules after this one when it matches.
+    pub go_on: bool,
     /// Preselected in the picker.
     pub suggest: Option<String>,
     /// Safety checks that its links don't get.
@@ -69,6 +77,8 @@ pub struct Config {
     /// `None` is "ask".
     pub fallback: Option<String>,
     pub unwrap: Unwrap,
+    /// With one for each tool that it defines but that isn't here.
+    pub groups: Vec<Group>,
     pub order: Vec<String>,
     /// Style tables by target id or browser key, in file order.
     pub style: Vec<(String, Table)>,
@@ -90,6 +100,7 @@ impl Config {
             language: None,
             fallback: None,
             unwrap: Unwrap::Match,
+            groups: vec![],
             order: vec![],
             style: vec![],
             keys: Keys::default(),
@@ -115,6 +126,8 @@ pub const SCHEMA_JSON: &str = include_str!("rules.schema.json");
 const TOP_KEYS: &[&str] = &[
     "fallback",
     "unwrap",
+    "tools",
+    "groups",
     "order",
     "style",
     "keys",
@@ -132,6 +145,8 @@ const RULE_KEYS: &[&str] = &[
     "case_sensitive",
     "target",
     "ask",
+    "unhide",
+    "continue",
     "suggest",
     "safety_bypass",
 ];
@@ -161,7 +176,7 @@ pub fn strlist(v: Option<&Value>, what: &str, errs: &mut Vec<String>) -> Option<
 
 /// `true` or `false`; missing is `false`. `None` (with an error) for anything
 /// else: `log = "false"` is a mistake, not a way to turn logging on.
-fn boolean(v: Option<&Value>, what: &str, errs: &mut Vec<String>) -> Option<bool> {
+pub fn boolean(v: Option<&Value>, what: &str, errs: &mut Vec<String>) -> Option<bool> {
     match v {
         None => Some(false),
         Some(Value::Boolean(b)) => Some(*b),
@@ -172,7 +187,7 @@ fn boolean(v: Option<&Value>, what: &str, errs: &mut Vec<String>) -> Option<bool
     }
 }
 
-fn unknown_keys(t: &Table, allowed: &[&str]) -> Vec<String> {
+pub fn unknown_keys(t: &Table, allowed: &[&str]) -> Vec<String> {
     let mut v: Vec<String> = t
         .keys()
         .filter(|k| !allowed.contains(&k.as_str()))
@@ -182,9 +197,12 @@ fn unknown_keys(t: &Table, allowed: &[&str]) -> Vec<String> {
     v
 }
 
-pub fn load_config(path: &Path, targets: &Targets) -> Config {
+/// The config at `path`. The tools it defines are added to `targets`, or to
+/// `skipped` with the reason.
+pub fn load_config(path: &Path, targets: &mut Targets, skipped: &mut Vec<String>) -> Config {
     let mut cfg = Config::empty(path);
-    parse_config(&mut cfg, targets);
+    parse_config(&mut cfg, targets, skipped);
+    let targets = &*targets;
     let mut patterns: Vec<String> = HIDE.iter().map(|s| s.to_string()).collect();
     patterns.sort();
     patterns.extend(cfg.hide.iter().cloned());
@@ -239,7 +257,7 @@ fn choice<T: Copy>(
 
 /// A string, or `Some(None)` if it's missing. `None` (with an error) for
 /// anything else.
-fn string(v: Option<&Value>, what: &str, errs: &mut Vec<String>) -> Option<Option<String>> {
+pub fn string(v: Option<&Value>, what: &str, errs: &mut Vec<String>) -> Option<Option<String>> {
     match v {
         None => Some(None),
         Some(Value::String(s)) => Some(Some(s.clone())),
@@ -289,7 +307,7 @@ fn read_table(path: &Path) -> Result<Table, String> {
     })
 }
 
-fn parse_config(cfg: &mut Config, targets: &Targets) {
+fn parse_config(cfg: &mut Config, targets: &mut Targets, skipped: &mut Vec<String>) {
     let data = match read_table(&cfg.path) {
         Ok(d) => d,
         Err(e) => {
@@ -302,6 +320,11 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
     for k in unknown_keys(&data, TOP_KEYS) {
         errs.push(format!("unknown setting or section {}", repr(&k)));
     }
+
+    // First, as the rest may name them.
+    let absent = tools::parse(data.get("tools"), targets, skipped, errs);
+    let targets = &*targets;
+    cfg.groups = groups::parse(data.get("groups"), absent, targets, errs);
 
     cfg.fallback = match data.get("fallback") {
         None => None,
@@ -345,7 +368,7 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
 
     cfg.order = strlist(data.get("order"), "order", errs).unwrap_or_default();
     for t in &cfg.order {
-        if !crate::fnmatch::is_glob(t) && !targets.contains(t) {
+        if !is_glob(t) && !targets.contains(t) && members(&cfg.groups, t).is_none() {
             errs.push(format!("order: unknown target {}{SEE_LIST}", repr(t)));
         }
     }
@@ -356,7 +379,7 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
         None => {}
         Some(Value::Table(styles)) => {
             for (id, st) in styles {
-                if let Some(st) = parse_style(id, st, targets, errs) {
+                if let Some(st) = parse_style(id, st, targets, &cfg.groups, errs) {
                     cfg.style.push((id.clone(), st));
                 }
             }
@@ -380,7 +403,7 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
         None => {}
         Some(Value::Array(rules)) => {
             for (i, r) in rules.iter().enumerate() {
-                cfg.rules.extend(parse_rule(i + 1, r, targets, errs));
+                cfg.rules.extend(parse_rule(i + 1, r, targets, &cfg.groups, errs));
             }
         }
         Some(_) => errs.push("rules: each must be a section, headed [[rules]]".into()),
@@ -389,12 +412,19 @@ fn parse_config(cfg: &mut Config, targets: &Targets) {
 
 /// The usable values of the style for `id`, in file order. The rest are
 /// reported.
-fn parse_style(id: &str, v: &Value, targets: &Targets, errs: &mut Vec<String>) -> Option<Table> {
+fn parse_style(
+    id: &str,
+    v: &Value,
+    targets: &Targets,
+    groups: &[Group],
+    errs: &mut Vec<String>,
+) -> Option<Table> {
     let Value::Table(st) = v else {
         errs.push(format!("style.{id}: must be a section, headed [style.\"{id}\"]"));
         return None;
     };
-    if !BROWSERS.iter().any(|b| b.key == id) && !targets.contains(id) {
+    let absent = groups.iter().any(|g| g.is_absent_tool() && g.name == id);
+    if !BROWSERS.iter().any(|b| b.key == id) && !targets.contains(id) && !absent {
         errs.push(format!("style: unknown target {}{SEE_LIST}", repr(id)));
     }
     let where_ = format!("style.{}", repr(id));
@@ -429,7 +459,13 @@ fn parse_style(id: &str, v: &Value, targets: &Targets, errs: &mut Vec<String>) -
 }
 
 /// Rule number `n`. `None` (with an error) if there's a mistake in it.
-fn parse_rule(n: usize, v: &Value, targets: &Targets, errs: &mut Vec<String>) -> Option<Rule> {
+fn parse_rule(
+    n: usize,
+    v: &Value,
+    targets: &Targets,
+    groups: &[Group],
+    errs: &mut Vec<String>,
+) -> Option<Rule> {
     let Value::Table(r) = v else {
         errs.push(format!("rule {n}: must be a section, headed [[rules]]"));
         return None;
@@ -463,10 +499,24 @@ fn parse_rule(n: usize, v: &Value, targets: &Targets, errs: &mut Vec<String>) ->
         return None;
     }
 
-    if r.contains_key("target") == r.contains_key("ask") {
-        errs.push(format!("{where_}: needs either target or ask, not both"));
+    if ["target", "ask", "unhide"]
+        .iter()
+        .filter(|k| r.contains_key(**k))
+        .count()
+        != 1
+    {
+        errs.push(format!(
+            "{where_}: needs one of target, ask and unhide, and only one"
+        ));
         return None;
     }
+    if r.contains_key("continue") && !r.contains_key("unhide") {
+        errs.push(format!(
+            "{where_}: continue only goes with unhide: target and ask already say what to do"
+        ));
+        return None;
+    }
+    let go_on = boolean(r.get("continue"), &format!("{where_} continue"), errs)?;
     let target = string(r.get("target"), &format!("{where_}: target"), errs)?;
     let ask = match r.get("ask") {
         None | Some(Value::Boolean(true)) => None, // offer every target
@@ -484,6 +534,17 @@ fn parse_rule(n: usize, v: &Value, targets: &Targets, errs: &mut Vec<String>) ->
             Some(list)
         }
     };
+    let unhide = match r.get("unhide") {
+        None => None,
+        v => {
+            let list = strlist(v, &format!("{where_} unhide"), errs)?;
+            if list.is_empty() {
+                errs.push(format!("{where_}: unhide must name at least one target or group"));
+                return None;
+            }
+            Some(list)
+        }
+    };
     let suggest = string(r.get("suggest"), &format!("{where_}: suggest"), errs)?;
 
     let bypass = strlist(r.get("safety_bypass"), &format!("{where_} safety_bypass"), errs)?;
@@ -496,8 +557,43 @@ fn parse_rule(n: usize, v: &Value, targets: &Targets, errs: &mut Vec<String>) ->
     let safety_bypass = parse_all(&bypass, check, &format!("{where_}: safety_bypass"), errs)?;
 
     // An empty string is an unknown target, not "ask everything".
-    let names = target.iter().chain(ask.iter().flatten()).chain(&suggest);
-    let bad: Vec<String> = names.filter(|t| !targets.contains(t)).map(|t| repr(t)).collect();
+    let mut bad: Vec<String> = Vec::new();
+    let mut known = |t: &str| {
+        let known = targets.contains(t);
+        if !known {
+            bad.push(repr(t));
+        }
+        known
+    };
+    // The ids that a list of targets and groups stands for.
+    let mut ids = |list: Vec<String>, patterns: bool| {
+        let mut ids = Vec::new();
+        for t in &list {
+            if let Some(group) = members(groups, t) {
+                add_new(&mut ids, group.iter().map(String::as_str));
+            } else if patterns && is_glob(t) {
+                add_new(&mut ids, matching(targets, t));
+            } else if known(t) {
+                add_new(&mut ids, [&t[..]]);
+            }
+        }
+        ids
+    };
+    // With nothing in its groups installed, `ask` offers everything: an empty
+    // picker would lose the link.
+    let ask = ask.map(|list| ids(list, false)).filter(|ids| !ids.is_empty());
+    let unhide = unhide.map(|list| ids(list, true));
+    for (key, id) in [("target", &target), ("suggest", &suggest)] {
+        let Some(id) = id else { continue };
+        if groups.iter().any(|g| g.name == *id && !g.is_absent_tool()) {
+            errs.push(format!(
+                "{where_}: {key} must be one target, and {} is a group",
+                repr(id)
+            ));
+            return None;
+        }
+        known(id);
+    }
     if !bad.is_empty() {
         errs.push(format!(
             "{where_}: unknown target(s) {}{SEE_LIST}",
@@ -514,6 +610,8 @@ fn parse_rule(n: usize, v: &Value, targets: &Targets, errs: &mut Vec<String>) ->
         case_sensitive,
         target,
         ask,
+        unhide,
+        go_on,
         suggest,
         safety_bypass,
     })

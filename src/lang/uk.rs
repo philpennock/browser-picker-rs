@@ -208,6 +208,12 @@ pub static UK: Text = Text {
 
     not_web_link: "Це не вебпосилання, тому його не буде відкрито.",
     ignored: "пропущено (не вебпосилання): ",
+    one_at_a_time: |tool| format!("{tool} приймає лише одне посилання за раз."),
+    one_line_only: |tool| {
+        format!(
+            "{tool} не приймає посилання, у яких є розрив рядка чи керівний символ або пробіл на початку чи в кінці."
+        )
+    },
     could_not_start: |command, error| format!("Не вдалося запустити {command}: {error}"),
     stopped: |browser, status| {
         format!(

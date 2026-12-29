@@ -475,7 +475,7 @@ config: $ROOT/home/.config/browser-picker/rules.toml
   config error: style.'vivaldi/Work': key must be a single letter
   config error: style.'vivaldi/Banking': key must be a single letter
   config error: rule 1: unknown target(s) 'vivaldi/work' (see browser-picker --list)
-  config error: rule 2 (no outcome): needs either target or ask, not both
+  config error: rule 2 (no outcome): needs one of target, ask and unhide, and only one
   config error: rule 3: ask must be true or a non-empty list of targets
   config error: rule 4: ask must be true or a non-empty list of targets
   config error: rule 5 ask: must be "text", or a list such as ["one", "two"]
@@ -483,7 +483,7 @@ config: $ROOT/home/.config/browser-picker/rules.toml
   config error: rule 7 url: must be "text", or a list such as ["one", "two"]
   config error: rule 7 host: must be "text", or a list such as ["one", "two"]
   config error: rule 7 regex: must be "text", or a list such as ["one", "two"]
-  config error: rule 8: needs either target or ask, not both
+  config error: rule 8: needs one of target, ask and unhide, and only one
   config error: rule 9: target must be text in quotes
   config error: rule 10: suggest must be text in quotes
   config error: rule 11: unknown setting 'oops'
@@ -508,7 +508,7 @@ config error: style.'vivaldi/Work': unknown setting 'colour'
 config error: style.'vivaldi/Work': key must be a single letter
 config error: style.'vivaldi/Banking': key must be a single letter
 config error: rule 1: unknown target(s) 'vivaldi/work' (see browser-picker --list)
-config error: rule 2 (no outcome): needs either target or ask, not both
+config error: rule 2 (no outcome): needs one of target, ask and unhide, and only one
 config error: rule 3: ask must be true or a non-empty list of targets
 config error: rule 4: ask must be true or a non-empty list of targets
 config error: rule 5 ask: must be "text", or a list such as ["one", "two"]
@@ -516,7 +516,7 @@ config error: rule 6: needs at least one of url, host, regex
 config error: rule 7 url: must be "text", or a list such as ["one", "two"]
 config error: rule 7 host: must be "text", or a list such as ["one", "two"]
 config error: rule 7 regex: must be "text", or a list such as ["one", "two"]
-config error: rule 8: needs either target or ask, not both
+config error: rule 8: needs one of target, ask and unhide, and only one
 config error: rule 9: target must be text in quotes
 config error: rule 10: suggest must be text in quotes
 config error: rule 11: unknown setting 'oops'
@@ -752,7 +752,7 @@ config error: style.'vivaldi/Personal': key: 'vivaldi/Banking' has the letter 'p
 url:        https://example.org/
 normalised: https://example.org/
 decision:   rule 3
-action:     ask limited to ['vivaldi/Old Test', 'vivaldi/Old Test']
+action:     ask limited to ['vivaldi/Old Test']
 
 url:        https://j.example/
 normalised: https://j.example/
@@ -763,4 +763,236 @@ url:        https://k.example/
 normalised: https://k.example/
 decision:   rule 2
 action:     ask limited to ['vivaldi/Personal', 'vivaldi/Banking']
+
+### bad config 18
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: groups.nested: unknown target 'good' (see browser-picker --list)
+  config error: groups.typo: unknown target 'vivaldi/Wrok' (see browser-picker --list)
+  config error: groups.typo: unknown target 'kget/Work' (see browser-picker --list)
+  config error: groups.typo: unknown target 'vivaldi' (see browser-picker --list)
+  config error: groups.typo: unknown target 'wget' (see browser-picker --list)
+  config error: groups: the name 'two words' may only have the letters a to z, digits, - and _
+  config error: groups.vivaldi: that's a browser's or tool's own name
+  config error: groups.number: must be "text", or a list such as ["one", "two"]
+  config error: fallback: unknown target 'good' (see browser-picker --list)
+  config error: order: unknown target 'nosuch' (see browser-picker --list)
+  config error: rule 1: target must be one target, and 'good' is a group
+  config error: rule 2: suggest must be one target, and 'good' is a group
+  config error: rule 3: unknown target(s) 'kget' (see browser-picker --list)
+  config error: rule 4: unknown target(s) 'nosuch' (see browser-picker --list)
+  config error: rule 5: unhide must name at least one target or group
+  config error: rule 6 unhide: must be "text", or a list such as ["one", "two"]
+  config error: rule 7: needs one of target, ask and unhide, and only one
+  config error: rule 8: continue only goes with unhide: target and ask already say what to do
+  config error: rule 9: continue only goes with unhide: target and ask already say what to do
+  config error: rule 10 continue: must be true or false, not 'yes'
+  config error: hide: unknown target 'nosuch' (see browser-picker --list)
+targets:
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+  skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
+  skipped firefox: firefox not on $PATH
+  skipped kget: kget not on $PATH
+groups:
+  'good'                           ['vivaldi/Work']
+                                   not installed: ['kget', 'chrome/Work']
+  'nested'                         []
+  'typo'                           []
+  'two words'                      ['vivaldi/Work']
+  'vivaldi'                        ['vivaldi/Personal', 'vivaldi/Work', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+  'number'                         []
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: groups.nested: unknown target 'good' (see browser-picker --list)
+config error: groups.typo: unknown target 'vivaldi/Wrok' (see browser-picker --list)
+config error: groups.typo: unknown target 'kget/Work' (see browser-picker --list)
+config error: groups.typo: unknown target 'vivaldi' (see browser-picker --list)
+config error: groups.typo: unknown target 'wget' (see browser-picker --list)
+config error: groups: the name 'two words' may only have the letters a to z, digits, - and _
+config error: groups.vivaldi: that's a browser's or tool's own name
+config error: groups.number: must be "text", or a list such as ["one", "two"]
+config error: fallback: unknown target 'good' (see browser-picker --list)
+config error: order: unknown target 'nosuch' (see browser-picker --list)
+config error: rule 1: target must be one target, and 'good' is a group
+config error: rule 2: suggest must be one target, and 'good' is a group
+config error: rule 3: unknown target(s) 'kget' (see browser-picker --list)
+config error: rule 4: unknown target(s) 'nosuch' (see browser-picker --list)
+config error: rule 5: unhide must name at least one target or group
+config error: rule 6 unhide: must be "text", or a list such as ["one", "two"]
+config error: rule 7: needs one of target, ask and unhide, and only one
+config error: rule 8: continue only goes with unhide: target and ask already say what to do
+config error: rule 9: continue only goes with unhide: target and ask already say what to do
+config error: rule 10 continue: must be true or false, not 'yes'
+config error: hide: unknown target 'nosuch' (see browser-picker --list)
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://k.example/
+normalised: https://k.example/
+continued:  rule 11
+decision:   rule 11
+action:     ask, unhiding ['vivaldi/Work', 'vivaldi/Personal', 'vivaldi/Consulting', 'vivaldi/Old Test', 'vivaldi/Banking', 'vivaldi/Social']
+
+### bad config 19
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: tools: must be in sections, each headed as in [tools.name]
+  config error: groups: must be a section, headed [groups]
+targets:
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+  skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
+  skipped firefox: firefox not on $PATH
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: tools: must be in sections, each headed as in [tools.name]
+config error: groups: must be a section, headed [groups]
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   no rule matched
+action:     ask
+
+### bad config 20
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: tools.number: must be a section, headed [tools.number]
+  config error: tools: the name 'two words' may only have the letters a to z, digits, - and _
+  config error: tools.vivaldi: that's a browser's own name
+  config error: tools.empty: needs a cmdline: a list of the program and its arguments, such as ["uget-gtk", "--", "{urls}"]
+  config error: tools.text: needs a cmdline: a list of the program and its arguments, such as ["uget-gtk", "--", "{urls}"]
+  config error: tools.nothing: needs a cmdline: a list of the program and its arguments, such as ["uget-gtk", "--", "{urls}"]
+  config error: tools.program: cmdline must start with the name of a program
+  config error: tools.nowhere: cmdline must say where the links go: {urls}, or {url} if it takes only one at a time
+  config error: tools.both: cmdline can't have both {url} and {urls}
+  config error: tools.inside: cmdline: {urls} must be an argument by itself
+  config error: tools.stdin: urls_on_stdin sends the links another way, so {url} and {urls} can't be in cmdline
+  config error: tools.toggle urls_on_stdin: must be true or false, not 'yes'
+  config error: tools.words: label must be text in quotes
+  config error: tools.icon: icon must be text in quotes
+  config error: tools.right: unknown setting 'exec'
+  config error: groups.right: that's a browser's or tool's own name
+  config error: groups.text: that's a browser's or tool's own name
+targets:
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+  'right'                          vivaldi '--a={url}' '{url}'  [hidden]
+  skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
+  skipped firefox: firefox not on $PATH
+groups:
+  'right'                          ['vivaldi/Work']
+  'text'                           ['vivaldi/Work']
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: tools.number: must be a section, headed [tools.number]
+config error: tools: the name 'two words' may only have the letters a to z, digits, - and _
+config error: tools.vivaldi: that's a browser's own name
+config error: tools.empty: needs a cmdline: a list of the program and its arguments, such as ["uget-gtk", "--", "{urls}"]
+config error: tools.text: needs a cmdline: a list of the program and its arguments, such as ["uget-gtk", "--", "{urls}"]
+config error: tools.nothing: needs a cmdline: a list of the program and its arguments, such as ["uget-gtk", "--", "{urls}"]
+config error: tools.program: cmdline must start with the name of a program
+config error: tools.nowhere: cmdline must say where the links go: {urls}, or {url} if it takes only one at a time
+config error: tools.both: cmdline can't have both {url} and {urls}
+config error: tools.inside: cmdline: {urls} must be an argument by itself
+config error: tools.stdin: urls_on_stdin sends the links another way, so {url} and {urls} can't be in cmdline
+config error: tools.toggle urls_on_stdin: must be true or false, not 'yes'
+config error: tools.words: label must be text in quotes
+config error: tools.icon: icon must be text in quotes
+config error: tools.right: unknown setting 'exec'
+config error: groups.right: that's a browser's or tool's own name
+config error: groups.text: that's a browser's or tool's own name
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   rule 1
+action:     ask, unhiding ['vivaldi/Work']
+
+### bad config 21
+$ browser-picker --list
+config: $ROOT/home/.config/browser-picker/rules.toml
+  config error: style.'vivaldi/Old Test': key: 'vivaldi/Work' has the letter 'w' too
+targets:
+  'vivaldi/Personal'               vivaldi --profile-directory=Default
+  'vivaldi/Work'                   vivaldi '--profile-directory=Profile 1'
+                                   key=w
+  'vivaldi/Consulting'             vivaldi '--profile-directory=Profile 2'
+  'vivaldi/Banking'                vivaldi '--profile-directory=Profile 4'
+  'vivaldi/Social'                 vivaldi '--profile-directory=Profile 10'
+  'vivaldi/Old Test'               vivaldi '--profile-directory=Profile 3'  [hidden]
+                                   key=w
+  skipped chrome: google-chrome not on $PATH
+  skipped chromium: chromium not on $PATH
+  skipped brave: brave-browser not on $PATH
+  skipped opera: opera not on $PATH
+  skipped firefox: firefox not on $PATH
+groups:
+  'spare'                          ['vivaldi/Old Test']
+
+$ browser-picker --explain https://example.org/ https://j.example/ https://k.example/
+config error: style.'vivaldi/Old Test': key: 'vivaldi/Work' has the letter 'w' too
+
+url:        https://example.org/
+normalised: https://example.org/
+decision:   no rule matched
+action:     ask
+
+url:        https://j.example/
+normalised: https://j.example/
+decision:   no rule matched
+action:     ask
+
+url:        https://k.example/
+normalised: https://k.example/
+decision:   rule 1
+action:     ask, unhiding ['vivaldi/Old Test']
 

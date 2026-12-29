@@ -197,6 +197,12 @@ pub static ID: Text = Text {
 
     not_web_link: "Ini bukan tautan web, jadi tidak dibuka.",
     ignored: "diabaikan (bukan tautan web): ",
+    one_at_a_time: |tool| format!("{tool} hanya menerima satu tautan setiap kali."),
+    one_line_only: |tool| {
+        format!(
+            "{tool} tidak dapat menerima tautan yang berisi ganti baris atau karakter kontrol, atau yang diawali atau diakhiri spasi."
+        )
+    },
     could_not_start: |command, error| format!("Tidak dapat menjalankan {command}: {error}"),
     stopped: |browser, status| {
         format!("{browser} berhenti sesaat setelah dimulai ({status}), jadi mungkin tidak ada yang terbuka.")

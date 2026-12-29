@@ -8,6 +8,7 @@ use crate::browsers::REDIRECTORS;
 use crate::config::{Config, Rule, Unwrap};
 use crate::deception::{Check, Trick, tricks};
 use crate::fnmatch::fnmatchcase;
+use crate::groups::add_new;
 
 /// A link as it reached us. `given` is what the browser gets, never tidied:
 /// a mixed-case host or an odd path may be the point of the link. Anything we
@@ -165,8 +166,12 @@ pub struct Decision {
     pub target: Option<String>,
     /// Picker limited to these (`None`: everything not hidden).
     pub choices: Option<Vec<String>>,
+    /// In the picker as well, even if hidden: what the rules unhide.
+    pub unhidden: Vec<String>,
     /// Preselected in the picker.
     pub suggest: Option<String>,
+    /// The rules that matched and said to continue: number and note.
+    pub continued: Vec<(usize, String)>,
     pub reason: Reason,
     /// The URL rules were checked against.
     pub match_url: String,
@@ -174,7 +179,7 @@ pub struct Decision {
     pub tricks: Vec<Trick>,
     /// And about the wrapper it was in.
     pub on_wrapper: Vec<Trick>,
-    /// The checks that the rule bypasses. That's for the URL it matched, so
+    /// The checks that the rules bypass. That's for the URL they matched, so
     /// not for a wrapper.
     pub bypass: Vec<Check>,
 }
@@ -187,11 +192,15 @@ impl Decision {
     }
 }
 
+/// What the rules make of `url`. Each rule that matches adds what it unhides,
+/// until one that doesn't say `continue` settles the matter.
 pub fn decide(url: &str, cfg: &Config) -> Decision {
     let nowhere = |reason, match_url| Decision {
         target: None,
         choices: None,
+        unhidden: vec![],
         suggest: None,
+        continued: vec![],
         reason,
         match_url,
         tricks: vec![],
@@ -207,35 +216,64 @@ pub fn decide(url: &str, cfg: &Config) -> Decision {
         unwrap(url, 3)
     };
     let link = normalise(&match_url);
-    let rule = cfg.rules.iter().find(|r| rule_matches(r, &link));
-
     let on_wrapper = if match_url == url { vec![] } else { tricks(url) };
     let tricks = tricks(&match_url);
-    let bypass = rule.map_or(vec![], |r| r.safety_bypass.clone());
 
-    let (target, choices, suggest, reason) = match (rule, &cfg.fallback) {
-        (Some(r), _) => (
-            r.target.clone(),
-            r.ask.clone(),
-            r.target.clone().or(r.suggest.clone()),
-            Reason::Rule {
-                n: r.n,
-                note: r.note.clone(),
-            },
-        ),
-        (None, Some(fb)) => (Some(fb.clone()), None, Some(fb.clone()), Reason::Fallback),
-        (None, None) => (None, None, None, Reason::NoMatch),
-    };
-    Decision {
-        target,
-        choices,
-        suggest,
-        reason,
-        match_url,
+    let mut d = Decision {
         tricks,
         on_wrapper,
-        bypass,
+        ..nowhere(Reason::NoMatch, match_url)
+    };
+    let mut last = None;
+    for r in cfg.rules.iter().filter(|r| rule_matches(r, &link)) {
+        for c in &r.safety_bypass {
+            if !d.bypass.contains(c) {
+                d.bypass.push(*c);
+            }
+        }
+        add_new(&mut d.unhidden, r.unhide.iter().flatten().map(String::as_str));
+        if !r.go_on {
+            last = Some(r);
+            break;
+        }
+        // With none of its tools installed, such a rule leaves the choice of
+        // browser to the rest.
+        if r.unhide.as_ref().is_some_and(|ids| !ids.is_empty()) {
+            d.suggest = d.suggest.or(r.suggest.clone());
+        }
+        d.continued.push((r.n, r.note.clone()));
     }
+
+    let wanted = match last {
+        Some(r) => {
+            d.choices = r.ask.clone();
+            d.reason = Reason::Rule {
+                n: r.n,
+                note: r.note.clone(),
+            };
+            d.suggest = d.suggest.or(r.suggest.clone());
+            r.target.clone()
+        }
+        None => {
+            if let Some((n, note)) = d.continued.last().filter(|_| !d.unhidden.is_empty()) {
+                d.reason = Reason::Rule {
+                    n: *n,
+                    note: note.clone(),
+                };
+            } else if cfg.fallback.is_some() {
+                d.reason = Reason::Fallback;
+            }
+            cfg.fallback.clone()
+        }
+    };
+    if d.unhidden.is_empty() {
+        d.suggest = wanted.clone().or(d.suggest);
+        d.target = wanted;
+    } else {
+        // What was unhidden is there to be chosen, so ask.
+        d.suggest = d.suggest.or(wanted);
+    }
+    d
 }
 
 #[cfg(test)]

@@ -43,6 +43,7 @@ mod edit;
 mod explain;
 mod files;
 mod fnmatch;
+mod groups;
 mod holder;
 mod install;
 mod keys;
@@ -55,6 +56,7 @@ mod paths;
 mod picker;
 mod quote;
 mod schemes;
+mod tools;
 mod trace;
 mod urlpattern;
 #[cfg(feature = "wayland")]
@@ -70,7 +72,7 @@ use std::process::ExitStatus;
 use crate::asked::Asked;
 use crate::cli::Mode;
 use crate::config::load_config;
-use crate::discover::{Target, discover_targets};
+use crate::discover::{Target, Unfit, discover_targets};
 use crate::lang::{EN, Text};
 use crate::launch::{TokenEnv, launch};
 use crate::log::Log;
@@ -149,9 +151,9 @@ fn run() -> i32 {
         }
         _ => {}
     }
-    let (targets, skipped) = discover_targets();
+    let (mut targets, mut skipped) = discover_targets();
     trace::mark("targets found");
-    let cfg = load_config(&a.config, &targets);
+    let cfg = load_config(&a.config, &mut targets, &mut skipped);
     trace::mark("config loaded");
     if a.mode == Mode::List {
         return explain::cmd_list(&targets, &skipped, &cfg);
@@ -306,6 +308,7 @@ fn run() -> i32 {
 
 /// Why a browser may not have opened the links.
 enum Failure<'a> {
+    Unfit(&'a Target, Unfit),
     NotStarted(&'a Target, std::io::Error),
     Stopped(&'a Target, ExitStatus),
 }
@@ -313,6 +316,8 @@ enum Failure<'a> {
 impl Failure<'_> {
     fn say(&self, text: &Text) -> String {
         match self {
+            Failure::Unfit(t, Unfit::Several) => (text.one_at_a_time)(&t.label),
+            Failure::Unfit(t, Unfit::NotOneLine) => (text.one_line_only)(&t.label),
             Failure::NotStarted(t, e) => (text.could_not_start)(&shell_join(&t.argv), &e.to_string()),
             Failure::Stopped(t, status) => (text.stopped)(&t.label, &status.to_string()),
         }
@@ -329,6 +334,9 @@ fn open<'a>(
     log: &Log,
     how: &str,
 ) -> Result<(), Failure<'a>> {
+    if let Some(unfit) = t.unfit(links) {
+        return Err(Failure::Unfit(t, unfit));
+    }
     let mut browser = launch(t, links, token).map_err(|e| Failure::NotStarted(t, e))?;
     trace::mark("browser started");
     log.write(&format!("{} ({how}) {}", repr(&t.id), repr_list(&lossy(links))));

@@ -14,7 +14,7 @@ use crate::matching::Reason;
 
 pub static ZH_CN: Text = Text {
     code: "zh_CN",
-    letters: "、。一丁上下不与丢个中为之了于些仅仍他以们件任会似但位何使供保借先全共关其内再写况出击列则删到制\
+    letters: "、。一丁上下不与丢个中为之也了于些仅仍他以们件任会似但位何使供保借先全共关其内再写况出击列则删到制\
               前剪加动勾包匹即原去参取变口另只可右号合同名后向含启告和响哪器回因在地址坏处复多失头始字存它安完\
               实容密将尔尚就尾属左已希带常并序应度开式形得忽情成或户打找折拉拒择持指按损换接控推提撤支收改效数\
               整文新方无时是显替有未末本机来板查标样格桌次正此段母求没法浏消混添清源滚点然片现理用由留略的盖省\
@@ -191,6 +191,8 @@ pub static ZH_CN: Text = Text {
 
     not_web_link: "这不是网页链接，因此不会打开。",
     ignored: "已忽略 (不是网页链接)：",
+    one_at_a_time: |tool| format!("{tool} 一次只能接收一个链接。"),
+    one_line_only: |tool| format!("{tool} 无法接收含有换行符或控制字符的链接，也无法接收首尾有空格的链接。"),
     could_not_start: |command, error| format!("无法启动 {command}：{error}"),
     stopped: |browser, status| format!("{browser} 启动后立即退出 ({status})，链接可能没有打开。"),
     close: "关闭",

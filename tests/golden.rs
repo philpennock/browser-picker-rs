@@ -10,7 +10,7 @@
 //! ```
 
 mod common;
-use common::{Fixture, rules_with};
+use common::{Fixture, TOOLS, rules_with};
 use std::path::Path;
 
 const CORPUS: &[&str] = &[
@@ -156,6 +156,58 @@ fn unwrap_modes() {
     t.check();
 }
 
+/// `unhide`, `continue` and groups, with uGet installed and without it.
+#[test]
+fn explain_unhide() {
+    let mut t = Transcript::new("explain-unhide.txt");
+    let f = Fixture::with_rules(&format!(
+        r#"
+order = ["downloaders", "vivaldi/Work", "vivaldi/*"]
+{TOOLS}
+[groups]
+downloaders = ["uget", "kget"]
+[[rules]]
+note = "PDFs"
+url = ["*://*/*.pdf", "*://*/*.pdf[?#]*"]
+unhide = "downloaders"
+continue = true
+[[rules]]
+host = "suggests.example"
+unhide = "downloaders"
+suggest = "vivaldi/Social"
+continue = true
+[[rules]]
+note = "Papers"
+url = "https://papers.example/*"
+unhide = "downloaders"
+[[rules]]
+note = "Work"
+host = "work.example"
+target = "vivaldi/Work"
+[[rules]]
+host = "limited.example"
+ask = ["vivaldi/Personal", "vivaldi/Social"]
+"#,
+    ));
+    let urls = [
+        "https://work.example/report.pdf",
+        "https://work.example/report.pdf?signature=a%2Fb#page=2",
+        "https://work.example/report",
+        "https://papers.example/1234",
+        "https://papers.example/1234.pdf",
+        "https://limited.example/a.pdf",
+        "https://suggests.example/a.pdf",
+        "https://other.example/a.pdf",
+        "https://user:pw@work.example/a.pdf",
+    ];
+    t.note("nothing installed");
+    t.run(&f, &explain(&urls));
+    t.note("uGet installed");
+    f.add_browser("uget-gtk");
+    t.run(&f, &explain(&urls));
+    t.check();
+}
+
 #[test]
 fn list_across_configs() {
     let mut t = Transcript::new("list.txt");
@@ -180,6 +232,23 @@ fn list_across_configs() {
         (
             "fallback to a target hidden by pattern",
             rules_with(&[("fallback", "\"vivaldi/Banking\""), ("hide", "[\"vivaldi/*\"]")]),
+        ),
+        (
+            "groups, in order and hide",
+            format!(
+                "order = ['tools', 'mine', 'vivaldi/*']\nhide = ['tools', 'spare']\n{TOOLS}\n[groups]\n\
+                 tools = ['uget', 'kget']\nmine = ['vivaldi/W*', 'vivaldi/Personal']\n\
+                 spare = 'vivaldi/Old Test'\nnone = []\n"
+            ),
+        ),
+        (
+            "tools",
+            "order = ['asks', 'reads']\n[tools.asks]\nlabel = 'Asks'\ncmdline = ['vivaldi', '--get={url}']\n\
+             [tools.reads]\ncmdline = ['vivaldi', '-']\nurls_on_stdin = true\n\
+             [tools.hides]\ncmdline = ['vivaldi', '--', '{urls}']\n\
+             [tools.absent]\ncmdline = ['/no/such/program', '{urls}']\n\
+             [tools.loops]\ncmdline = ['xdg-open', '{url}']\n[style.absent]\nkey = 'a'\n"
+                .into(),
         ),
         ("empty file", String::new()),
     ];
@@ -376,6 +445,123 @@ ask = ["vivaldi/Personal", "vivaldi/Banking"]
 [[rules]]
 host = "example.org"
 ask = ["vivaldi/Old Test", "vivaldi/Old Test"]
+"#
+        .into(),
+        // Only the last rule is right. In a list, a tool that isn't installed
+        // is skipped, but it can't be the one target.
+        r#"
+order = ["nosuch", "kget"]
+hide = ["nosuch", "kget"]
+fallback = "good"
+[tools.kget]
+cmdline = ["kget", "{urls}"]
+[groups]
+good = ["vivaldi/Work", "kget", "chrome/Work"]
+nested = ["good"]
+typo = ["vivaldi/Wrok", "kget/Work", "vivaldi", "wget"]
+"two words" = "vivaldi/Work"
+vivaldi = "vivaldi/*"
+number = 5
+[[rules]]
+host = "j.example"
+target = "good"
+[[rules]]
+host = "j.example"
+unhide = "good"
+suggest = "good"
+[[rules]]
+host = "j.example"
+target = "kget"
+[[rules]]
+host = "j.example"
+unhide = ["nosuch", "kget"]
+[[rules]]
+host = "j.example"
+unhide = []
+[[rules]]
+host = "j.example"
+unhide = true
+[[rules]]
+host = "j.example"
+unhide = "good"
+target = "vivaldi/Work"
+[[rules]]
+host = "j.example"
+target = "vivaldi/Work"
+continue = true
+[[rules]]
+host = "j.example"
+ask = true
+continue = false
+[[rules]]
+host = "j.example"
+unhide = "good"
+continue = "yes"
+[[rules]]
+host = "k.example"
+unhide = ["good", "vivaldi/*"]
+continue = true
+"#
+        .into(),
+        "groups = ['uget']\ntools = ['uget']\n".into(),
+        // Only the last is right. Each mistake is reported once, not again
+        // where the rule uses the tool.
+        r#"
+order = ["empty", "nowhere"]
+[tools]
+number = 5
+[tools."two words"]
+cmdline = ["vivaldi", "{url}"]
+[tools.vivaldi]
+cmdline = ["vivaldi", "{url}"]
+[tools.empty]
+[tools.text]
+cmdline = "vivaldi {url}"
+[tools.nothing]
+cmdline = []
+[tools.program]
+cmdline = ["{url}"]
+[tools.nowhere]
+cmdline = ["vivaldi", "--"]
+[tools.both]
+cmdline = ["vivaldi", "{url}", "{urls}"]
+[tools.inside]
+cmdline = ["vivaldi", "--get={urls}"]
+[tools.stdin]
+cmdline = ["vivaldi", "{url}"]
+urls_on_stdin = true
+[tools.toggle]
+cmdline = ["vivaldi", "-"]
+urls_on_stdin = "yes"
+[tools.words]
+cmdline = ["vivaldi", "{url}"]
+label = 5
+[tools.icon]
+cmdline = ["vivaldi", "{url}"]
+icon = true
+[tools.right]
+cmdline = ["vivaldi", "--a={url}", "{url}"]
+exec = "x"
+[groups]
+right = "vivaldi/Work"
+text = "vivaldi/Work"
+[[rules]]
+host = "k.example"
+unhide = ["nowhere", "nothing", "right"]
+"#
+        .into(),
+        // A hidden target's letter clashes if a rule unhides it.
+        r#"
+hide = "spare"
+[groups]
+spare = "vivaldi/Old Test"
+[style."vivaldi/Old Test"]
+key = "w"
+[style."vivaldi/Work"]
+key = "w"
+[[rules]]
+host = "k.example"
+unhide = "spare"
 "#
         .into(),
     ];

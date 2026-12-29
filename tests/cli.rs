@@ -6,9 +6,9 @@
 mod common;
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use common::{Fixture, rules_with};
+use common::{Fixture, TOOLS, rules_with};
 
 /// What every run that logs says on stderr (src/log.rs).
 const LOG_WARNING: &str = "browser-picker: warning: the decision log is on (log = true in rules.toml). \
@@ -237,6 +237,283 @@ fn ask_list_without_suggestion_uses_picker_order() {
         f.launched(1),
         ["--profile-directory=Default -- https://shop.example/order/42"]
     );
+}
+
+// ---- Groups, unhide, continue and download tools --------------------------------
+
+/// Rules that name uGet only through a group, so that they're right with and
+/// without it installed.
+fn with_downloaders(rules: &str) -> Fixture {
+    Fixture::with_rules(&format!(
+        "{rules}\n{TOOLS}\n[groups]\ndownloaders = ['uget', 'kget']\n\
+         [[rules]]\nurl = '*://*/*.pdf'\nunhide = 'downloaders'\ncontinue = true\n\
+         [[rules]]\nhost = 'unhide.example'\nunhide = 'downloaders'\n\
+         [[rules]]\nhost = 'ask.example'\nask = true\n\
+         [[rules]]\nhost = 'list.example'\nask = ['vivaldi/Work', 'vivaldi/Social']\n\
+         [[rules]]\nhost = 'target.example'\ntarget = 'vivaldi/Work'\n"
+    ))
+}
+
+/// Every way that the search of the rules can end, with uGet installed and
+/// without it.
+#[test]
+fn unhide_adds_to_whatever_the_later_rules_say() {
+    for (fallback, path, without, with) in [
+        ("ask", "unhide.example/x", "ask", "ask, unhiding ['uget']"),
+        ("ask", "unhide.example/x.pdf", "ask", "ask, unhiding ['uget']"),
+        ("ask", "ask.example/x.pdf", "ask", "ask, unhiding ['uget']"),
+        (
+            "ask",
+            "list.example/x.pdf",
+            "ask limited to ['vivaldi/Work', 'vivaldi/Social']",
+            "ask limited to ['vivaldi/Work', 'vivaldi/Social'], unhiding ['uget']",
+        ),
+        (
+            "ask",
+            "target.example/x.pdf",
+            "open in 'vivaldi/Work'",
+            "ask, unhiding ['uget'], 'vivaldi/Work' preselected",
+        ),
+        ("ask", "other.example/x.pdf", "ask", "ask, unhiding ['uget']"),
+        (
+            "vivaldi/Social",
+            "other.example/x.pdf",
+            "open in 'vivaldi/Social'",
+            "ask, unhiding ['uget'], 'vivaldi/Social' preselected",
+        ),
+        // Nothing is unhidden for these.
+        (
+            "ask",
+            "target.example/x",
+            "open in 'vivaldi/Work'",
+            "open in 'vivaldi/Work'",
+        ),
+        ("ask", "other.example/x", "ask", "ask"),
+    ] {
+        let f = with_downloaders(&format!("fallback = '{fallback}'"));
+        assert_eq!(errors(&f), [""; 0]);
+        let url = format!("https://{path}");
+        let action = || decision(&f, &url).split_once(" => ").unwrap().1.to_string();
+        assert_eq!(action(), without, "{url} without uGet, fallback {fallback}");
+        f.add_browser("uget-gtk");
+        assert_eq!(action(), with, "{url} with uGet, fallback {fallback}");
+    }
+}
+
+/// The first `suggest` or `target` met, going down the rules, is preselected.
+#[test]
+fn the_first_suggestion_wins() {
+    let rules = |first: &str, second: &str| {
+        let f = Fixture::with_rules(&format!(
+            "{TOOLS}\n[[rules]]\nurl = '*://*/*.pdf'\nunhide = 'uget'\ncontinue = true\n{first}\n\
+             [[rules]]\nurl = 'https://a.example/*'\nunhide = 'vivaldi/Old Test'\ncontinue = true\n{second}\n\
+             [[rules]]\nhost = 'a.example'\ntarget = 'vivaldi/Work'\n"
+        ));
+        f.add_browser("uget-gtk");
+        assert_eq!(errors(&f), [""; 0]);
+        let out = f.run(&["https://a.example/x.pdf"]);
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        stderr.split("used '").nth(1).unwrap_or(&stderr).to_string()
+    };
+    let uget = "suggest = 'uget'";
+    let social = "suggest = 'vivaldi/Social'";
+    assert!(rules(uget, social).starts_with("uget'"));
+    assert!(rules("", social).starts_with("vivaldi/Social'"));
+    assert!(rules("", "").starts_with("vivaldi/Work'"));
+}
+
+const AWKWARD: &str = "https://Files.Example/a%2Fb/../C {url}.pdf?X-Sig=a%2Bb+c%3d&e=$HOME;'#p";
+
+/// A tool gets the links byte for byte, as a browser does, and with no shell
+/// between: as arguments, inside one, or on standard input.
+#[test]
+fn a_tool_gets_the_links_unchanged() {
+    let other = "https://other.example/x";
+    for (tool, links, want) in [
+        (
+            "cmdline = ['tool', '--', '{urls}', 'end']",
+            &[AWKWARD, other][..],
+            format!("[--]\n[{AWKWARD}]\n[{other}]\n[end]\n"),
+        ),
+        (
+            "cmdline = ['tool', '--get=<{url}>']",
+            &[AWKWARD],
+            format!("[--get=<{AWKWARD}>]\n"),
+        ),
+        (
+            "cmdline = ['tool', '-']\nurls_on_stdin = true",
+            &[AWKWARD, other],
+            format!("[-]\n{AWKWARD}\n{other}\n"),
+        ),
+    ] {
+        let f = Fixture::with_rules(&format!(
+            "fallback = 'mine'\n[tools.mine]\n{tool}\n[[rules]]\nregex = '.'\ntarget = 'mine'\n"
+        ));
+        f.set_program(
+            "tool",
+            "#!/bin/sh\nexec >> \"$TESTDIR/part\"\n[ $# = 0 ] || printf '[%s]\\n' \"$@\"\n\
+             while read -r l; do printf '%s\\n' \"$l\"; done\nexec /bin/mv \"$TESTDIR/part\" \"$TESTDIR/got\"\n",
+        );
+        assert_eq!(errors(&f), [""; 0], "{tool}");
+        let out = f.run(links);
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(0), "{tool}: {stderr}");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let got = loop {
+            if let Ok(got) = std::fs::read_to_string(f.root().join("got")) {
+                break got;
+            }
+            assert!(Instant::now() < deadline, "{tool}: it never ran: {stderr}");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(got, want, "{tool}");
+    }
+}
+
+/// Links that a tool can't take as they are aren't given to it, nor changed to
+/// fit, nor lost without a word. (tests/gui.rs has the window that says so.)
+#[test]
+fn a_tool_is_not_given_what_it_cannot_take() {
+    for (tool, links, why) in [
+        (
+            "cmdline = ['tool', '{url}']",
+            &["https://a.example/", "https://b.example/"][..],
+            "only one link at a time",
+        ),
+        (
+            "cmdline = ['tool']\nurls_on_stdin = true",
+            &["https://a.example/x\nhttps://b.example/"],
+            "can't take a link with a line break",
+        ),
+        (
+            "cmdline = ['tool']\nurls_on_stdin = true",
+            &[" https://a.example/x"],
+            "a space at either end",
+        ),
+    ] {
+        let f = Fixture::with_rules(&format!(
+            "[tools.mine]\nlabel = 'Mine'\n{tool}\n[[rules]]\nregex = '.'\ntarget = 'mine'\n"
+        ));
+        f.add_browser("tool");
+        let out = f.run(links);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{tool}: {stderr}");
+        assert!(
+            stderr.contains("Mine") && stderr.contains(why),
+            "{tool}: {stderr}"
+        );
+        assert!(!stderr.contains("example"), "the link is on stderr: {stderr}");
+        assert!(!f.root().join("launched").exists(), "{tool}");
+    }
+}
+
+/// `--explain` shows what a tool gets on standard input, and what would stop.
+#[test]
+fn explain_a_tool_that_reads_stdin() {
+    let f = Fixture::with_rules(
+        "[tools.mine]\ncmdline = ['vivaldi', '-']\nurls_on_stdin = true\n\
+         [[rules]]\nhost = 'a.example'\ntarget = 'mine'\n",
+    );
+    let out = f.stdout(&["--explain", "https://a.example/x"]);
+    assert!(
+        out.contains("command:    vivaldi -\non stdin:   https://a.example/x\n"),
+        "{out}"
+    );
+    assert!(!out.contains("note:"), "{out}");
+    let out = f.stdout(&["--explain", "https://a.example/x\ty"]);
+    assert!(out.contains("note:       'mine' can't take a link"), "{out}");
+}
+
+/// Nobody should find a new row in the picker because they have uGet: it
+/// takes `order` or a rule to show it.
+#[test]
+fn an_installed_tool_stays_hidden_until_asked_for() {
+    let group = "[groups]\ntools = ['uget', 'kget']\n";
+    let with = |rules: &str| format!("{rules}\n{TOOLS}");
+    for (rules, shown) in [
+        (String::new(), false),
+        ("[style.uget]\nbg = 'green'\n".into(), false),
+        ("order = ['*']\n".into(), false),
+        (group.into(), false),
+        (
+            format!("{group}[[rules]]\nhost = 'a.example'\nunhide = 'tools'\n"),
+            false,
+        ),
+        (
+            "[[rules]]\nhost = 'a.example'\nask = ['uget', 'vivaldi/Work']\n".into(),
+            false,
+        ),
+        ("order = 'uget'\n".into(), true),
+        (format!("order = 'tools'\n{group}"), true),
+        (format!("order = 'tools'\nhide = 'tools'\n{group}"), false),
+        (format!("order = 'uget'\nhide = 'tools'\n{group}"), false),
+    ] {
+        let f = Fixture::with_rules(&with(&rules));
+        f.add_browser("uget-gtk");
+        assert_eq!(errors(&f), [""; 0], "{rules}");
+        let ids = listed(&f);
+        let want = if shown { "uget" } else { "uget [hidden]" };
+        assert!(
+            ids.iter().any(|id| id == want),
+            "should list {want}:\n{rules}\n{ids:?}"
+        );
+        if shown {
+            assert_eq!(ids[0], "uget", "`order` puts it first:\n{rules}");
+        }
+    }
+}
+
+/// A group in `order` goes where it's listed, in its own order. A target
+/// listed by itself goes there instead.
+#[test]
+fn groups_in_order() {
+    let f = Fixture::with_rules(
+        "order = ['mine', 'vivaldi/Social', 'vivaldi/*']\n\
+         [groups]\nmine = ['vivaldi/Work', 'vivaldi/Social', 'vivaldi/Banking']\n",
+    );
+    assert_eq!(
+        listed(&f)[..4],
+        [
+            "vivaldi/Work",
+            "vivaldi/Banking",
+            "vivaldi/Social",
+            "vivaldi/Personal"
+        ]
+    );
+}
+
+/// An `ask` that names only groups with nothing installed asks about
+/// everything, rather than show an empty picker.
+#[test]
+fn ask_with_nothing_installed_offers_everything() {
+    let f = Fixture::with_rules(&format!(
+        "{TOOLS}\n[groups]\ntools = ['uget', 'kget']\n[[rules]]\nhost = 'a.example'\nask = 'tools'\n\
+         [[rules]]\nhost = 'b.example'\nask = ['tools', 'vivaldi/Work']\n"
+    ));
+    assert_eq!(errors(&f), [""; 0]);
+    assert_eq!(decision(&f, "https://a.example/"), "rule 1 => ask");
+    assert_eq!(
+        decision(&f, "https://b.example/"),
+        "rule 2 => ask limited to ['vivaldi/Work']"
+    );
+    f.add_browser("kget");
+    assert_eq!(
+        decision(&f, "https://a.example/"),
+        "rule 1 => ask limited to ['kget']"
+    );
+}
+
+/// Each rule that matches turns off the checks it names.
+#[test]
+fn safety_bypass_adds_up_over_continued_rules() {
+    let f = Fixture::with_rules(
+        "[[rules]]\nurl = '*://*/*.pdf'\nunhide = 'vivaldi/Old Test'\ncontinue = true\n\
+         safety_bypass = 'user-name'\n\
+         [[rules]]\nhost = 'a.example'\ntarget = 'vivaldi/Work'\n",
+    );
+    let warns = |url: &str| f.stdout(&["--explain", url]).contains("may be deceptive");
+    assert!(warns("https://github.com@a.example/x"));
+    assert!(!warns("https://github.com@a.example/x.pdf"));
 }
 
 // ---- Config errors ------------------------------------------------------------

@@ -18,7 +18,7 @@ use crate::matching::Reason;
 
 pub static JA: Text = Text {
     code: "ja",
-    letters: "、。「」あいうえおかがきぎくけげこさざしじすせそただちっつてでとどなにのはびほまみめもよらりるれ\
+    letters: "、。「」あいうえおかがきぎくけげこさざしじすせそただちっつてでとどなにのはびほまみむめもやよらりるれ\
               わをんァアィイウェエカキギクグコサザシスセタチッテデトドバパピフブプペボムメャユラリルレロワンー\
               一上下不中了付以件伝似体作使修個元先全内切列別制前加動取受可右号合名含告問報場壊外多失字安定容密\
               対尾左常度式形後御必応性情戻所折択押指換改文方既明書替末正残法混済無用略異白目直省示秘移種空答終\
@@ -207,6 +207,10 @@ pub static JA: Text = Text {
 
     not_web_link: "Webのリンクではないため、開きません。",
     ignored: "無視しました (Webのリンクではありません): ",
+    one_at_a_time: |tool| format!("{tool}が一度に受け取れるリンクは1つだけです。"),
+    one_line_only: |tool| {
+        format!("{tool}は、改行や制御文字を含むリンク、または先頭や末尾に空白があるリンクを受け取れません。")
+    },
     could_not_start: |command, error| format!("{command}を起動できませんでした: {error}"),
     stopped: |browser, status| {
         format!("{browser}が起動直後に終了しました ({status})。開けていない可能性があります。")

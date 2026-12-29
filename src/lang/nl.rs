@@ -211,6 +211,12 @@ pub static NL: Text = Text {
 
     not_web_link: "Dit is geen weblink en wordt daarom niet geopend.",
     ignored: "genegeerd (geen weblink): ",
+    one_at_a_time: |tool| format!("{tool} neemt maar één link tegelijk aan."),
+    one_line_only: |tool| {
+        format!(
+            "{tool} kan geen link aannemen met een regeleinde of stuurteken erin, of met een spatie aan het begin of eind."
+        )
+    },
     could_not_start: |command, error| format!("{command} kon niet worden gestart: {error}"),
     stopped: |browser, status| {
         format!("{browser} stopte vlak na het starten ({status}). Misschien is er niets geopend.")

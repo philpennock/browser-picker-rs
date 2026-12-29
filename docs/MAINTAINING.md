@@ -525,6 +525,43 @@ links, whether a rule or the user chose that browser.
   browser fails, would cost far more than it's worth. A sandbox would have to
   allow for it, for instance by starting the picker as a fresh program.
 
+### Tools are targets too
+
+A browser needs code, in `src/browsers.rs`, because its profiles have to be
+found. Any other program only needs the link, so it's defined in the config
+(`src/tools.rs`) and we have no list of them. We don't download anything
+ourselves, and make no network requests. Once a tool has the link it's the tool's
+to look after, so one that passes it to its running copy over D-Bus is fine.
+We never do that ourselves.
+
+- **A tool never turns up uninvited**: it's hidden unless `order` names it.
+  A style doesn't count, and nor does a pattern such as `*`.
+- **What isn't installed is skipped, and only that.** A config may serve several
+  machines, so a tool that's defined but absent is no mistake in a list or a
+  style. A misspelt name is, and so is an absent tool as a rule's one `target`.
+- **`{url}` and `{urls}` differ** as `%u` and `%U` do in desktop entries. A tool
+  that takes one link might ignore a second without a word, so we don't try: the
+  picker says it can't have both (`Target::unfit`).
+- **On standard input, a link must be one line.** One with a control character
+  or a space at an end is refused in the same way: a line break would make two
+  links of it, aria2 takes a tab as the start of another address, and a line
+  that starts with a space as options. The links are written to a pipe before
+  the tool starts, so a tool that never reads can't hold us up.
+- **No shell runs a `cmdline`**, and a link that has `{url}` in it isn't
+  expanded again.
+- **`unhide` asks, even when a later rule has a `target`.** Otherwise a rule
+  for PDFs would do nothing on every site that has a rule of its own. That
+  target is still the one selected, so Enter does what its rule says.
+- **`continue` only goes with `unhide`.** `target` and `ask` already settle
+  what happens. Without `continue`, the first match still wins.
+- **An `ask` with nothing installed offers everything**: an empty picker would
+  lose the link.
+- **Before adding a tool to the example**, try it both fresh and already
+  running. The link must arrive byte for byte, and the tool must end with status
+  0 once it has handed over, or the picker takes that for a failure. uGet 2.2.3
+  and KGet 23.08 were tried on X11 only (2026-12). uGet's `--input-file=/dev/stdin`
+  loses the first three bytes of a link, and all of it when uGet is running.
+
 ### Accessibility
 
 Accessibility is important to this project. What the picker already

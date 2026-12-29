@@ -6,6 +6,7 @@ use crate::cleanup;
 use crate::config::{Config, Unwrap};
 use crate::deception::{Check, Trick};
 use crate::discover::Targets;
+use crate::groups::add_new;
 use crate::launch;
 use crate::matching::{Decision, Reason, Received, decide};
 use crate::order::picker_order;
@@ -49,6 +50,9 @@ impl Asked {
         let mut dec = decisions[0].clone();
         let same =
             |d: &Decision| d.target == dec.target && d.choices == dec.choices && d.suggest == dec.suggest;
+        let unhidden = decisions.iter().flat_map(|d| &d.unhidden).map(String::as_str);
+        let mut all_unhidden = Vec::new();
+        add_new(&mut all_unhidden, unhidden);
         if !decisions.iter().all(same) {
             dec = Decision {
                 target: None,
@@ -57,6 +61,7 @@ impl Asked {
                 ..dec
             };
         }
+        dec.unhidden = all_unhidden;
         let mut asked = Asked {
             urls,
             open,
@@ -86,7 +91,7 @@ impl Asked {
     /// selected in its place, and Enter would open the links there. It goes
     /// last, so that the others keep their usual numbers.
     pub fn offered(&self, cfg: &Config, targets: &Targets) -> Vec<String> {
-        let mut order = picker_order(cfg, targets, self.dec.choices.as_deref());
+        let mut order = picker_order(cfg, targets, self.dec.choices.as_deref(), &self.dec.unhidden);
         for t in self.dec.suggest.iter().chain(&self.failed_in) {
             if !order.contains(t) {
                 order.push(t.clone());

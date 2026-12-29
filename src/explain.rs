@@ -6,7 +6,7 @@ use crate::asked::{self, open_url};
 use crate::clipboard::{Held, Selection};
 use crate::config::Config;
 use crate::deception::{Check, Trick, decoded_host};
-use crate::discover::Targets;
+use crate::discover::{Takes, Targets};
 use crate::lang::{EN, Text};
 use crate::matching::{Decision, Received, decide, normalise};
 use crate::order::{picker_order, style_for};
@@ -22,7 +22,7 @@ pub fn cmd_list(targets: &Targets, skipped: &[String], cfg: &Config) -> i32 {
     println!("targets:");
     let mut hidden = cfg.hidden.clone();
     hidden.sort();
-    for tid in picker_order(cfg, targets, None).iter().chain(hidden.iter()) {
+    for tid in picker_order(cfg, targets, None, &[]).iter().chain(hidden.iter()) {
         let Some(t) = targets.get(tid) else { continue };
         let st = style_for(cfg, t);
         let extra: Vec<String> = st.iter().map(|(k, v)| format!("{k}={}", str_value(v))).collect();
@@ -31,7 +31,12 @@ pub fn cmd_list(targets: &Targets, skipped: &[String], cfg: &Config) -> i32 {
         } else {
             ""
         };
-        print!("  {:<32} {}{mark}", repr(tid), shell_join(&t.argv));
+        let how = if t.takes == Takes::Stdin {
+            "  [links on stdin]"
+        } else {
+            ""
+        };
+        print!("  {:<32} {}{how}{mark}", repr(tid), shell_join(&t.argv));
         if !extra.is_empty() {
             print!("\n  {:32} {}", "", extra.join(" "));
         }
@@ -39,6 +44,17 @@ pub fn cmd_list(targets: &Targets, skipped: &[String], cfg: &Config) -> i32 {
     }
     for s in skipped {
         println!("  skipped {s}");
+    }
+    // A tool that isn't here has been skipped already.
+    let groups: Vec<_> = cfg.groups.iter().filter(|g| !g.is_absent_tool()).collect();
+    if !groups.is_empty() {
+        println!("groups:");
+    }
+    for g in groups {
+        println!("  {:<32} {}", repr(&g.name), repr_list(&g.members));
+        if !g.missing.is_empty() {
+            println!("  {:32} not installed: {}", "", repr_list(&g.missing));
+        }
     }
     0
 }
@@ -149,6 +165,14 @@ pub fn cmd_explain(
         if let Some((_, name)) = decoded_host(&d.match_url) {
             println!("decoded:    {}", printable(&name));
         }
+        for (n, note) in &d.continued {
+            let note = if note.is_empty() {
+                String::new()
+            } else {
+                format!(": {note}")
+            };
+            println!("continued:  {}", printable(&format!("rule {n}{note}")));
+        }
         println!("decision:   {}", printable(&d.reason.to_string()));
         for t in d.on_wrapper.iter().chain(&d.tricks) {
             println!("deceptive:  {}", printable(&(EN.sign)(&t.sign)));
@@ -160,8 +184,12 @@ pub fn cmd_explain(
         if let Some(target) = &d.target {
             let open = if u.is_empty() { vec![] } else { vec![opens.clone()] };
             println!("action:     open in {}", repr(target));
-            if let Some(t) = targets.get(target) {
+            let t = targets.get(target);
+            if let Some(t) = t {
                 println!("command:    {}", shell_join(&lossy(&t.command(&open))));
+                if t.takes == Takes::Stdin {
+                    println!("on stdin:   {}", printable(&opens.to_string_lossy()));
+                }
             }
             if asks {
                 println!("note:       --from-clipboard always asks first, with that browser selected");
@@ -172,6 +200,12 @@ pub fn cmd_explain(
                 println!(
                     "note:       the link is too long to open (over {} bytes), so the picker would be shown instead",
                     launch::LONGEST
+                );
+            } else if t.is_some_and(|t| t.unfit(&open).is_some()) {
+                println!(
+                    "note:       {} can't take a link with a control character in it, or a space at either \
+                     end, on stdin, so the picker would be shown instead",
+                    repr(target)
                 );
             } else {
                 explain_unsafe(&d, link, &opens, "the picker would be shown instead");
@@ -187,7 +221,12 @@ pub fn cmd_explain(
                 .as_ref()
                 .map(|s| format!(", {} preselected", repr(s)))
                 .unwrap_or_default();
-            println!("action:     ask{limit}{sugg}");
+            let also = if d.unhidden.is_empty() {
+                String::new()
+            } else {
+                format!(", unhiding {}", repr_list(&d.unhidden))
+            };
+            println!("action:     ask{limit}{also}{sugg}");
             explain_unsafe(&d, link, &opens, "the picker would warn about it");
         }
     }
