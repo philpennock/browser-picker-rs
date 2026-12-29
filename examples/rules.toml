@@ -159,8 +159,14 @@ key = "s"
 #   unhide = ["id", "id"]  ask, offering these as well as the usual ones
 # With ask or unhide, suggest = "id" preselects one, so Enter opens it.
 #
-# A rule with unhide can also say continue = true: go on to the rules below.
-# If one of those has a target, the picker shows with that preselected.
+# A rule with unhide can also say continue = true: go on to the rules below,
+# until one that matches doesn't say it. That turns a later rule's target into a
+# suggest: the picker opens with it preselected, instead of it opening without
+# asking. The same goes for the fallback, if no later rule matches.
+#   - The first suggest or target met, going down the rules, is the one
+#     preselected. So a suggest beside the continue beats a later target.
+#   - If nothing was unhidden, as none of those tools is installed, a later
+#     target is still a target, and opens without asking.
 #
 # Links that look deceptive or damaged stop at the picker, whatever the rule
 # says. For a site that really does use such links, a rule can switch those
@@ -172,7 +178,8 @@ key = "s"
 
 # A download tool can suit a large PDF better than a browser does. The second
 # pattern is for links with "?query" or "#fragment" at the end. Without the
-# continue, work PDFs would never reach the work rules below.
+# continue, work PDFs would never reach the work rules below. With it, they
+# show the picker with vivaldi/Work preselected.
 [[rules]]
 note = "PDFs"
 url = ["*://*/*.pdf", "*://*/*.pdf[?#]*"]

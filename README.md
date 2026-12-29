@@ -432,10 +432,11 @@ target = "vivaldi/Work"
 - **`unhide`**, on a rule, shows the picker with these as well as what it usually
   offers.
 - **`continue = true`** goes on to the rules below, for what else they say
-  about the link. Without it the search ends there, as for any other rule. So
-  here a PDF from `example-corp.com` shows the picker, with the tools at the
-  top and `vivaldi/Work` selected: Enter opens it there, as the rule says. The
-  first `suggest` or `target` met going down the rules is the one selected.
+  about the link. Without it the search ends there, as for any other rule. It
+  turns a later rule's `target`, or the `fallback`, into a `suggest`: here a PDF
+  from `example-corp.com` doesn't open in `vivaldi/Work` unasked, but shows the
+  picker with that selected and the tools at the top. The first `suggest` or
+  `target` met going down the rules is the one selected.
 - **`[groups]`** names several targets at once, for `order`, `hide`, `ask`
   and `unhide`. With none of its tools installed, the PDF rule changes
   nothing, and that PDF opens in `vivaldi/Work` without asking.

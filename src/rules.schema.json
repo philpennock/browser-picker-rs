@@ -305,7 +305,7 @@
           ]
         },
         "continue": {
-          "description": "With unhide: go on to the rules below. If one of them has a target, the picker shows with that preselected.",
+          "description": "With unhide: go on to the rules below. If this rule unhid anything, a later rule's target then acts as a suggest: the picker shows with it preselected.",
           "type": "boolean",
           "default": false
         },
