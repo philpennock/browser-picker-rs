@@ -189,10 +189,14 @@ url = ["*://*/*.pdf", "*://*/*.pdf[?#]*"]
 unhide = "downloaders"
 continue = true
 
+# These are PDFs too, but their links don't end in .pdf. Leave out the continue
+# where the rules below shouldn't have a say. Then the picker doesn't preselect
+# a later rule's target either, nor the fallback.
 [[rules]]
-note = "Papers: PDFs, but not by name"
+note = "Papers"
 url = "https://arxiv.org/pdf/*"
 unhide = "downloaders"
+continue = true
 
 [[rules]]
 note = "Work code"
