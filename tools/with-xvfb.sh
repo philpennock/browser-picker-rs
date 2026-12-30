@@ -39,9 +39,11 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-Xvfb "$d" -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
+# -noreset, or it starts afresh when its last client leaves, which may be one
+# of the checks below, just as openbox connects.
+Xvfb "$d" -screen 0 1280x800x24 -nolisten tcp -noreset >/dev/null 2>&1 &
 pids+=($!)
-for _ in $(seq 50); do
+for _ in $(seq 300); do
 	[ -e "/tmp/.X11-unix/X$n" ] && break
 	sleep 0.1
 done
@@ -52,7 +54,7 @@ pids+=($!)
 # can take seconds. A window mapped while openbox is still starting may
 # never show, so wait until openbox has announced itself.
 ready=""
-for _ in $(seq 100); do
+for _ in $(seq 300); do
 	case "$(timeout 5 xprop -display "$d" -root _NET_SUPPORTING_WM_CHECK 2>/dev/null)" in
 	*"window id # 0x"*) ready=1; break ;;
 	esac

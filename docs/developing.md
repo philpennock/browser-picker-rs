@@ -72,10 +72,11 @@ uvx tombi lint --offline rules.toml
 ## Window tests
 
 The window tests are opt-in, since they type into the display they're
-given. On X11, with `xdotool`, ImageMagick and `strace`:
+given. On X11, with `xdotool`, `xprop` (package
+`x11-utils`), `xclip`, ImageMagick and `strace`:
 
 ```bash
-Xvfb :99 -screen 0 1280x800x24 &
+Xvfb :99 -screen 0 1280x800x24 -noreset &
 DISPLAY=:99 openbox &
 BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --test gui -- --test-threads=1
 ```
@@ -88,8 +89,8 @@ Some of them watch the picker with `strace`, which can't read a
 non-dumpable process's memory unless you're root or strace has
 `CAP_SYS_PTRACE` (`sudo setcap cap_sys_ptrace+ep "$(command -v strace)"`).
 
-Under Wayland, each test in a headless sway of its own, typing with
-`wtype` and copying with `wl-copy` (package `wl-clipboard`):
+Under Wayland, each test in a headless sway of its own, typing on a
+virtual keyboard (`tests/keyboard/`) and copying with `wl-copy` (package `wl-clipboard`):
 
 ```bash
 BROWSER_PICKER_SWAY_TESTS=1 cargo test --test wayland
@@ -100,6 +101,13 @@ the safety cover on a deceptive one, copied links and explaining them, both pale
 descriptors not leaking into the browser, the process that holds the
 clipboard and what ends it, nothing being opened after start-up, and the
 link staying off the process list while the picker waits.
+
+To find a window test that only passes when everything is quick, freeze the
+programs it uses while it runs, one name at a time:
+
+```bash
+BROWSER_PICKER_SWAY_TESTS=1 tools/stall.sh sway cargo test --test wayland
+```
 
 ## Timing start-up
 

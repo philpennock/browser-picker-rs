@@ -651,7 +651,7 @@ Agents: `.claude/skills/hygiene-scan/`.
 |---|---|---|
 | CLI, golden, unit | `cargo test` | nothing |
 | X11 window tests | `BROWSER_PICKER_GUI_DISPLAY=:99 cargo test --test gui -- --test-threads=1`, on both builds | Xvfb + openbox, xdotool, x11-utils, xclip, ImageMagick, strace |
-| Wayland window tests | `BROWSER_PICKER_SWAY_TESTS=1 cargo test` | sway, wtype, wl-clipboard, strace |
+| Wayland window tests | `BROWSER_PICKER_SWAY_TESTS=1 cargo test` | sway, wl-clipboard, strace |
 
 The window suites skip, and report success, when their variable isn't
 set. Their strace checks need strace to read the picker's memory, which

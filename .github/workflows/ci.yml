@@ -41,7 +41,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends $X11_DEPS $WAYLAND_DEPS \
-            $X11_TEST_TOOLS sway wtype wl-clipboard
+            $X11_TEST_TOOLS sway wl-clipboard
       - name: Rust toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - run: cargo fmt --check

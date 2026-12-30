@@ -6,7 +6,6 @@
 mod common;
 
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use common::{Fixture, TOOLS, rules_with};
 
@@ -413,14 +412,8 @@ fn a_tool_gets_the_links_unchanged() {
         let out = f.run(links);
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
         assert_eq!(out.status.code(), Some(0), "{tool}: {stderr}");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let got = loop {
-            if let Ok(got) = std::fs::read_to_string(f.root().join("got")) {
-                break got;
-            }
-            assert!(Instant::now() < deadline, "{tool}: it never ran: {stderr}");
-            std::thread::sleep(Duration::from_millis(10));
-        };
+        let got = common::wait_for(|| std::fs::read_to_string(f.root().join("got")).ok())
+            .unwrap_or_else(|| panic!("{tool}: it never ran: {stderr}"));
         assert_eq!(got, want, "{tool}");
     }
 }
@@ -902,7 +895,7 @@ fn unreadable_rules_force_the_picker_quickly() {
         }
         // Capped memory: reading without a limit fails rather than taking
         // the machine's.
-        let run = |args: &[&str]| f.run_bounded(args, Duration::from_secs(20), 1 << 30);
+        let run = |args: &[&str]| f.run_bounded(args, 1 << 30);
         let out = run(&["--explain", "https://github.com/example-oss/x"]);
         let text = String::from_utf8_lossy(&out.stdout);
         let error = format!("config error: {}: {expected}", f.rules_path().display());
@@ -932,7 +925,7 @@ fn an_unreadable_browser_file_does_not_hang() {
     let file = std::fs::OpenOptions::new().write(true).open(&ini).unwrap();
     file.set_len((64 << 20) + 1).unwrap();
 
-    let out = f.run_bounded(&["--list"], Duration::from_secs(20), 1 << 30);
+    let out = f.run_bounded(&["--list"], 1 << 30);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(!text.contains("firefox/Work"), "{text}");
@@ -950,7 +943,7 @@ fn config_option_can_name_a_pipe() {
     std::thread::spawn(move || std::fs::write(path, "fallback = \"vivaldi/Banking\"\n"));
     let explain = |path: &str| {
         let args = ["--config", path, "--explain", "https://example.org/"];
-        let out = f.run_bounded(&args, Duration::from_secs(20), 1 << 30);
+        let out = f.run_bounded(&args, 1 << 30);
         String::from_utf8(out.stdout).unwrap()
     };
     let out = explain(pipe.to_str().unwrap());
@@ -1404,11 +1397,12 @@ fn launch_failure_exits_1() {
 #[test]
 fn without_a_display_the_browser_is_not_watched() {
     let f = Fixture::new();
-    f.fail_once("exec /bin/sleep 5");
+    f.fail_once("exec /bin/sleep 15");
     let started = std::time::Instant::now();
     let out = f.run(&["https://github.com/example-oss/x"]);
     assert_eq!(out.status.code(), Some(0));
-    assert!(started.elapsed().as_secs() < 3, "waited for the browser");
+    // It would have watched for ten.
+    assert!(started.elapsed().as_secs() < 9, "waited for the browser");
 }
 
 #[test]
@@ -1727,7 +1721,6 @@ fn install_updates_a_saved_schema() {
 #[test]
 fn install_survives_an_odd_schema() {
     use std::os::unix::process::CommandExt;
-    use std::time::{Duration, Instant};
     let f = Fixture::with_rules("");
     let schema = f.rules_path().with_file_name("rules.schema.json");
     let install = || {
@@ -1753,19 +1746,9 @@ fn install_survives_an_odd_schema() {
             .stdout(std::fs::File::create(&stdout).unwrap())
             .spawn()
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let status = loop {
-            if let Some(s) = child.try_wait().unwrap() {
-                break s;
-            }
-            if Instant::now() > deadline {
-                child.kill().unwrap();
-                panic!("--install hung on {}", schema.display());
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        };
+        let code = common::exit_code(&mut child);
         let stdout = std::fs::read_to_string(&stdout).unwrap();
-        assert_eq!(status.code(), Some(0), "{stdout}");
+        assert_eq!(code, 0, "{stdout}");
         stdout
     };
     let refused = format!(

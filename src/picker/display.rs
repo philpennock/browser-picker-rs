@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::ffi::{c_int, c_long, c_uint, c_ulong, c_void};
 
 use fltk::app;
+use fltk::prelude::*;
 
 use crate::paths::env_set;
 use crate::trace;
@@ -233,14 +234,18 @@ pub const FOCUS_TRIES: u32 = 100;
 /// `BadMatch`, which FLTK's error handler prints. A window manager or
 /// compositor (XWayland especially) may take a while to map the frame after
 /// `show()`, so poll until it's viewable rather than guessing a delay.
-pub fn x11_raise_and_focus(xid: c_ulong, tries_left: u32) {
+/// By then it may have been closed, and asking about a window that has gone
+/// is an error too.
+pub fn x11_raise_and_focus(win: &fltk::window::Window, tries_left: u32) {
     let d = x_display();
-    if d.is_null() {
+    if d.is_null() || win.was_deleted() || !win.shown() {
         return;
     }
+    let xid = win.raw_handle() as c_ulong;
     if !x11_viewable(d, xid) {
         if tries_left > 0 {
-            app::add_timeout3(FOCUS_POLL, move |_| x11_raise_and_focus(xid, tries_left - 1));
+            let win = win.clone();
+            app::add_timeout3(FOCUS_POLL, move |_| x11_raise_and_focus(&win, tries_left - 1));
         }
         return;
     }

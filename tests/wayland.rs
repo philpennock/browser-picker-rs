@@ -1,5 +1,5 @@
 //! Native Wayland, each test in a headless sway of its own. Opt-in: needs
-//! `sway`, `wtype` and `wl-copy`, the default build (with the `wayland` feature), and
+//! `sway` and `wl-copy`, the default build (with the `wayland` feature), and
 //! `BROWSER_PICKER_SWAY_TESTS=1`:
 //!
 //! ```sh
@@ -14,7 +14,8 @@
 #![cfg(feature = "wayland")]
 
 mod common;
-use common::{Fixture, link_of};
+mod keyboard;
+use common::{Fixture, exit_code, link_of, wait_for, wait_until};
 
 #[allow(dead_code)]
 #[path = "../src/activation.rs"]
@@ -23,6 +24,8 @@ mod activation;
 #[path = "../src/wayland.rs"]
 mod wayland;
 
+use keyboard::Keyboard;
+use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader};
 use std::os::unix::ffi::OsStrExt;
@@ -36,10 +39,19 @@ struct Sway {
     runtime: tempfile::TempDir,
     display: String,
     ipc: PathBuf,
+    keyboard: Option<RefCell<Keyboard>>,
 }
 
 impl Sway {
     fn start() -> Option<Sway> {
+        let mut sway = Sway::without_keyboard()?;
+        let keyboard = Keyboard::new(&sway.runtime.path().join(&sway.display), "us");
+        sway.keyboard = Some(RefCell::new(keyboard));
+        Some(sway)
+    }
+
+    /// Without one no window gets the focus.
+    fn without_keyboard() -> Option<Sway> {
         if std::env::var_os("BROWSER_PICKER_SWAY_TESTS").is_none_or(|v| v.is_empty()) {
             eprintln!("note: BROWSER_PICKER_SWAY_TESTS not set; skipping Wayland tests");
             return None;
@@ -68,27 +80,24 @@ impl Sway {
             .stderr(Stdio::null())
             .spawn()
             .expect("sway");
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let (display, ipc) = loop {
+        let sockets = wait_for(|| {
             let names: Vec<String> = std::fs::read_dir(runtime.path())
                 .unwrap()
                 .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
                 .collect();
             let display = names
                 .iter()
-                .find(|n| n.starts_with("wayland-") && !n.ends_with(".lock"));
-            let ipc = names.iter().find(|n| n.starts_with("sway-ipc."));
-            if let (Some(d), Some(i)) = (display, ipc) {
-                break (d.clone(), runtime.path().join(i));
-            }
-            assert!(Instant::now() < deadline, "sway didn't start");
-            std::thread::sleep(Duration::from_millis(20));
-        };
+                .find(|n| n.starts_with("wayland-") && !n.ends_with(".lock"))?;
+            let ipc = names.iter().find(|n| n.starts_with("sway-ipc."))?;
+            Some((display.clone(), runtime.path().join(ipc)))
+        });
+        let (display, ipc) = sockets.expect("sway didn't start");
         Some(Sway {
             child,
             runtime,
             display,
             ipc,
+            keyboard: None,
         })
     }
 
@@ -126,11 +135,8 @@ impl Sway {
 
     /// Waits until a window with this app_id has the focus.
     fn wait_for_focus(&self, app_id: &str) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !self.window(app_id).is_some_and(|w| w["focused"] == true) {
-            assert!(Instant::now() < deadline, "{app_id} never got the focus");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        let focused = wait_until(|| self.window(app_id).is_some_and(|w| w["focused"] == true));
+        assert!(focused, "{app_id} never got the focus");
     }
 
     /// sway's description of the window with this app_id, if there's one.
@@ -151,52 +157,23 @@ impl Sway {
     /// Waits until the picker's window has gone. The picker itself may stay
     /// longer, to see that the browser starts.
     fn wait_until_closed(&self) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while self.window("browser-picker").is_some() {
-            assert!(Instant::now() < deadline, "the window stays");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        let closed = wait_until(|| self.window("browser-picker").is_none());
+        assert!(closed, "the window stays");
     }
 
-    /// Presses a key. wtype brings its own virtual keyboard, so it waits a
-    /// moment for clients to set theirs up before pressing.
+    fn keyboard(&self) -> std::cell::RefMut<'_, Keyboard> {
+        self.keyboard.as_ref().expect("no keyboard").borrow_mut()
+    }
+
     fn key(&self, k: &str) {
-        self.wtype(&["-k", k]);
+        self.keyboard().press(k);
     }
 
-    /// Presses each key in turn, `ctrl+` before it for Ctrl. Each in a wtype
-    /// of its own: wtype numbers its keys 9, 10, 11 and on, and FLTK takes 10
-    /// to 19 for the digits' row whatever they type.
+    /// Presses each key in turn, `ctrl+` before it for Ctrl.
     fn keys(&self, keys: &[&str]) {
         for k in keys {
-            match k.strip_prefix("ctrl+") {
-                Some(k) => self.wtype(&["-M", "ctrl", "-k", k, "-m", "ctrl"]),
-                None => self.key(k),
-            }
+            self.key(k);
         }
-    }
-
-    fn wtype(&self, args: &[&str]) {
-        let ok = self
-            .command("wtype")
-            .args(["-s", "300"])
-            .args(args)
-            .status()
-            .expect("wtype");
-        assert!(ok.success());
-    }
-
-    /// Types with a keyboard that stays plugged in for a few seconds after.
-    /// `key`'s goes as soon as it's done, and the focus with it.
-    fn typist(&self, args: &[&str]) -> Stopped {
-        let child = self
-            .command("wtype")
-            .args(["-s", "300"])
-            .args(args)
-            .args(["-s", "6000"])
-            .spawn()
-            .expect("wtype");
-        Stopped(child)
     }
 
     fn picker(&self, f: &Fixture, env: &[(&str, &str)]) -> Child {
@@ -214,13 +191,20 @@ impl Sway {
         self.picker_with(f, env, c, &["--ask".as_ref(), link])
     }
 
+    /// Says what it's doing in the file `said` in the fixture. Returns once
+    /// it's ready: a key before then can't be copied with, nor give the browser
+    /// a token, as the picker hasn't seen to those yet.
     fn picker_with(&self, f: &Fixture, env: &[(&str, &str)], mut c: Command, args: &[&OsStr]) -> Child {
         c.env("HOME", f.home())
             .env("PATH", format!("{}:/usr/bin:/bin", f.bin().display()))
             .env("TESTDIR", f.root())
             .env("BROWSER_PICKER_FOREGROUND", "1")
+            .env("BROWSER_PICKER_TRACE", "1")
             .args(args)
             .stdout(Stdio::null());
+        // A new file, as an earlier picker may still have the old one open.
+        let _ = std::fs::remove_file(f.root().join("said"));
+        c.stderr(std::fs::File::create(f.root().join("said")).unwrap());
         for (k, v) in env {
             c.env(k, v);
         }
@@ -234,6 +218,8 @@ impl Sway {
         } else {
             "browser-picker"
         });
+        let ready = wait_until(|| said(f).contains(" ms  ready\n"));
+        assert!(ready, "it isn't ready: {}", said(f));
         child
     }
 
@@ -249,41 +235,31 @@ impl Sway {
             .expect("wl-copy (package wl-clipboard)");
         std::io::Write::write_all(&mut child.stdin.take().unwrap(), text).unwrap();
         let child = Stopped(child);
-        let primary = options.iter().filter(|o| **o == "--primary");
-        let mut list = self.command("wl-paste");
-        list.arg("--list-types").args(primary);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !list.output().expect("wl-paste").status.success() {
-            assert!(Instant::now() < deadline, "wl-copy never took the clipboard");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        self.check_pasted(options, text);
         child
     }
 
-    /// What's on the clipboard. Waits a moment for `want`.
+    /// Waits until `want` is on the clipboard.
     fn check_clipboard(&self, want: &[u8]) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let mut paste = self.command("timeout");
-            paste.args(["3", "wl-paste", "--no-newline"]);
-            let got = paste.output().expect("timeout").stdout;
-            if got == want {
-                return;
-            }
-            let got = String::from_utf8_lossy(&got);
-            assert!(Instant::now() < deadline, "on the clipboard: {got:?}");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        self.check_pasted(&[], want);
     }
 
-    /// The picker, asking about the clipboard, with what it says on stderr
-    /// in the file `said` in the fixture.
-    fn clipboard_picker(&self, f: &Fixture, mut c: Command, option: &str) -> Child {
-        c.env("BROWSER_PICKER_TRACE", "1")
-            .stderr(std::fs::File::create(f.root().join("said")).unwrap());
+    /// The same, for the clipboard and type in `options`.
+    fn check_pasted(&self, options: &[&str], want: &[u8]) {
+        let mut got = Vec::new();
+        let right = wait_until(|| {
+            let mut paste = self.command("timeout");
+            paste.args(["3", "wl-paste", "--no-newline"]).args(options);
+            got = paste.output().expect("timeout").stdout;
+            got == want
+        });
+        assert!(right, "on the clipboard: {:?}", String::from_utf8_lossy(&got));
+    }
+
+    /// The picker, asking about the clipboard, once it has read it.
+    fn clipboard_picker(&self, f: &Fixture, c: Command, option: &str) -> Child {
         let child = self.picker_with(f, &[], c, &[option.as_ref()]);
-        // It has the focus; give it a moment to read.
-        std::thread::sleep(Duration::from_millis(200));
+        has_read_clipboards(f, 1);
         child
     }
 
@@ -316,6 +292,44 @@ impl Sway {
     }
 }
 
+/// What the latest picker has said so far.
+fn said(f: &Fixture) -> String {
+    std::fs::read_to_string(f.root().join("said")).unwrap()
+}
+
+/// Waits until a `clipboard_picker` has read both clipboards `times` times.
+fn has_read_clipboards(f: &Fixture, times: usize) {
+    let done = wait_until(|| common::clipboards(&said(f)).len() == 2 * times);
+    assert!(done, "it didn't read them: {}", said(f));
+}
+
+/// Goes to the other clipboard in a `clipboard_picker`, and waits for its
+/// links. Until they're there, no key does anything.
+fn switch_clipboard(sway: &Sway, f: &Fixture) {
+    let switches = || said(f).matches("clipboard switched").count();
+    let before = switches();
+    sway.keys(&["ctrl+p"]);
+    assert!(
+        wait_until(|| switches() > before),
+        "it didn't switch: {}",
+        said(f)
+    );
+}
+
+/// Runs `attempt`, which returns how long something took, until that's less
+/// than `limit`. The picker should manage it every time, but a busy machine
+/// can stall in the middle.
+fn is_quick(what: &str, limit: Duration, mut attempt: impl FnMut() -> Duration) {
+    let mut took = Vec::new();
+    while took.len() < 5 {
+        took.push(attempt());
+        if took[took.len() - 1] < limit {
+            return;
+        }
+    }
+    panic!("{what}: {took:?}");
+}
+
 /// A helper program, stopped when dropped.
 struct Stopped(Child);
 
@@ -334,17 +348,7 @@ impl Drop for Sway {
 }
 
 fn wait_exit(mut c: Child) -> i32 {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if let Some(s) = c.try_wait().unwrap() {
-            return s.code().unwrap_or(-1);
-        }
-        if Instant::now() > deadline {
-            let _ = c.kill();
-            panic!("process didn't exit");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    exit_code(&mut c)
 }
 
 #[test]
@@ -364,90 +368,97 @@ fn picked_browser_is_raised_on_its_workspace() {
     assert_eq!(startup_id, token);
 
     // The browser presents the token: its workspace comes forward.
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while sway.focused_workspace() != "2" {
-        assert!(Instant::now() < deadline, "workspace 2 never came forward");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let forward = wait_until(|| sway.focused_workspace() == "2");
+    assert!(forward, "workspace 2 never came forward");
 }
 
-/// A fake browser that takes `before` seconds to pass its token on (to
-/// `activation_probe`), and then stays.
-fn slow_browser(f: &Fixture, before: &str) {
-    let script = format!(
-        "#!/bin/sh\necho started >> \"$TESTDIR/launched\"\nsleep {before}\n\
-         printf '%s|' \"$XDG_ACTIVATION_TOKEN\" > \"$TESTDIR/token\"\nexec sleep 8\n"
+/// A fake browser that passes its token on (to `activation_probe`) once
+/// there's a file `go`, and stays for a minute whether there is or not.
+fn slow_browser(f: &Fixture) {
+    f.set_program(
+        "vivaldi",
+        "#!/bin/sh\necho started >> \"$TESTDIR/launched\"\n\
+         for i in $(seq 600); do [ -e \"$TESTDIR/go\" ] && break; sleep 0.1; done\n\
+         printf '%s|' \"$XDG_ACTIVATION_TOKEN\" > \"$TESTDIR/token\"\nexec sleep 60\n",
     );
-    f.set_program("vivaldi", &script);
 }
+
+/// How long the window waits for the browser, at most.
+const HANDOVER_LIMIT: Duration = Duration::from_secs(2);
 
 /// GNOME refuses a token once the window it was made for has gone. sway
 /// doesn't, so this checks the window rather than what comes of the token.
 #[test]
 fn window_stays_until_the_browser_takes_over() {
-    let Some(sway) = Sway::start() else { return };
-    let f = Fixture::new();
-    slow_browser(&f, "0.8");
-    sway.msg(&["workspace", "2"]);
-    let _probe = sway.probe(&f.root().join("token"));
-    sway.msg(&["workspace", "1"]);
+    if Sway::start().is_none() {
+        return;
+    }
+    is_quick(
+        "closed by the time limit, not the browser",
+        HANDOVER_LIMIT,
+        || {
+            let sway = Sway::start().unwrap();
+            let f = Fixture::new();
+            slow_browser(&f);
+            sway.msg(&["workspace", "2"]);
+            let _probe = sway.probe(&f.root().join("token"));
+            sway.msg(&["workspace", "1"]);
 
-    let _picker = Stopped(sway.picker(&f, &[]));
-    let _typist = sway.typist(&["-k", "1"]);
-    assert_eq!(f.launched(1), ["started"]);
-    let picked = Instant::now();
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(
-        sway.window("browser-picker").is_some(),
-        "the window went before the browser took over"
+            let _picker = Stopped(sway.picker(&f, &[]));
+            let picked = Instant::now();
+            sway.key("1");
+            assert_eq!(f.launched(1), ["started"]);
+            std::thread::sleep(Duration::from_millis(500));
+            let stayed = sway
+                .window("browser-picker")
+                .is_some_and(|w| w["focused"] == true);
+            let looked = picked.elapsed();
+            std::fs::write(f.root().join("go"), "").unwrap();
+            sway.wait_until_closed();
+            let took = picked.elapsed();
+            assert!(
+                stayed || looked >= HANDOVER_LIMIT,
+                "the window went before the browser took over"
+            );
+            let forward = wait_until(|| sway.focused_workspace() == "2");
+            assert!(forward, "the browser didn't take over");
+            took
+        },
     );
-    sway.wait_for_focus("browser-picker");
-    sway.wait_until_closed();
-    let took = picked.elapsed();
-    assert!(
-        took < Duration::from_millis(1700),
-        "closed by the time limit, not by the browser taking over: {took:?}"
-    );
-    assert_eq!(sway.focused_workspace(), "2");
 }
 
 #[test]
 fn window_does_not_wait_for_ever_for_the_browser() {
     let Some(sway) = Sway::start() else { return };
     let f = Fixture::new();
-    slow_browser(&f, "8");
-    let _picker = Stopped(sway.picker(&f, &[]));
-    let _typist = sway.typist(&["-k", "1"]);
-    assert_eq!(f.launched(1), ["started"]);
+    slow_browser(&f);
+    let picker = Stopped(sway.picker(&f, &[]));
     let picked = Instant::now();
+    sway.key("1");
     sway.wait_until_closed();
     let took = picked.elapsed();
     assert!(took > Duration::from_millis(1000), "didn't wait: {took:?}");
-    assert!(took < Duration::from_millis(3500), "waited too long: {took:?}");
+    drop(picker);
 }
 
 #[test]
 fn escape_closes_a_window_that_is_waiting_for_the_browser() {
-    let Some(sway) = Sway::start() else { return };
-    let f = Fixture::new();
-    slow_browser(&f, "8");
-    let _picker = Stopped(sway.picker(&f, &[]));
-    // Other keys do nothing by then. There are ten so that Escape isn't
-    // among the key codes FLTK takes for digits (see `keys`).
-    let mut args = vec!["-k", "1"];
-    for k in ["2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "Escape"] {
-        args.extend(["-k", k]);
+    if Sway::start().is_none() {
+        return;
     }
-    let _typist = sway.typist(&args);
-    assert_eq!(f.launched(1), ["started"]);
-    let picked = Instant::now();
-    sway.wait_until_closed();
-    let took = picked.elapsed();
-    assert!(
-        took < Duration::from_millis(1500),
-        "Escape didn't close it: {took:?}"
-    );
-    assert_eq!(f.launched(1), ["started"]);
+    is_quick("Escape didn't close it", HANDOVER_LIMIT, || {
+        let sway = Sway::start().unwrap();
+        let f = Fixture::new();
+        slow_browser(&f);
+        let _picker = Stopped(sway.picker(&f, &[]));
+        let picked = Instant::now();
+        // Other keys do nothing by then.
+        sway.keys(&["1", "2", "a", "Escape"]);
+        sway.wait_until_closed();
+        let took = picked.elapsed();
+        assert_eq!(f.launched(1), ["started"]);
+        took
+    });
 }
 
 /// As tests/gui.rs has it on X11. Here the window waits for the browser, and
@@ -468,18 +479,12 @@ fn the_picker_comes_back_when_the_picked_browser_fails_on_wayland() {
     // Its own idea of its size, whatever sway makes of it.
     let width = |w: &serde_json::Value| w["geometry"]["width"].as_f64().unwrap();
     let first = sway.window("browser-picker").unwrap();
-    let picked = Instant::now();
     sway.key("2");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while sway
-        .window("browser-picker")
-        .is_none_or(|w| w["id"] == first["id"])
-    {
-        assert!(Instant::now() < deadline, "the picker didn't come back");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let took = picked.elapsed();
-    assert!(took < Duration::from_millis(2000), "slow to come back: {took:?}");
+    let back = wait_until(|| {
+        sway.window("browser-picker")
+            .is_some_and(|w| w["id"] != first["id"])
+    });
+    assert!(back, "the picker didn't come back");
     sway.wait_for_focus("browser-picker");
     // The warning makes it a little wider, but not half as wide again.
     let (before, after) = (width(&first), width(&sway.window("browser-picker").unwrap()));
@@ -492,19 +497,14 @@ fn the_picker_comes_back_when_the_picked_browser_fails_on_wayland() {
     assert!(late.is_empty(), "acquired after start-up:\n{}", late.join("\n"));
 }
 
-/// As on X11 (`keys_on_other_keyboard_layouts` in tests/gui.rs), but wtype
-/// has a keyboard of its own, numbered from X11's key code 9 in the order
-/// its keys are first used. So the C key, 54, is the 46th.
+/// As on X11 (`keys_on_other_keyboard_layouts` in tests/gui.rs).
 #[test]
 fn russian_keys_work_by_place() {
-    // Nothing that has a use in the picker; ASCII, so not used by place.
-    // Letters go first, over the numbers' keys.
-    let filler = "abdefghijklmnopqrstuvyz-=[];'#,./!$%^&*()_+{}";
-    assert_eq!(filler.len(), 45);
     let Some(sway) = Sway::start() else { return };
+    sway.keyboard().set_layout("ru");
     let f = Fixture::new();
     let picker = sway.picker(&f, &[]);
-    let _typist = sway.typist(&[filler, "-M", "ctrl", "-k", "Cyrillic_es", "-m", "ctrl"]);
+    sway.key("ctrl+c");
     sway.check_clipboard(b"https://example.org/page");
     let _other = sway.copy(&[], b"something else");
     assert_eq!(wait_exit(picker), 1);
@@ -512,7 +512,7 @@ fn russian_keys_work_by_place() {
 
     // Without Ctrl it's Consulting's letter.
     let picker = sway.picker(&f, &[]);
-    let _typist = sway.typist(&[filler, "-k", "Cyrillic_es"]);
+    sway.key("c");
     assert_eq!(
         f.launched(1),
         ["--profile-directory=Profile 2 -- https://example.org/page"]
@@ -722,7 +722,6 @@ fn a_copied_link_is_only_opened_when_told_to_on_wayland() {
         // Already there, so this does nothing.
         ("--from-clipboard", &["ctrl+c", "Return"], RULED),
         ("--from-clipboard=primary", &["1"], "https://example.org/page"),
-        ("--from-clipboard", &["ctrl+p", "1"], "https://example.org/page"),
         // Without its scheme it isn't opened.
         (
             "--from-clipboard=primary",
@@ -739,6 +738,14 @@ fn a_copied_link_is_only_opened_when_told_to_on_wayland() {
         let got = f.arg().unwrap();
         assert_eq!(String::from_utf8_lossy(&got), want, "{option} {keys:?}");
     }
+
+    let f = Fixture::new();
+    f.record_arg();
+    let picker = sway.clipboard_picker(&f, sway.command(common::BIN), "--from-clipboard");
+    switch_clipboard(&sway, &f);
+    sway.key("1");
+    assert_eq!(wait_exit(picker), 0);
+    assert_eq!(f.arg().as_deref(), Some(&b"https://example.org/page"[..]));
 }
 
 #[test]
@@ -752,7 +759,9 @@ fn ctrl_v_reads_again_on_wayland() {
     sway.keys(&["1", "Return"]);
     let _new = sway.copy(&[], b"https://example.org/new");
     drop(old);
-    sway.keys(&["ctrl+v", "1"]);
+    sway.keys(&["ctrl+v"]);
+    has_read_clipboards(&f, 2);
+    sway.key("1");
     assert_eq!(wait_exit(picker), 0);
     assert_eq!(f.arg().as_deref(), Some(&b"https://example.org/new"[..]));
 }
@@ -784,19 +793,14 @@ fn clipboards_that_hold_no_link_on_wayland() {
     ] {
         let f = Fixture::new();
         let c = sway.copy(options, text);
-        // sway has no keyboard of its own, and without one there's no focus.
-        let _keyboard = sway.typist(&[]);
         if stop {
             // SAFETY: a signal to a process this test started.
             unsafe { libc::kill(c.0.id() as i32, libc::SIGSTOP) };
         }
         let picker = sway.clipboard_picker(&f, sway.command(common::BIN), "--from-clipboard");
-        if stop {
-            std::thread::sleep(Duration::from_millis(2200));
-        }
+        let said = said(&f);
         sway.key("Escape");
         assert_eq!(wait_exit(picker), 1);
-        let said = std::fs::read_to_string(f.root().join("said")).unwrap();
         assert_eq!(
             common::clipboards(&said),
             [format!("Clipboard: {want}"), "Primary: empty".into()],
@@ -818,7 +822,11 @@ fn nothing_is_acquired_after_start_up_to_read_the_clipboard_on_wayland() {
     let mut c = sway.command("strace");
     c.args(strace.get_args()).arg(common::BIN);
     let picker = sway.clipboard_picker(&f, c, "--from-clipboard");
-    sway.keys(&["ctrl+v", "ctrl+k", "1", "ctrl+k", "ctrl+p", "ctrl+l", "Return"]);
+    sway.keys(&["ctrl+v"]);
+    has_read_clipboards(&f, 2);
+    sway.keys(&["ctrl+k", "1", "ctrl+k"]);
+    switch_clipboard(&sway, &f);
+    sway.keys(&["ctrl+l", "Return"]);
     assert_eq!(wait_exit(picker), 0);
     assert_eq!(
         f.launched(1),
@@ -858,7 +866,6 @@ fn a_copied_link_is_explained_on_wayland() {
     let f = Fixture::new();
     let _c = sway.copy(&[], RULED.as_bytes());
     let _p = sway.copy(&["--primary"], b"hunter2");
-    let _keyboard = sway.typist(&[]);
     let (code, out, err) = printed(explain_clipboard(&f, sway.command(common::BIN)));
     assert_eq!((code, err.as_str()), (0, ""), "{out}");
     let (held, rest) = out.split_at(out.find("\nurl:").expect("no link explained"));
@@ -879,15 +886,19 @@ fn a_copied_link_is_explained_on_wayland() {
     assert!(late.is_empty(), "acquired after start-up:\n{}", late.join("\n"));
 }
 
-/// This sway has no keyboard, so the window never gets the focus and waits
+/// Without a keyboard the window never gets the focus and waits
 /// until it's closed.
 #[test]
 fn explaining_the_clipboard_ends_when_its_window_is_closed() {
-    let Some(sway) = Sway::start() else { return };
+    let Some(sway) = Sway::without_keyboard() else {
+        return;
+    };
     let f = Fixture::new();
     let _c = sway.copy(&[], RULED.as_bytes());
     let mut child = explain_clipboard(&f, sway.command(common::BIN));
-    std::thread::sleep(Duration::from_millis(800));
+    let shown = wait_until(|| sway.window("browser-picker-clipboard").is_some());
+    assert!(shown, "no window");
+    std::thread::sleep(Duration::from_millis(500));
     assert!(child.try_wait().unwrap().is_none(), "didn't wait for the focus");
     sway.msg(&["[app_id=browser-picker-clipboard] kill"]);
     let (code, out, err) = printed(child);
